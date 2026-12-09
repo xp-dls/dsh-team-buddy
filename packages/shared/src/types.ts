@@ -1,0 +1,411 @@
+/** Domain types, ledger operation types, adapter events, and Remote DTOs. */
+
+import type { RuntimeError } from './errors.js'
+
+export type RuntimeKind = 'dsh' | 'codex' | 'antigravity'
+export type RoleScope = 'global' | 'project'
+export type MemberScope = 'global' | 'project'
+export type WorkspaceMode = 'worktree' | 'shared' | 'readonly'
+export type FsCapability = 'none' | 'read' | 'write'
+export type ShellCapability = 'none' | 'readonly' | 'full'
+
+export type MemberState =
+  | 'provisioning'
+  | 'idle'
+  | 'running'
+  | 'waiting_approval'
+  | 'paused'
+  | 'error'
+  | 'archived'
+
+export type RunStatus =
+  | 'queued'
+  | 'starting'
+  | 'running'
+  | 'settling'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export type TaskStatus = 'open' | 'in_progress' | 'blocked' | 'review' | 'done'
+export type ThreadKind = 'main' | 'discussion' | 'dm' | 'task'
+export type DeliveryState = 'pending' | 'delivering' | 'delivered' | 'failed'
+export type ApprovalState = 'pending' | 'approved_once' | 'approved_always' | 'denied' | 'timed_out'
+export type WorktreeState = 'ready' | 'missing' | 'dirty' | 'removed'
+
+export interface Team {
+  readonly id: string
+  readonly workspaceId: string
+  readonly name: string
+  readonly workspacePath: string
+  readonly createdAt: string
+}
+
+export interface McpServerConfig {
+  readonly transport: 'stdio' | 'http' | 'streamable-http'
+  readonly command?: string
+  readonly args?: readonly string[]
+  readonly url?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly env?: Readonly<Record<string, string>>
+}
+
+export interface McpJsonConfig {
+  readonly mcpServers: Readonly<Record<string, McpServerConfig>>
+}
+
+export interface RoleYamlConfig {
+  readonly apiVersion: 'team-buddy/v1'
+  readonly kind: 'Role'
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly charter: string
+  readonly runtime: {
+    readonly default: RuntimeKind
+    readonly allowed: readonly RuntimeKind[]
+    readonly model?: Partial<Record<RuntimeKind, string>>
+    readonly options?: {
+      readonly codex?: {
+        readonly approvalPolicy?: 'never' | 'on-request' | 'untrusted'
+        readonly sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'
+      }
+      readonly antigravity?: {
+        readonly commandExecutionPolicy?: 'off' | 'sandbox' | 'auto' | 'eager'
+      }
+    }
+  }
+  readonly capabilities: {
+    readonly fs: FsCapability
+    readonly shell: ShellCapability
+    readonly network: boolean
+    readonly mcp: readonly string[]
+  }
+  readonly skills: {
+    readonly roots: readonly string[]
+    readonly inheritWorkspaceSkills: boolean
+  }
+  readonly workspace: {
+    readonly mode: WorkspaceMode
+    readonly branchPrefix: string
+    readonly cleanup: 'keep' | 'remove-on-archive'
+  }
+  readonly budget: {
+    readonly maxTurnsPerRun: number
+    readonly maxTokensPerDay: number
+  }
+}
+
+export interface DiscoveredSkill {
+  readonly name: string
+  readonly description: string
+  readonly skillDir: string
+  readonly skillFile: string
+  readonly source: 'workspace' | 'role' | 'member'
+  readonly content?: string
+}
+
+export interface LoadedRolePack {
+  readonly id: string
+  readonly scope: RoleScope
+  readonly teamId?: string
+  readonly packPath: string
+  readonly packHash: string
+  readonly config: RoleYamlConfig
+  readonly roleYamlText?: string
+  readonly charterContent: string
+  readonly mcp: McpJsonConfig
+  readonly mcpJsonText?: string
+  readonly skills: readonly DiscoveredSkill[]
+  readonly highRiskFlags: readonly string[]
+  readonly archived?: boolean
+}
+
+export interface RuntimeRef {
+  readonly runtime: RuntimeKind
+  readonly sessionId?: string
+  readonly threadId?: string
+  readonly conversationId?: string
+  readonly presetId?: string
+  readonly nativeStorage?: string
+}
+
+export interface WorktreeRecord {
+  readonly teamId: string
+  readonly memberId: string
+  readonly mode: WorkspaceMode
+  readonly path: string
+  readonly branch: string
+  readonly base: string
+  readonly state: WorktreeState
+  readonly managedExcludeEntries: readonly string[]
+}
+
+export interface Member {
+  readonly id: string
+  readonly teamId: string
+  readonly memberScope?: MemberScope
+  readonly roleId: string
+  readonly roleScope: RoleScope
+  readonly runtime: RuntimeKind
+  readonly handle: string
+  readonly displayName: string
+  readonly state: MemberState
+  readonly dmThreadId?: string
+  readonly modelOverride?: string
+  readonly configHash: string
+  readonly configStale: boolean
+  readonly binding?: RuntimeRef
+  readonly worktree?: WorktreeRecord
+  readonly consecutiveFailures: number
+  readonly lastError?: string
+  readonly activeRunId?: string
+  readonly todayTokens: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface Thread {
+  readonly id: string
+  readonly teamId: string
+  readonly kind: ThreadKind
+  readonly title: string
+  readonly participants: readonly string[]
+  readonly taskId?: string
+  readonly closed: boolean
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface Message {
+  readonly id: string
+  readonly teamId: string
+  readonly threadId: string
+  readonly author: string
+  readonly body: string
+  readonly mentions: readonly string[]
+  readonly replyTo?: string
+  readonly runId?: string
+  readonly createdAt: string
+}
+
+export interface Task {
+  readonly id: string
+  readonly teamId: string
+  readonly title: string
+  readonly description: string
+  readonly acceptance: string
+  readonly status: TaskStatus
+  readonly ownerMemberId?: string
+  readonly reviewerMemberId?: string
+  readonly workspaceMode: WorkspaceMode
+  readonly threadId: string
+  readonly branch?: string
+  readonly commitSha?: string
+  readonly mergeCommitSha?: string
+  readonly reviewNote?: string
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface TokenUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+}
+
+export interface Run {
+  readonly id: string
+  readonly teamId: string
+  readonly memberId: string
+  readonly trigger: string
+  readonly triggerThreadId?: string
+  readonly triggerByHuman: boolean
+  readonly status: RunStatus
+  readonly runtimeRef?: RuntimeRef
+  readonly finalOutput?: string
+  readonly postedMessageIds: readonly string[]
+  readonly usage: TokenUsage
+  readonly error?: RuntimeError
+  readonly startedAt: string
+  readonly endedAt?: string
+}
+
+export interface RunEvent {
+  readonly seq: number
+  readonly runId: string
+  readonly teamId: string
+  readonly memberId: string
+  readonly kind: 'status' | 'tool.call' | 'tool.result' | 'message.final' | 'permission' | 'error' | 'info'
+  readonly payload: Readonly<Record<string, unknown>>
+  readonly at: string
+}
+
+export interface Delivery {
+  readonly id: string
+  readonly teamId: string
+  readonly memberId: string
+  readonly messageIds: readonly string[]
+  readonly threadIds: readonly string[]
+  readonly state: DeliveryState
+  readonly attempts: number
+  readonly lastError?: string
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface PermissionRequest {
+  readonly id: string
+  readonly kind: 'fs_write' | 'shell_exec' | 'network' | 'mcp_tool' | 'other'
+  readonly action: string
+  readonly summary: string
+  readonly detail?: Readonly<Record<string, unknown>>
+  readonly readOnly: boolean
+}
+
+export type PermissionDecision = 'approved_once' | 'approved_always' | 'denied'
+
+export interface Approval {
+  readonly id: string
+  readonly teamId: string
+  readonly runId: string
+  readonly memberId: string
+  readonly kind: PermissionRequest['kind']
+  readonly action: string
+  readonly summary: string
+  readonly detail?: Readonly<Record<string, unknown>>
+  readonly state: ApprovalState
+  readonly decidedBy?: string
+  readonly decidedAt?: string
+  readonly expiresAt: string
+  readonly createdAt: string
+}
+
+export interface TeamSettings {
+  readonly maxConcurrentRuns: number
+  readonly defaultRuntime: RuntimeKind
+  readonly idleDisposeMs: number
+  readonly approvalTimeoutMs: number
+  readonly maxConsecutiveFailures: number
+  readonly defaultMaxTurnsPerRun: number
+  readonly defaultMaxTokensPerDay: number
+  readonly logRetentionDays: number
+  readonly worktreeRoot: string
+  readonly emergencyStopped: boolean
+}
+
+export interface RuntimeProbeResult {
+  readonly runtime: RuntimeKind
+  readonly available: boolean
+  readonly version?: string
+  readonly authenticated?: boolean
+  readonly executable?: string
+  readonly mode?: string
+  readonly capabilities: readonly string[]
+  readonly guidance?: string
+  readonly checkedAt: string
+}
+
+export interface HealthSnapshot {
+  readonly dshVersion: string
+  readonly dshCompatible: boolean
+  readonly bridgeEndpoint?: string
+  readonly sqlitePath: string
+  readonly sqliteOk: boolean
+  readonly runtimes: Readonly<Record<RuntimeKind, RuntimeProbeResult>>
+}
+
+export type LedgerOpType =
+  | 'team/initialized'
+  | 'role/registered'
+  | 'role/updated'
+  | 'role/archived'
+  | 'role/restored'
+  | 'role/deleted'
+  | 'member/added'
+  | 'member/updated'
+  | 'member/deleted'
+  | 'member/state-changed'
+  | 'member/bound'
+  | 'member/worktree-bound'
+  | 'thread/started'
+  | 'thread/closed'
+  | 'thread/deleted'
+  | 'message/posted'
+  | 'message/read'
+  | 'task/created'
+  | 'task/updated'
+  | 'task/submitted'
+  | 'task/reviewed'
+  | 'run/started'
+  | 'run/ended'
+  | 'delivery/created'
+  | 'delivery/updated'
+  | 'approval/requested'
+  | 'approval/decided'
+  | 'settings/updated'
+
+export interface LedgerOpRecord {
+  readonly seq: number
+  readonly teamId: string
+  readonly at: string
+  readonly actor: string
+  readonly idempotencyKey: string
+  readonly opType: LedgerOpType
+  readonly payload: Readonly<Record<string, unknown>>
+  readonly schemaVersion: number
+}
+
+export type RuntimeEvent =
+  | { readonly type: 'status'; readonly state: MemberState }
+  | { readonly type: 'message.delta'; readonly text: string }
+  | { readonly type: 'message.final'; readonly text: string }
+  | { readonly type: 'tool.call'; readonly id: string; readonly name: string; readonly inputDigest: string; readonly summary?: string }
+  | { readonly type: 'tool.result'; readonly id: string; readonly ok: boolean; readonly summary?: string }
+  | { readonly type: 'permission.request'; readonly request: PermissionRequest }
+  | { readonly type: 'usage'; readonly inputTokens?: number; readonly outputTokens?: number }
+  | { readonly type: 'binding'; readonly runtimeRef: RuntimeRef }
+  | { readonly type: 'error'; readonly error: RuntimeError }
+
+export type ChangeScope =
+  | 'teams'
+  | 'members'
+  | 'threads'
+  | 'messages'
+  | 'tasks'
+  | 'roles'
+  | 'runs'
+  | 'approvals'
+  | 'settings'
+  | 'health'
+
+export interface ChangeNotification {
+  readonly version: number
+  readonly teamId: string
+  readonly scopes: readonly ChangeScope[]
+  readonly at: string
+}
+
+export interface TeamSnapshot {
+  readonly version: number
+  readonly team: Team
+  readonly teams: readonly Team[]
+  readonly members: readonly Member[]
+  readonly threads: readonly Thread[]
+  readonly messages: readonly Message[]
+  readonly tasks: readonly Task[]
+  readonly roles: readonly LoadedRolePack[]
+  readonly runs: readonly Run[]
+  readonly approvals: readonly Approval[]
+  readonly settings: TeamSettings
+  readonly health: HealthSnapshot
+}
+
+export interface MaterializationPreview {
+  readonly roleId: string
+  readonly scope: RoleScope
+  readonly dshPresetYaml: string
+  readonly codexConfigPreview: string
+  readonly antigravityAgentMd: string
+  readonly antigravityExcludeEntries: readonly string[]
+  readonly warnings: readonly string[]
+}

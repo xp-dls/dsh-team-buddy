@@ -1,0 +1,16 @@
+node_modules/
+lib/
+dist/
+packages/*/lib/
+packages/*/*/lib/
+.tmp/
+debug.log
+*.tsbuildinfo
+coverage/
+.DS_Store
+Thumbs.db
+buddy test/
+docs/
+dsh-agent-team/
+buddy scan/
+

@@ -1,0 +1,24 @@
+- insert:
+    - id: team-buddy-scope
+      name: cordis:group
+      group: true
+      isolate:
+        agentPresets: true
+      config:
+        # Private preset registry isolated from ordinary DSH sessions.
+        # Skills isolation lives inside each dynamically registered member preset.
+        - id: team-buddy-preset-registry
+          name: '@deepseek-ai/dsh-agent-preset-registry'
+          config:
+            default: team-buddy-member
+        # Placeholder default preset to satisfy registry contract without exposing tools.
+        - id: team-buddy-preset-default
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: team-buddy-member
+            plugins: []
+        - id: team-buddy-host
+          name: '@dsh-team-buddy/dsh-team-buddy/host'
+    # Root package exports Host noop on '.' and Web client on './client' with `dsh.client` manifest.
+    - id: team-buddy-client
+      name: '@dsh-team-buddy/dsh-team-buddy'

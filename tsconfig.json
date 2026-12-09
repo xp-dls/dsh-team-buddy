@@ -1,0 +1,51 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "baseUrl": ".",
+    "paths": {
+      "@dsh-team-buddy/dsh-team-buddy/shared": ["./packages/shared/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/host": ["./packages/host/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/remote": ["./packages/host/src/remote.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/typert": ["./packages/host/src/typert.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/bridge": ["./packages/bridge/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/tools": ["./packages/tools/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/client": ["./packages/client/src/client/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/adapters/contract": ["./packages/adapters/contract/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/adapters/dsh": ["./packages/adapters/dsh/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/adapters/codex": ["./packages/adapters/codex/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/adapters/antigravity": ["./packages/adapters/antigravity/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "packages/*/*/src/**/*.ts",
+    "packages/*/*/src/**/*.tsx",
+    "scripts/**/*.ts",
+    "tests/**/*.ts",
+    "tests/**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "dsh-agent-team",
+    ".tmp",
+    "packages/*/lib",
+    "packages/*/*/lib"
+  ]
+}

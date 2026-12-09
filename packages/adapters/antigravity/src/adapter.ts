@@ -1,0 +1,620 @@
+/**
+ * Antigravity (`agy acp`) RuntimeAdapter with project-scoped role/skill loading,
+ * zero-pollution external `--add-dir` materialization (plus optional worktree `info/exclude`
+ * fallback), ACP `session/new` MCP injection, and UI permission request bridge.
+ */
+
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { cp, mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import {
+  classifyRuntimeError,
+  memberDirName,
+  sanitizePathSegment,
+  type LoadedRolePack,
+  type MemberState,
+  type PermissionDecision,
+  type PermissionRequest,
+  type RuntimeEvent,
+  type RuntimeProbeResult,
+  type RuntimeRef,
+} from '@dsh-team-buddy/dsh-team-buddy/shared'
+import {
+  AsyncEventQueue,
+  type BridgeConnectionSpec,
+  type DeliveryBatch,
+  type DeliveryReceipt,
+  type MaterializedRuntime,
+  type MaterializeRequest,
+  type RuntimeAdapter,
+  type RuntimeProfile,
+  type RuntimeSession,
+  type RuntimeSnapshot,
+  type StartRequest,
+} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+
+const execFileAsync = promisify(execFile)
+
+export interface AntigravityAdapterOptions {
+  readonly executable?: string
+  /**
+   * When false (default, zero-pollution), writes `.agents/agents/tb-<member>/agent.md`
+   * and skills into the external member runtime directory and passes `--add-dir`.
+   * When true, writes into `<worktree>/.agents/.../tb-<member>/` and reports them in
+   * `managedWorktreePaths` for automatic `.git/info/exclude` protection.
+   */
+  readonly writeIntoWorktree?: boolean
+  readonly approvalTimeoutMs?: number
+  readonly graceShutdownMs?: number
+}
+
+interface PendingRpc {
+  readonly resolve: (value: unknown) => void
+  readonly reject: (err: Error) => void
+}
+
+interface PendingPermission {
+  readonly rpcId: string | number
+  readonly timer: ReturnType<typeof setTimeout>
+  readonly resolveDecision: (decision: PermissionDecision) => void
+}
+
+interface AgyLiveSession extends RuntimeSession {
+  readonly proc: ChildProcess
+  readonly queue: AsyncEventQueue<RuntimeEvent>
+  readonly pending: Map<number, PendingRpc>
+  readonly permissions: Map<string, PendingPermission>
+  readonly role: LoadedRolePack
+  readonly stableInstructions: string
+  readonly agentFlagUsed: boolean
+  firstPromptSent: boolean
+  nextRpcId: number
+  state: MemberState
+  binding?: RuntimeRef
+  activeRunId?: string
+  accumulatedText: string
+  readonly startedAt: string
+  lastActivityAt: string
+  buffer: string
+  disposed: boolean
+}
+
+export function renderAntigravityAgentMd(role: LoadedRolePack, agentName: string, stableInstructions: string): string {
+  const tools: string[] = []
+  if (role.config.capabilities.fs === 'read' || role.config.capabilities.fs === 'write') {
+    tools.push('read_file', 'list_dir', 'grep_search')
+  }
+  if (role.config.capabilities.fs === 'write') {
+    tools.push('edit_file', 'write_file')
+  }
+  if (role.config.capabilities.shell !== 'none') {
+    tools.push('run_command')
+  }
+  const model = role.config.runtime.model?.antigravity || 'inherit'
+  const cmdPolicy = role.config.runtime.options?.antigravity?.commandExecutionPolicy ?? 'sandbox'
+
+  return [
+    '---',
+    `name: ${agentName}`,
+    `description: ${JSON.stringify(role.config.description)}`,
+    `tools: [${tools.join(', ')}]`,
+    'mainAgent: true',
+    'subagent: false',
+    `model: ${model}`,
+    `commandExecutionPolicy: ${cmdPolicy}`,
+    '---',
+    '',
+    stableInstructions.trim(),
+    '',
+  ].join('\n')
+}
+
+function buildAcpMcpServers(role: LoadedRolePack, bridge?: BridgeConnectionSpec): Array<Record<string, unknown>> {
+  const servers: Array<Record<string, unknown>> = []
+
+  if (bridge) {
+    servers.push({
+      name: 'team',
+      command: process.execPath,
+      args: [
+        bridge.bridgeScriptPath,
+        '--endpoint',
+        bridge.endpoint,
+        '--member',
+        bridge.memberId,
+        '--tools',
+        bridge.allowedTools.join(','),
+      ],
+      env: [{ name: 'TB_BRIDGE_TOKEN', value: bridge.token }],
+    })
+  }
+
+  for (const [name, cfg] of Object.entries(role.mcp.mcpServers)) {
+    if (cfg.transport === 'stdio' && cfg.command) {
+      servers.push({
+        name,
+        command: cfg.command,
+        args: cfg.args ?? [],
+        env: Object.entries(cfg.env ?? {}).map(([k, v]) => ({ name: k, value: v })),
+      })
+    } else if (cfg.url) {
+      servers.push({
+        name,
+        type: 'http',
+        url: cfg.url,
+        headers: Object.entries(cfg.headers ?? {}).map(([k, v]) => ({ name: k, value: v })),
+      })
+    }
+  }
+
+  return servers
+}
+
+function isReadOnlyPermissionAllowed(req: PermissionRequest, role: LoadedRolePack): boolean {
+  if (!req.readOnly) return false
+  if (req.kind === 'network') return role.config.capabilities.network
+  return role.config.capabilities.fs !== 'none'
+}
+
+export class AntigravityRuntimeAdapter implements RuntimeAdapter {
+  readonly kind = 'antigravity' as const
+  private readonly sessions = new Map<string, AgyLiveSession>()
+  private readonly executable: string
+  private readonly writeIntoWorktree: boolean
+  private readonly approvalTimeoutMs: number
+  private readonly graceShutdownMs: number
+
+  constructor(options: AntigravityAdapterOptions = {}) {
+    this.executable = options.executable ?? 'agy'
+    this.writeIntoWorktree = options.writeIntoWorktree ?? false
+    this.approvalTimeoutMs = options.approvalTimeoutMs ?? 5 * 60 * 1000
+    this.graceShutdownMs = options.graceShutdownMs ?? 3_000
+  }
+
+  async probe(profile?: RuntimeProfile): Promise<RuntimeProbeResult> {
+    const exe = profile?.executable ?? this.executable
+    const checkedAt = new Date().toISOString()
+    try {
+      const { stdout: verOut } = await execFileAsync(exe, ['--version'], {
+        shell: process.platform === 'win32',
+        windowsHide: true,
+        timeout: 8_000,
+      })
+      const { stdout: acpOut } = await execFileAsync(exe, ['acp', '--help'], {
+        shell: process.platform === 'win32',
+        windowsHide: true,
+        timeout: 8_000,
+      })
+      const caps = ['acp-v1', 'mcp-session-new', 'permission-bridge']
+      if (acpOut.includes('--agent')) caps.push('cli-agent-flag')
+      if (acpOut.includes('--add-dir')) caps.push('cli-add-dir')
+      if (acpOut.includes('--sandbox')) caps.push('cli-sandbox')
+      return {
+        runtime: 'antigravity',
+        available: true,
+        version: verOut.trim(),
+        authenticated: true,
+        executable: exe,
+        mode: 'agy-acp',
+        capabilities: caps,
+        checkedAt,
+      }
+    } catch (error) {
+      return {
+        runtime: 'antigravity',
+        available: false,
+        executable: exe,
+        mode: 'agy-acp',
+        capabilities: [],
+        guidance: `Antigravity CLI ("${exe}") unavailable: ${error instanceof Error ? error.message : String(error)}. Install agy CLI and run "agy acp --login".`,
+        checkedAt,
+      }
+    }
+  }
+
+  async materialize(req: MaterializeRequest): Promise<MaterializedRuntime> {
+    const safeMember = memberDirName(req.member.id)
+    const agentName = `tb-${safeMember}`
+    const agyRuntimeDir = join(req.runtimeDir, 'antigravity')
+    const baseRoot = this.writeIntoWorktree ? req.worktreePath : agyRuntimeDir
+
+    const agentDir = join(baseRoot, '.agents', 'agents', agentName)
+    await mkdir(agentDir, { recursive: true })
+    const agentMd = renderAntigravityAgentMd(req.role, agentName, req.stableInstructions)
+    await writeFile(join(agentDir, 'agent.md'), agentMd, 'utf8')
+
+    const managedWorktreePaths: string[] = []
+    if (this.writeIntoWorktree) {
+      managedWorktreePaths.push(`.agents/agents/${agentName}/`)
+    }
+
+    // Materialize role-specific and member-private skills without overwriting repo tracked `.agents/skills`.
+    const skillsTargetRoot = join(baseRoot, '.agents', 'skills')
+    await mkdir(skillsTargetRoot, { recursive: true })
+    for (const skill of req.role.skills) {
+      if (this.writeIntoWorktree && skill.source === 'workspace') {
+        // Workspace skills already exist cleanly in the repository; never copy or overwrite them.
+        continue
+      }
+      const targetName = this.writeIntoWorktree
+        ? `tb-${safeMember}-${sanitizePathSegment(skill.name)}`
+        : sanitizePathSegment(skill.name)
+      const destDir = join(skillsTargetRoot, targetName)
+      await cp(skill.skillDir, destDir, { recursive: true, force: true })
+      if (this.writeIntoWorktree) {
+        managedWorktreePaths.push(`.agents/skills/${targetName}/`)
+      }
+    }
+
+    // Also emit skills.json in external runtime dir so Antigravity can resolve declared skill roots.
+    await mkdir(agyRuntimeDir, { recursive: true })
+    await writeFile(
+      join(agyRuntimeDir, 'skills.json'),
+      JSON.stringify({
+        skills: req.role.skills.map(s => ({ name: s.name, path: s.skillDir })),
+      }, null, 2),
+      'utf8',
+    )
+
+    return {
+      runtime: 'antigravity',
+      packHash: req.role.packHash,
+      runtimeDir: agyRuntimeDir,
+      configPreview: agentMd,
+      managedWorktreePaths,
+      metadata: {
+        agentName,
+        worktreePath: req.worktreePath,
+        agyRuntimeDir,
+        stableInstructions: req.stableInstructions,
+        writeIntoWorktree: this.writeIntoWorktree,
+      },
+    }
+  }
+
+  async start(req: StartRequest): Promise<RuntimeSession> {
+    const meta = req.materialized.metadata
+    const worktreePath = String(meta.worktreePath ?? req.team.workspacePath)
+    const agyRuntimeDir = String(meta.agyRuntimeDir ?? req.materialized.runtimeDir)
+    const agentName = String(meta.agentName ?? `tb-${memberDirName(req.member.id)}`)
+    const stableInstructions = String(meta.stableInstructions ?? req.role.charterContent)
+
+    const args = ['acp', '--stdio', '--agent', agentName]
+    if (!this.writeIntoWorktree) {
+      args.push('--add-dir', agyRuntimeDir)
+    }
+    if (req.role.config.runtime.options?.antigravity?.commandExecutionPolicy === 'sandbox') {
+      args.push('--sandbox')
+    }
+
+    const proc = spawn(this.executable, args, {
+      cwd: worktreePath,
+      shell: process.platform === 'win32',
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env },
+    })
+
+    const now = new Date().toISOString()
+    const session: AgyLiveSession = {
+      id: `agy-${randomUUID()}`,
+      runtime: 'antigravity',
+      memberId: req.member.id,
+      proc,
+      queue: new AsyncEventQueue<RuntimeEvent>(),
+      pending: new Map(),
+      permissions: new Map(),
+      role: req.role,
+      stableInstructions,
+      agentFlagUsed: true,
+      firstPromptSent: false,
+      nextRpcId: 1,
+      state: 'idle',
+      ...(req.resumeBinding ? { binding: req.resumeBinding } : {}),
+      accumulatedText: '',
+      startedAt: now,
+      lastActivityAt: now,
+      buffer: '',
+      disposed: false,
+      respondPermission: async (requestId: string, decision: PermissionDecision) => {
+        await this.resolvePermission(session, requestId, decision)
+      },
+    }
+
+    this.attachProcessListeners(session)
+    this.sessions.set(session.id, session)
+
+    await this.rpcCall(session, 'initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+      clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+    })
+
+    const mcpServers = buildAcpMcpServers(req.role, req.bridge)
+
+    if (req.resumeBinding?.sessionId) {
+      try {
+        await this.rpcCall(session, 'session/resume', {
+          sessionId: req.resumeBinding.sessionId,
+          cwd: worktreePath,
+          mcpServers,
+        })
+        session.binding = { runtime: 'antigravity', sessionId: req.resumeBinding.sessionId }
+      } catch {
+        // Fallback to a fresh ACP session if runtime does not support resuming that sessionId.
+        const created = (await this.rpcCall(session, 'session/new', { cwd: worktreePath, mcpServers })) as { sessionId: string }
+        session.binding = { runtime: 'antigravity', sessionId: created.sessionId }
+      }
+    } else {
+      const created = (await this.rpcCall(session, 'session/new', { cwd: worktreePath, mcpServers })) as { sessionId: string }
+      session.binding = { runtime: 'antigravity', sessionId: created.sessionId }
+    }
+
+    session.queue.push({ type: 'binding', runtimeRef: session.binding })
+    session.queue.push({ type: 'status', state: 'idle' })
+    return session
+  }
+
+  async deliver(session: RuntimeSession, batch: DeliveryBatch, mode: 'queue' | 'steer'): Promise<DeliveryReceipt> {
+    const live = this.requireLive(session.id)
+    const acpSessionId = live.binding?.sessionId
+    if (!acpSessionId) {
+      throw new Error('Antigravity ACP session has no bound sessionId')
+    }
+
+    live.lastActivityAt = new Date().toISOString()
+    live.activeRunId = batch.runId
+    live.accumulatedText = ''
+    live.state = 'running'
+    live.queue.push({ type: 'status', state: 'running' })
+
+    const text = !live.firstPromptSent
+      ? `${live.stableInstructions}\n\n---\n\n${batch.prompt}`
+      : batch.prompt
+    live.firstPromptSent = true
+
+    void this.rpcCall(live, 'session/prompt', {
+      sessionId: acpSessionId,
+      prompt: [{ type: 'text', text }],
+    })
+      .then(() => {
+        live.activeRunId = undefined
+        live.state = 'idle'
+        live.queue.push({ type: 'message.final', text: live.accumulatedText })
+        live.queue.push({ type: 'status', state: 'idle' })
+      })
+      .catch(error => {
+        if (live.disposed) return
+        live.activeRunId = undefined
+        live.state = 'error'
+        live.queue.push({ type: 'error', error: classifyRuntimeError(error, 'protocol') })
+      })
+
+    return { deliveryId: batch.deliveryId, accepted: true, mode }
+  }
+
+  async cancel(session: RuntimeSession): Promise<void> {
+    const live = this.sessions.get(session.id)
+    if (!live || !live.binding?.sessionId) return
+    this.rpcNotify(live, 'session/cancel', { sessionId: live.binding.sessionId })
+  }
+
+  async dispose(session: RuntimeSession): Promise<void> {
+    const live = this.sessions.get(session.id)
+    if (!live) return
+    live.disposed = true
+    this.sessions.delete(session.id)
+    for (const perm of live.permissions.values()) {
+      clearTimeout(perm.timer)
+    }
+    live.permissions.clear()
+    for (const p of live.pending.values()) {
+      p.reject(new Error('Antigravity ACP session disposed'))
+    }
+    live.pending.clear()
+    try {
+      live.proc.stdin?.end()
+      live.proc.kill('SIGTERM')
+    } catch {
+      // ignore
+    }
+    await new Promise(resolveWait => setTimeout(resolveWait, Math.min(200, this.graceShutdownMs)))
+    live.queue.close()
+  }
+
+  events(session: RuntimeSession): AsyncIterable<RuntimeEvent> {
+    return this.requireLive(session.id).queue
+  }
+
+  snapshot(session: RuntimeSession): RuntimeSnapshot {
+    const live = this.requireLive(session.id)
+    return {
+      runtime: 'antigravity',
+      sessionId: live.id,
+      state: live.state,
+      ...(live.binding ? { binding: live.binding } : {}),
+      ...(live.activeRunId ? { activeRunId: live.activeRunId } : {}),
+      startedAt: live.startedAt,
+      lastActivityAt: live.lastActivityAt,
+    }
+  }
+
+  private requireLive(sessionId: string): AgyLiveSession {
+    const live = this.sessions.get(sessionId)
+    if (!live) throw new Error(`Unknown Antigravity session: ${sessionId}`)
+    return live
+  }
+
+  private attachProcessListeners(session: AgyLiveSession): void {
+    session.proc.stdout?.setEncoding('utf8')
+    session.proc.stdout?.on('data', (chunk: string) => {
+      session.buffer += chunk
+      while (true) {
+        const nl = session.buffer.indexOf('\n')
+        if (nl === -1) break
+        const line = session.buffer.slice(0, nl).trim()
+        session.buffer = session.buffer.slice(nl + 1)
+        if (!line) continue
+        this.handleIncomingLine(session, line)
+      }
+    })
+
+    session.proc.on('exit', (code, signal) => {
+      if (session.disposed) return
+      const err = classifyRuntimeError(
+        new Error(`agy acp exited unexpectedly (code=${String(code)}, signal=${String(signal)})`),
+        'transport',
+      )
+      for (const p of session.pending.values()) p.reject(new Error(err.message))
+      session.pending.clear()
+      session.state = 'error'
+      session.queue.push({ type: 'error', error: err })
+      session.queue.close()
+    })
+  }
+
+  private handleIncomingLine(session: AgyLiveSession, line: string): void {
+    let msg: Record<string, unknown>
+    try {
+      msg = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      return
+    }
+
+    // Response to our client->server RPC call
+    if (typeof msg.id === 'number' && !msg.method) {
+      const pending = session.pending.get(msg.id)
+      if (!pending) return
+      session.pending.delete(msg.id)
+      if (msg.error) {
+        const errObj = msg.error as { message?: string }
+        pending.reject(new Error(errObj.message ?? 'ACP JSON-RPC error'))
+      } else {
+        pending.resolve(msg.result)
+      }
+      return
+    }
+
+    const method = typeof msg.method === 'string' ? msg.method : ''
+    const params = (typeof msg.params === 'object' && msg.params !== null ? msg.params : {}) as Record<string, unknown>
+    session.lastActivityAt = new Date().toISOString()
+
+    // Server -> Client permission request
+    if (method === 'session/request_permission' && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+      this.handlePermissionRequest(session, msg.id, params)
+      return
+    }
+
+    // Server -> Client streaming update
+    if (method === 'session/update') {
+      const update = (params.update ?? params) as Record<string, unknown>
+      const kind = String(update.sessionUpdate ?? update.type ?? '')
+      if (kind === 'agent_message_chunk') {
+        const content = update.content as { text?: string } | undefined
+        const text = typeof content?.text === 'string' ? content.text : typeof update.text === 'string' ? update.text : ''
+        if (text) {
+          session.accumulatedText += text
+          session.queue.push({ type: 'message.delta', text })
+        }
+      } else if (kind === 'tool_call') {
+        session.queue.push({
+          type: 'tool.call',
+          id: String(update.toolCallId ?? randomUUID()),
+          name: String(update.title ?? update.name ?? 'tool'),
+          inputDigest: String(update.kind ?? 'tool'),
+        })
+      } else if (kind === 'tool_call_update') {
+        const status = String(update.status ?? '')
+        if (status === 'completed' || status === 'failed') {
+          session.queue.push({
+            type: 'tool.result',
+            id: String(update.toolCallId ?? randomUUID()),
+            ok: status === 'completed',
+            summary: String(update.title ?? status),
+          })
+        }
+      }
+    }
+  }
+
+  private handlePermissionRequest(session: AgyLiveSession, rpcId: string | number, params: Record<string, unknown>): void {
+    const toolCall = (params.toolCall ?? {}) as Record<string, unknown>
+    const rawKind = String(toolCall.kind ?? 'other')
+    const readOnly = rawKind === 'read' || rawKind === 'search' || rawKind === 'list'
+    const kind: PermissionRequest['kind'] =
+      rawKind === 'edit' || rawKind === 'write'
+        ? 'fs_write'
+        : rawKind === 'execute' || rawKind === 'shell'
+          ? 'shell_exec'
+          : rawKind === 'fetch' || rawKind === 'network'
+            ? 'network'
+            : 'other'
+
+    const req: PermissionRequest = {
+      id: `perm-${randomUUID()}`,
+      kind,
+      action: String(toolCall.title ?? rawKind),
+      summary: String(toolCall.title ?? `Permission requested for ${rawKind}`),
+      detail: toolCall,
+      readOnly,
+    }
+
+    if (isReadOnlyPermissionAllowed(req, session.role)) {
+      this.sendRpcResult(session, rpcId, { outcome: { outcome: 'selected', optionId: 'allow_once' } })
+      return
+    }
+
+    session.state = 'waiting_approval'
+    session.queue.push({ type: 'status', state: 'waiting_approval' })
+    session.queue.push({ type: 'permission.request', request: req })
+
+    const timer = setTimeout(() => {
+      void this.resolvePermission(session, req.id, 'denied')
+    }, this.approvalTimeoutMs)
+
+    session.permissions.set(req.id, {
+      rpcId,
+      timer,
+      resolveDecision: decision => {
+        const optionId =
+          decision === 'approved_always' ? 'allow_always' : decision === 'approved_once' ? 'allow_once' : 'reject_once'
+        this.sendRpcResult(session, rpcId, { outcome: { outcome: 'selected', optionId } })
+      },
+    })
+  }
+
+  private async resolvePermission(session: AgyLiveSession, requestId: string, decision: PermissionDecision): Promise<void> {
+    const pending = session.permissions.get(requestId)
+    if (!pending) return
+    session.permissions.delete(requestId)
+    clearTimeout(pending.timer)
+    pending.resolveDecision(decision)
+    if (session.state === 'waiting_approval') {
+      session.state = 'running'
+      session.queue.push({ type: 'status', state: 'running' })
+    }
+  }
+
+  private rpcCall(session: AgyLiveSession, method: string, params: Record<string, unknown>): Promise<unknown> {
+    const id = session.nextRpcId++
+    return new Promise((resolveCall, rejectCall) => {
+      session.pending.set(id, { resolve: resolveCall, reject: rejectCall })
+      session.proc.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`, err => {
+        if (err) {
+          session.pending.delete(id)
+          rejectCall(err)
+        }
+      })
+    })
+  }
+
+  private rpcNotify(session: AgyLiveSession, method: string, params: Record<string, unknown>): void {
+    session.proc.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)
+  }
+
+  private sendRpcResult(session: AgyLiveSession, id: string | number, result: unknown): void {
+    session.proc.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`)
+  }
+}

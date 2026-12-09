@@ -1,0 +1,197 @@
+{
+  "name": "@dsh-team-buddy/dsh-team-buddy",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Multi-runtime Agent Team orchestration plugin for DeepSeek Harness (DSH, Codex, Antigravity) with project-scoped RolePacks, isolated skills/AGENTS.md, and MCP team bridge",
+  "private": false,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0",
+    "dsh": ">=0.2.2-rc.5 <0.2.3"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "roles/**/*",
+    "packages/shared/lib/**/*",
+    "packages/host/lib/**/*",
+    "packages/adapters/contract/lib/**/*",
+    "packages/adapters/dsh/lib/**/*",
+    "packages/adapters/codex/lib/**/*",
+    "packages/adapters/antigravity/lib/**/*",
+    "packages/bridge/lib/**/*",
+    "packages/tools/lib/**/*",
+    "packages/client/lib/**/*",
+    "docs/**/*"
+  ],
+  "main": "./packages/client/lib/index.js",
+  "types": "./packages/client/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./packages/client/lib/index.d.ts",
+      "default": "./packages/client/lib/index.js"
+    },
+    "./client": {
+      "types": "./packages/client/lib/client/index.d.ts",
+      "default": "./packages/client/lib/client/index.js"
+    },
+    "./host": {
+      "types": "./packages/host/lib/index.d.ts",
+      "default": "./packages/host/lib/index.js"
+    },
+    "./shared": {
+      "types": "./packages/shared/lib/index.d.ts",
+      "default": "./packages/shared/lib/index.js"
+    },
+    "./tools": {
+      "types": "./packages/tools/lib/index.d.ts",
+      "default": "./packages/tools/lib/index.js"
+    },
+    "./bridge": {
+      "types": "./packages/bridge/lib/index.d.ts",
+      "default": "./packages/bridge/lib/index.js"
+    },
+    "./bridge-cli": {
+      "types": "./packages/bridge/lib/cli.d.ts",
+      "default": "./packages/bridge/lib/cli.js"
+    },
+    "./typert": {
+      "types": "./packages/host/lib/typert.d.ts",
+      "default": "./packages/host/lib/typert.js"
+    },
+    "./remote": {
+      "types": "./packages/host/lib/remote.d.ts",
+      "default": "./packages/host/lib/remote.js"
+    },
+    "./member-skills": {
+      "types": "./packages/adapters/dsh/lib/member-skills.d.ts",
+      "default": "./packages/adapters/dsh/lib/member-skills.js"
+    },
+    "./member-context": {
+      "types": "./packages/adapters/dsh/lib/member-context.d.ts",
+      "default": "./packages/adapters/dsh/lib/member-context.js"
+    },
+    "./adapters/contract": {
+      "types": "./packages/adapters/contract/lib/index.d.ts",
+      "default": "./packages/adapters/contract/lib/index.js"
+    },
+    "./adapters/dsh": {
+      "types": "./packages/adapters/dsh/lib/index.d.ts",
+      "default": "./packages/adapters/dsh/lib/index.js"
+    },
+    "./adapters/codex": {
+      "types": "./packages/adapters/codex/lib/index.d.ts",
+      "default": "./packages/adapters/codex/lib/index.js"
+    },
+    "./adapters/antigravity": {
+      "types": "./packages/adapters/antigravity/lib/index.d.ts",
+      "default": "./packages/adapters/antigravity/lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "external": [
+        "@deepseek-ai/dsh-api-gateway/client"
+      ],
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "scripts": {
+    "clean": "node scripts/clean.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:tsc": "node scripts/build-packages.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "build": "npm run clean && npm run build:tsc && npm run build:client",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "validate:roles": "node --import tsx scripts/validate-rolepacks.ts",
+    "check:artifact": "node scripts/check-artifact.mjs"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.95.1",
+    "yaml": "^2.8.0",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-agent": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-agent-default-model": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-agent-instructions": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-agent-preset": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-agent-preset-registry": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-agent-tool-presentation": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-api-remotes": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-api-session-controller": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-api-workspace-controller": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-client-ui-conversation": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-client-ui-layout": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-client-ui-sidebar": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-client-ui-workspace": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-compaction-basic": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-compaction-tool-result-pruner": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-home-paths": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-mcp-client": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-persona": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-sandbox-policy": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-scope": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-session": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-skill": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-skill-filesystem": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-subprocess": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-bash": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-fs": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-fs-search": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-jobs": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-pwsh": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-skill": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.5 <0.2.3",
+    "@deepseek-ai/dsh-workspace": ">=0.2.2-rc.5 <0.2.3",
+    "react": "^18.2.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-sandbox-policy": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-skill": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-skill-filesystem": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-subprocess": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-workspace": "0.2.2-rc.5",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.4.1",
+    "jsdom": "^26.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2",
+    "vitest": "^3.1.2"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "declaration": true,
+    "rootDir": ".",
+    "outDir": "./dist"
+  },
+  "include": [
+    "packages/shared/src/**/*.ts",
+    "packages/adapters/contract/src/**/*.ts",
+    "packages/adapters/dsh/src/**/*.ts",
+    "packages/adapters/codex/src/**/*.ts",
+    "packages/adapters/antigravity/src/**/*.ts",
+    "packages/bridge/src/**/*.ts",
+    "packages/tools/src/**/*.ts",
+    "packages/host/src/**/*.ts",
+    "packages/client/src/index.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dsh-agent-team",
+    ".tmp",
+    "tests",
+    "packages/client/src/client/**"
+  ]
+}

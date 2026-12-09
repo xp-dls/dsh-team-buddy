@@ -1,0 +1,194 @@
+import React, { useEffect, useState } from 'react'
+import type { RuntimeKind, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { TeamBuddyClientApi } from '../types.js'
+import { formatRuntime, useI18n } from '../i18n.js'
+import styles from '../styles.module.css'
+
+export interface SettingsPageProps {
+  readonly teams?: readonly Team[]
+  readonly snapshot: TeamSnapshot
+  readonly api: TeamBuddyClientApi
+  readonly onSelectTeam?: (teamId: string) => void
+  readonly onRefresh: (teamId: string) => Promise<void>
+}
+
+export function SettingsPage({
+  teams,
+  snapshot,
+  api,
+  onSelectTeam,
+  onRefresh,
+}: SettingsPageProps): React.ReactElement {
+  const { t } = useI18n()
+  const [maxConcurrentRuns, setMaxConcurrentRuns] = useState(snapshot.settings.maxConcurrentRuns)
+  const [defaultRuntime, setDefaultRuntime] = useState<RuntimeKind>(snapshot.settings.defaultRuntime)
+  const [idleMinutes, setIdleMinutes] = useState(Math.round(snapshot.settings.idleDisposeMs / 60000))
+  const [worktreeRoot, setWorktreeRoot] = useState(snapshot.settings.worktreeRoot)
+  const [savedMsg, setSavedMsg] = useState<string | null>(null)
+  const [probing, setProbing] = useState(false)
+
+  useEffect(() => {
+    setMaxConcurrentRuns(snapshot.settings.maxConcurrentRuns)
+    setDefaultRuntime(snapshot.settings.defaultRuntime)
+    setIdleMinutes(Math.round(snapshot.settings.idleDisposeMs / 60000))
+    setWorktreeRoot(snapshot.settings.worktreeRoot)
+    setSavedMsg(null)
+  }, [snapshot.team.id, snapshot.settings])
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await api.updateSettings(snapshot.team.id, {
+      maxConcurrentRuns,
+      defaultRuntime,
+      idleDisposeMs: Math.max(1, idleMinutes) * 60_000,
+      worktreeRoot: worktreeRoot.trim(),
+    })
+    setSavedMsg(t('settingsSavedMsg'))
+    await onRefresh(snapshot.team.id)
+  }
+
+  const handleReprobe = async () => {
+    setProbing(true)
+    try {
+      await api.probeHealth()
+      await onRefresh(snapshot.team.id)
+    } finally {
+      setProbing(false)
+    }
+  }
+
+  const health = snapshot.health
+
+  return (
+    <div className={styles.shell}>
+      <header className={styles.header}>
+        <div className={styles.headerGroup}>
+          <h3 style={{ margin: 0 }}>{t('tabSettings')}</h3>
+          {teams && teams.length > 0 && onSelectTeam && (
+            <>
+              <label htmlFor="tb-settings-project-select" className={styles.muted}>
+                {t('projectFilterLabel')}
+              </label>
+              <select
+                id="tb-settings-project-select"
+                className={styles.teamSelect}
+                value={snapshot.team.id}
+                onChange={e => onSelectTeam(e.target.value)}
+              >
+                {teams.map(team => (
+                  <option key={team.id} value={team.id}>
+                    {team.name} ({team.workspacePath})
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
+      </header>
+
+      <div className={styles.content}>
+        <div className={styles.grid2}>
+          <form onSubmit={handleSave} className={styles.card}>
+            <h4 style={{ margin: '0 0 10px' }}>{t('settingsHeading')}</h4>
+            <div style={{ marginBottom: 8 }}>
+              <label className={styles.muted}>{t('settingsMaxConcurrent')}</label>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                className={styles.input}
+                value={maxConcurrentRuns}
+                onChange={e => setMaxConcurrentRuns(Number(e.target.value))}
+              />
+            </div>
+            <div style={{ marginBottom: 8 }}>
+              <label className={styles.muted}>{t('settingsDefaultRuntime')}</label>
+              <select
+                className={styles.select}
+                value={defaultRuntime}
+                onChange={e => setDefaultRuntime(e.target.value as RuntimeKind)}
+              >
+                <option value="dsh">{t('runtimeDsh')}</option>
+                <option value="codex">{t('runtimeCodex')}</option>
+                <option value="antigravity">{t('runtimeAntigravity')}</option>
+              </select>
+            </div>
+            <div style={{ marginBottom: 8 }}>
+              <label className={styles.muted}>{t('settingsIdleRecycle')}</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                className={styles.input}
+                value={idleMinutes}
+                onChange={e => setIdleMinutes(Number(e.target.value))}
+              />
+            </div>
+            <div style={{ marginBottom: 10 }}>
+              <label className={styles.muted}>{t('settingsWorktreeRoot')}</label>
+              <input
+                className={styles.input}
+                value={worktreeRoot}
+                onChange={e => setWorktreeRoot(e.target.value)}
+                placeholder={t('settingsWorktreeRootPlaceholder')}
+              />
+            </div>
+            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>
+              {t('settingsSaveBtn')}
+            </button>
+            {savedMsg && (
+              <span style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)', marginLeft: 10 }}>
+                {savedMsg}
+              </span>
+            )}
+          </form>
+
+          <div className={styles.card}>
+            <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <h4 style={{ margin: 0 }}>{t('settingsHealthHeading')}</h4>
+              <button type="button" className={styles.btn} disabled={probing} onClick={() => void handleReprobe()}>
+                {probing ? t('settingsProbing') : t('settingsReprobe')}
+              </button>
+            </div>
+
+            <div style={{ marginBottom: 8 }}>
+              <strong>{t('settingsDshHost')}</strong> {health.dshVersion}{' '}
+              <span className={`${styles.badge} ${health.dshCompatible ? styles.badgeSuccess : styles.badgeDanger}`}>
+                {health.dshCompatible ? t('settingsCompatible') : t('settingsIncompatible')}
+              </span>
+            </div>
+            <div className={styles.muted} style={{ marginBottom: 4 }}>
+              {t('settingsSqliteWal', {
+                status: health.sqliteOk ? t('settingsSqliteOk') : t('settingsSqliteError'),
+                path: health.sqlitePath,
+              })}
+            </div>
+            <div className={styles.muted} style={{ marginBottom: 10 }}>
+              {t('settingsMcpBridge', { endpoint: health.bridgeEndpoint ?? t('settingsNotListening') })}
+            </div>
+
+            {(['dsh', 'codex', 'antigravity'] as const).map(kind => {
+              const probe = health.runtimes[kind]
+              return (
+                <div key={kind} className={styles.card}>
+                  <div className={styles.row} style={{ justifyContent: 'space-between' }}>
+                    <strong>{formatRuntime(t, kind)}</strong>
+                    <span className={`${styles.badge} ${probe.available ? styles.badgeSuccess : styles.badgeDanger}`}>
+                      {probe.available ? probe.version ?? t('settingsAvailable') : t('settingsUnavailable')}
+                    </span>
+                  </div>
+                  {probe.mode && <div className={styles.muted}>{t('settingsMode', { mode: probe.mode })}</div>}
+                  {probe.guidance && (
+                    <div style={{ color: 'var(--dsw-alias-state-warn-primary, #9a6700)', marginTop: 4 }}>
+                      {probe.guidance}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
