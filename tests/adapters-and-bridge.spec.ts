@@ -38,6 +38,7 @@ import {
   TeamBuddyEngine,
   buildDynamicDeliveryPrompt,
   extractMentions,
+  planMemberDeliveryBuckets,
   type TeammateRosterEntry,
 } from '@dsh-team-buddy/dsh-team-buddy/host'
 
@@ -1801,6 +1802,452 @@ workspace:
       expect(deliveredPrompts[deliveredPrompts.length - 1]?.prompt).not.toContain('MemberHandover')
     } finally {
       await engine.stop()
+    }
+  })
+
+  it('smart-buckets deliveries by sender/thread/task with P0>P1>P2 priority, supports tb_queue_claim without re-delivery, rolls back claimed items on run failure, and preserves declined steer', async () => {
+    // Part A: Pure planner invariants
+    const mainThread = { id: 'th-main', teamId: 't1', kind: 'main' as const, title: 'Main', participants: [], closed: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
+    const dmThread = { id: 'th-dm', teamId: 't1', kind: 'dm' as const, title: 'dev1', participants: ['m-dev'], closed: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
+    const reviewTask = {
+      id: 'task-rev-1001',
+      teamId: 't1',
+      title: 'Review Auth PR',
+      description: 'Check auth',
+      acceptance: 'Pass',
+      kind: 'review_merge' as const,
+      status: 'review' as const,
+      workspaceMode: 'worktree' as const,
+      threadId: 'th-main',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }
+    const msgs = new Map([
+      ['m1', { id: 'm1', teamId: 't1', threadId: 'th-main', author: 'm-pm', body: '@dev1 build feature A', mentions: ['dev1'], createdAt: '2026-01-01T00:00:01Z' }],
+      ['m2', { id: 'm2', teamId: 't1', threadId: 'th-main', author: 'm-pm', body: '@dev1 also add validation to feature A', mentions: ['dev1'], createdAt: '2026-01-01T00:00:02Z' }],
+      ['m3', { id: 'm3', teamId: 't1', threadId: 'th-main', author: 'm-qa', body: '@dev1 fix login bug', mentions: ['dev1'], createdAt: '2026-01-01T00:00:03Z' }],
+      ['m4', { id: 'm4', teamId: 't1', threadId: 'th-main', author: 'm-rev', body: '@dev1 Task "Review Auth PR" (`task-rev-1001`) was **REQUESTED CHANGES** by @rev1.', mentions: ['dev1'], createdAt: '2026-01-01T00:00:04Z' }],
+      ['m5', { id: 'm5', teamId: 't1', threadId: 'th-dm', author: 'human', body: 'Pause V1 compat first', mentions: ['dev1'], createdAt: '2026-01-01T00:00:05Z' }],
+    ])
+    const pending = [
+      { id: 'del-aaaa1111', teamId: 't1', memberId: 'm-dev', messageIds: ['m1'], threadIds: ['th-main'], state: 'pending' as const, attempts: 0, kind: 'agent_message' as const, priority: 2 as const, sourceActor: 'm-pm', createdAt: '2026-01-01T00:00:01Z', updatedAt: '2026-01-01T00:00:01Z' },
+      { id: 'del-aaaa2222', teamId: 't1', memberId: 'm-dev', messageIds: ['m2'], threadIds: ['th-main'], state: 'pending' as const, attempts: 0, kind: 'agent_message' as const, priority: 2 as const, sourceActor: 'm-pm', createdAt: '2026-01-01T00:00:02Z', updatedAt: '2026-01-01T00:00:02Z' },
+      { id: 'del-bbbb1111', teamId: 't1', memberId: 'm-dev', messageIds: ['m3'], threadIds: ['th-main'], state: 'pending' as const, attempts: 0, kind: 'agent_message' as const, priority: 2 as const, sourceActor: 'm-qa', createdAt: '2026-01-01T00:00:03Z', updatedAt: '2026-01-01T00:00:03Z' },
+      { id: 'del-cccc1111', teamId: 't1', memberId: 'm-dev', messageIds: ['m4'], threadIds: ['th-main'], state: 'pending' as const, attempts: 0, taskId: 'task-rev-1001', kind: 'review_feedback' as const, priority: 1 as const, sourceActor: 'm-rev', createdAt: '2026-01-01T00:00:04Z', updatedAt: '2026-01-01T00:00:04Z' },
+      { id: 'del-dddd1111', teamId: 't1', memberId: 'm-dev', messageIds: ['m5'], threadIds: ['th-dm'], state: 'pending' as const, attempts: 0, kind: 'human_message' as const, priority: 0 as const, sourceActor: 'human', createdAt: '2026-01-01T00:00:05Z', updatedAt: '2026-01-01T00:00:05Z' },
+    ]
+    const plan = planMemberDeliveryBuckets({
+      pendingDeliveries: pending,
+      messagesById: msgs,
+      threadsById: new Map([[mainThread.id, mainThread], [dmThread.id, dmThread]]),
+      tasksById: new Map([[reviewTask.id, reviewTask]]),
+      authorNames: new Map([['human', 'human'], ['m-pm', 'pm1'], ['m-qa', 'qa1'], ['m-rev', 'rev1']]),
+      mainThreadId: 'th-main',
+    })
+    // 5 deliveries -> 4 buckets (m1+m2 from same sender in main merged; m3 separate sender; m4 task P1; m5 human P0)
+    expect(plan.allBuckets.length).toBe(4)
+    expect(plan.headBucket?.priorityLabel).toBe('P0')
+    expect(plan.headBucket?.fromHandles).toEqual(['human'])
+    expect(plan.queuedBuckets.map(b => b.priorityLabel)).toEqual(['P1', 'P2', 'P2'])
+    expect(plan.queuedBuckets[0]?.taskId).toBe('task-rev-1001')
+    expect(plan.queuedBuckets[1]?.messages.length).toBe(2) // pm1's two main messages merged!
+    expect(plan.queuedBuckets[2]?.fromHandles).toEqual(['qa1'])
+
+    // Part B: End-to-end engine queue ordering, tb_queue_claim, rollback on failure, and declined steer preservation
+    const dataDir = await makeTempDir('tb-queue-data-')
+    const wsDir = await makeTempDir('tb-queue-ws-')
+    await writeFile(join(wsDir, 'README.md'), '# Queue Test\n', 'utf8')
+
+    const gates: Array<{ resolve: (outcome?: 'ok' | 'fail') => void }> = []
+    const deliveredPrompts: string[] = []
+    let steerAttempts = 0
+    const queues = new Map<string, AsyncEventQueue<RuntimeEvent>>()
+
+    const controlledAdapter: RuntimeAdapter = {
+      kind: 'antigravity',
+      async probe() {
+        return { runtime: 'antigravity', available: true, version: 'fake', authenticated: true, capabilities: [], checkedAt: new Date().toISOString() }
+      },
+      async materialize(req) {
+        return { runtime: 'antigravity', packHash: req.role.packHash, runtimeDir: req.runtimeDir, configPreview: 'ok', managedWorktreePaths: [], metadata: {} }
+      },
+      async start(req) {
+        const id = `ctrl-${req.member.id}-${queues.size + 1}`
+        const q = new AsyncEventQueue<RuntimeEvent>()
+        queues.set(id, q)
+        return { id, runtime: 'antigravity', memberId: req.member.id, binding: { runtime: 'antigravity', sessionId: `s-${id}` }, sessionOrigin: req.resumeBinding ? 'resumed' : 'fresh' }
+      },
+      async deliver(session, batch, mode) {
+        if (mode === 'steer') {
+          steerAttempts++
+          // Simulate Antigravity ACP declining mid-turn steer
+          return { deliveryId: batch.deliveryId, accepted: false, mode: 'steer' }
+        }
+        deliveredPrompts.push(batch.prompt)
+        const q = queues.get(session.id)!
+        let release!: (outcome?: 'ok' | 'fail') => void
+        const gatePromise = new Promise<'ok' | 'fail'>(r => {
+          release = (o = 'ok') => r(o)
+        })
+        gates.push({ resolve: release })
+        void gatePromise.then(outcome => {
+          if (outcome === 'fail') {
+            q.push({ type: 'error', error: { category: 'transport', code: 'sim/crash', message: 'simulated crash', retryable: true } })
+          } else {
+            q.push({ type: 'message.final', text: 'done' })
+          }
+        })
+        return { deliveryId: batch.deliveryId, accepted: true, mode }
+      },
+      async cancel() {},
+      async dispose(session) {
+        queues.get(session.id)?.close()
+        queues.delete(session.id)
+      },
+      events(session) {
+        return queues.get(session.id)!
+      },
+      snapshot(session) {
+        return { runtime: 'antigravity', sessionId: session.id, state: 'idle', binding: session.binding, startedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString() }
+      },
+    }
+
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      adapters: { dsh: controlledAdapter, codex: controlledAdapter, antigravity: controlledAdapter },
+    })
+    await engine.start()
+
+    const waitForPromptCount = async (count: number) => {
+      for (let i = 0; i < 120; i++) {
+        if (deliveredPrompts.length >= count) return
+        await new Promise(r => setTimeout(r, 20))
+      }
+      throw new Error(`Timed out waiting for deliveredPrompts >= ${count} (got ${deliveredPrompts.length})`)
+    }
+
+    const waitForRunCount = async (teamId: string, memberId: string, count: number) => {
+      for (let i = 0; i < 120; i++) {
+        const runs = engine.store.listRuns(teamId, memberId)
+        if (runs.length >= count && runs.every(r => r.status !== 'running' && r.status !== 'starting')) return runs
+        await new Promise(r => setTimeout(r, 20))
+      }
+      throw new Error(`Timed out waiting for ${count} finished runs`)
+    }
+
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-q', name: 'Queue Team', workspacePath: wsDir })
+      const dev = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'antigravity', handle: 'dev1' })
+      const pm = await engine.addMember({ teamId: team.id, roleId: 'software-product-manager', runtime: 'antigravity', handle: 'pm1' })
+      const qa = await engine.addMember({ teamId: team.id, roleId: 'software-qa-engineer', runtime: 'antigravity', handle: 'qa1' })
+
+      // Turn 1 starts on dev1 and pauses on gate[0]
+      await engine.postHumanMessage({ teamId: team.id, body: '@dev1 initial task 0' })
+      await waitForPromptCount(1)
+
+      // While Turn 1 is active: pm1 (P2), qa1 (P2), and human (P0 with steer=true!) all @dev1
+      await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pm-q-1', body: '@dev1 build export feature (pm)' })
+      await engine.executeToolCall(qa.id, 'tb_post', { requestId: 'qa-q-1', body: '@dev1 fix timeout bug (qa)' })
+      await engine.postHumanMessage({ teamId: team.id, body: '@dev1 URGENT human override first', steer: true })
+
+      // Wait briefly for steerActiveMember to be invoked and declined cleanly
+      for (let i = 0; i < 40 && steerAttempts === 0; i++) {
+        await new Promise(r => setTimeout(r, 15))
+      }
+      expect(steerAttempts).toBeGreaterThanOrEqual(1)
+
+      // Declined steer MUST leave all 3 buckets pending (pendingQueueCount === 3)
+      const snapBusy = await engine.getSnapshot(team.id)
+      const devBusy = snapBusy.members.find(m => m.id === dev.id)
+      expect(devBusy?.pendingQueueCount).toBe(3)
+
+      // Finish Turn 1 -> Turn 2 MUST pop P0 human bucket FIRST, and show pm1 + qa1 in Queued Next radar
+      gates[0]!.resolve('ok')
+      await waitForPromptCount(2)
+      const prompt2 = deliveredPrompts[1]!
+      expect(prompt2).toContain('URGENT human override first')
+      expect(prompt2).not.toContain('build export feature (pm)\nTasks:')
+      expect(prompt2).toContain('Queued Next:')
+      expect(prompt2).toContain('from:@pm1')
+      expect(prompt2).toContain('from:@qa1')
+
+      // Extract pm1's queueId from the Queued Next radar and claim it via tb_queue_claim during Turn 2
+      const pmLine = prompt2.split('\n').find(l => l.includes('from:@pm1'))!
+      const pmQueueId = pmLine.match(/\[(q-[a-zA-Z0-9-]+)\s*\|/)![1]!
+
+      const claimRes = await engine.executeToolCall(dev.id, 'tb_queue_claim', {
+        requestId: 'claim-pm-1',
+        queueIds: [pmQueueId],
+      })
+      expect(claimRes.ok).toBe(true)
+      if (claimRes.ok) {
+        const val = claimRes.value as { claimedCount: number; remainingQueuedCount: number; claimed: Array<{ messages: Array<{ body: string }> }> }
+        expect(val.claimedCount).toBe(1)
+        expect(val.remainingQueuedCount).toBe(1)
+        expect(val.claimed[0]!.messages[0]!.body).toContain('build export feature (pm)')
+      }
+
+      // Duplicate requestId must be idempotent
+      const dupClaim = await engine.executeToolCall(dev.id, 'tb_queue_claim', {
+        requestId: 'claim-pm-1',
+        queueIds: [pmQueueId],
+      })
+      expect(dupClaim.ok).toBe(true)
+      if (dupClaim.ok) expect((dupClaim.value as { committed: boolean }).committed).toBe(false)
+
+      // Snapshot immediately reflects only 1 remaining bucket (qa1)
+      const snapAfterClaim = await engine.getSnapshot(team.id)
+      expect(snapAfterClaim.members.find(m => m.id === dev.id)?.pendingQueueCount).toBe(1)
+
+      // Complete Turn 2 -> Turn 3 MUST deliver ONLY qa1 (pm1 was claimed & finalized, NEVER re-delivered!)
+      gates[1]!.resolve('ok')
+      await waitForPromptCount(3)
+      const prompt3 = deliveredPrompts[2]!
+      expect(prompt3).toContain('fix timeout bug (qa)')
+      expect(prompt3).not.toContain('build export feature (pm)')
+
+      // Now test rollback on failure: while Turn 3 is running, pm1 sends a new task; dev1 claims it, then Turn 3 CRASHES
+      await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pm-q-rollback', body: '@dev1 must survive crash rollback' })
+      const snapBeforeRollbackClaim = await engine.getSnapshot(team.id)
+      expect(snapBeforeRollbackClaim.members.find(m => m.id === dev.id)?.pendingQueueCount).toBe(1)
+      const pendingBeforeCrash = engine.store.listPendingDeliveries(team.id).filter(d => d.memberId === dev.id)
+      expect(pendingBeforeCrash.length).toBe(1)
+      const claimBeforeCrash = await engine.executeToolCall(dev.id, 'tb_queue_claim', {
+        requestId: 'claim-before-crash',
+        queueIds: [pendingBeforeCrash[0]!.id],
+      })
+      expect(claimBeforeCrash.ok).toBe(true)
+      // Immediately out of pending queue while Turn 3 is running
+      expect(engine.store.listPendingDeliveries(team.id).filter(d => d.memberId === dev.id).length).toBe(0)
+
+      // Fail Turn 3 -> claimed delivery MUST roll back to pending and automatically deliver in Turn 4!
+      gates[2]!.resolve('fail')
+      await waitForPromptCount(4)
+      expect(deliveredPrompts[3]!).toContain('must survive crash rollback')
+      gates[3]!.resolve('ok')
+      const runs = await waitForRunCount(team.id, dev.id, 4)
+      expect(runs.some(r => r.status === 'failed')).toBe(true)
+      expect(runs.filter(r => r.status === 'completed').length).toBe(3)
+      expect(engine.store.listPendingDeliveries(team.id).filter(d => d.memberId === dev.id).length).toBe(0)
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('uses structured delivery metadata (never prose regex), absorbs same-runId context into single task bucket, and releases deferred agent messages via all 3 triggers', async () => {
+    // Part A: Pure planner invariants (no prose regex false binding + same-runId absorption + multi-task split)
+    const mainThread = { id: 'th-main', teamId: 't1', kind: 'main' as const, title: 'Main', participants: [], closed: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
+    const oldRejectedTask = {
+      id: 'task-old-9999',
+      teamId: 't1',
+      title: 'Old Completed Task',
+      description: 'Already done',
+      acceptance: 'Done',
+      kind: 'work' as const,
+      status: 'done' as const,
+      rejectionCount: 2,
+      workspaceMode: 'worktree' as const,
+      threadId: 'th-main',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }
+    const newTaskA = { ...oldRejectedTask, id: 'task-new-1111', title: 'New Login API', status: 'open' as const, rejectionCount: 0 }
+    const newTaskB = { ...oldRejectedTask, id: 'task-new-2222', title: 'New Billing API', status: 'open' as const, rejectionCount: 0 }
+
+    const msgs = new Map([
+      // Casual prose mention of old task ID -> MUST NOT bind to task-old-9999 or promote to P1!
+      ['m-casual', { id: 'm-casual', teamId: 't1', threadId: 'th-main', author: 'm-pm', runId: 'run-casual', body: '@dev1 I finished task-old-9999, let us chat about next sprint', mentions: ['dev1'], createdAt: '2026-01-01T00:00:01Z' }],
+      // Same run-absorb: plain explanation + single structured task_assigned -> MUST coalesce into task:task-new-1111!
+      ['m-ctx', { id: 'm-ctx', teamId: 't1', threadId: 'th-main', author: 'm-arch', runId: 'run-absorb', body: '@dev1 edge cases for Login API: enforce PKCE', mentions: ['dev1'], createdAt: '2026-01-01T00:00:02Z' }],
+      ['m-task', { id: 'm-task', teamId: 't1', threadId: 'th-main', author: 'm-arch', runId: 'run-absorb', body: '@dev1 Task "New Login API" (`task-new-1111`) assigned', mentions: ['dev1'], createdAt: '2026-01-01T00:00:03Z' }],
+      // Same run-multi: 2 distinct tasks -> MUST stay in separate buckets!
+      ['m-multi-1', { id: 'm-multi-1', teamId: 't1', threadId: 'th-main', author: 'm-qa', runId: 'run-multi', body: '@dev1 Task "New Billing API" (`task-new-2222`)', mentions: ['dev1'], createdAt: '2026-01-01T00:00:04Z' }],
+    ])
+
+    const plan = planMemberDeliveryBuckets({
+      pendingDeliveries: [
+        { id: 'del-cas', teamId: 't1', memberId: 'm-dev', messageIds: ['m-casual'], threadIds: ['th-main'], state: 'pending', attempts: 0, kind: 'agent_message', priority: 2, sourceActor: 'm-pm', sourceRunId: 'run-casual', createdAt: '2026-01-01T00:00:01Z', updatedAt: '2026-01-01T00:00:01Z' },
+        { id: 'del-ctx', teamId: 't1', memberId: 'm-dev', messageIds: ['m-ctx'], threadIds: ['th-main'], state: 'pending', attempts: 0, kind: 'agent_message', priority: 2, sourceActor: 'm-arch', sourceRunId: 'run-absorb', createdAt: '2026-01-01T00:00:02Z', updatedAt: '2026-01-01T00:00:02Z' },
+        { id: 'del-tsk', teamId: 't1', memberId: 'm-dev', messageIds: ['m-task'], threadIds: ['th-main'], state: 'pending', attempts: 0, taskId: 'task-new-1111', kind: 'task_assigned', priority: 2, sourceActor: 'm-arch', sourceRunId: 'run-absorb', createdAt: '2026-01-01T00:00:03Z', updatedAt: '2026-01-01T00:00:03Z' },
+        { id: 'del-m1', teamId: 't1', memberId: 'm-dev', messageIds: ['m-multi-1'], threadIds: ['th-main'], state: 'pending', attempts: 0, taskId: 'task-new-2222', kind: 'task_assigned', priority: 2, sourceActor: 'm-qa', sourceRunId: 'run-multi', createdAt: '2026-01-01T00:00:04Z', updatedAt: '2026-01-01T00:00:04Z' },
+      ],
+      messagesById: msgs,
+      threadsById: new Map([[mainThread.id, mainThread]]),
+      tasksById: new Map([[oldRejectedTask.id, oldRejectedTask], [newTaskA.id, newTaskA], [newTaskB.id, newTaskB]]),
+      authorNames: new Map([['m-pm', 'pm1'], ['m-arch', 'arch1'], ['m-qa', 'qa1']]),
+      mainThreadId: 'th-main',
+    })
+
+    // 4 deliveries -> 3 buckets: casual (no taskId, P2), absorbed task-new-1111 (2 msgs merged!), task-new-2222
+    expect(plan.allBuckets.length).toBe(3)
+    const casualBucket = plan.allBuckets.find(b => b.fromHandles.includes('pm1'))!
+    expect(casualBucket.taskId).toBeUndefined()
+    expect(casualBucket.priorityLabel).toBe('P2')
+    const absorbedBucket = plan.allBuckets.find(b => b.taskId === 'task-new-1111')!
+    expect(absorbedBucket.messages.map(m => m.id)).toEqual(['m-ctx', 'm-task'])
+
+    // Part B: End-to-end 3-trigger deferred release (Trigger 1: structured task; Trigger 2: run end; Trigger 3: timeout cap)
+    // Use real Git repos so A, B, and C each get isolated worktrees and can run in parallel (not blocked by non-git dir write lock).
+    const dataDir = await makeTempDir('tb-defer-data-')
+    const wsDir = await makeTempDir('tb-defer-ws-')
+    await writeFile(join(wsDir, 'README.md'), '# Defer Test\n', 'utf8')
+    execFileSync('git', ['init'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['add', '.'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: wsDir, windowsHide: true })
+
+    const promptsByMember = new Map<string, string[]>()
+    const memberGates = new Map<string, Array<() => void>>()
+    const queues = new Map<string, AsyncEventQueue<RuntimeEvent>>()
+
+    const adapter: RuntimeAdapter = {
+      kind: 'codex',
+      async probe() {
+        return { runtime: 'codex', available: true, version: 'fake', authenticated: true, capabilities: [], checkedAt: new Date().toISOString() }
+      },
+      async materialize(req) {
+        return { runtime: 'codex', packHash: req.role.packHash, runtimeDir: req.runtimeDir, configPreview: 'ok', managedWorktreePaths: [], metadata: {} }
+      },
+      async start(req) {
+        const id = `def-${req.member.id}-${queues.size + 1}`
+        const q = new AsyncEventQueue<RuntimeEvent>()
+        queues.set(id, q)
+        return { id, runtime: 'codex', memberId: req.member.id, binding: { runtime: 'codex', threadId: `t-${id}` }, sessionOrigin: req.resumeBinding ? 'resumed' : 'fresh' }
+      },
+      async deliver(session, batch, mode) {
+        const list = promptsByMember.get(session.memberId) ?? []
+        list.push(batch.prompt)
+        promptsByMember.set(session.memberId, list)
+        const q = queues.get(session.id)!
+        const gateList = memberGates.get(session.memberId) ?? []
+        const gatePromise = new Promise<void>(resolveGate => {
+          gateList.push(resolveGate)
+        })
+        memberGates.set(session.memberId, gateList)
+        void gatePromise.then(() => {
+          q.push({ type: 'message.final', text: 'ok' })
+        })
+        return { deliveryId: batch.deliveryId, accepted: true, mode }
+      },
+      async cancel() {},
+      async dispose(session) {
+        queues.get(session.id)?.close()
+        queues.delete(session.id)
+      },
+      events(session) {
+        return queues.get(session.id)!
+      },
+      snapshot(session) {
+        return { runtime: 'codex', sessionId: session.id, state: 'idle', binding: session.binding, startedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString() }
+      },
+    }
+
+    // Engine 1: long defer cap (30s) to prove Trigger 1 & Trigger 2 fire immediately without waiting for timeout
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      adapters: { dsh: adapter, codex: adapter, antigravity: adapter },
+      agentMessageDeferMs: 30_000,
+    })
+    await engine.start()
+
+    const waitPrompts = async (memberId: string, count: number) => {
+      for (let i = 0; i < 120; i++) {
+        if ((promptsByMember.get(memberId)?.length ?? 0) >= count) return
+        await new Promise(r => setTimeout(r, 20))
+      }
+      throw new Error(`Timed out waiting for ${count} prompts for ${memberId}`)
+    }
+
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-def', name: 'Defer Team', workspacePath: wsDir })
+      const a = await engine.addMember({ teamId: team.id, roleId: 'software-product-manager', runtime: 'codex', handle: 'a1' })
+      const b = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'b1' })
+      const c = await engine.addMember({ teamId: team.id, roleId: 'software-qa-engineer', runtime: 'codex', handle: 'c1' })
+
+      // Start A's live run (held open on gate)
+      await engine.postHumanMessage({ teamId: team.id, body: '@a1 coordinate B and C' })
+      await waitPrompts(a.id, 1)
+
+      // A posts background details to B -> MUST be deferred (B stays idle while A is still running)
+      await engine.executeToolCall(a.id, 'tb_post', { requestId: 'a-post-b', body: '@b1 details: use PKCE + RS256' })
+      await new Promise(r => setTimeout(r, 80))
+      expect(promptsByMember.get(b.id)?.length ?? 0).toBe(0)
+
+      // Trigger 1: A creates structured task for B (while A is STILL running!) -> B MUST wake IMMEDIATELY with BOTH messages coalesced!
+      await engine.executeToolCall(a.id, 'tb_task_create', {
+        requestId: 'a-task-b',
+        title: 'Implement PKCE Auth',
+        description: 'Build PKCE auth endpoint',
+        ownerHandle: 'b1',
+        notifyOwner: true,
+      })
+      await waitPrompts(b.id, 1)
+      const bPrompt = promptsByMember.get(b.id)![0]!
+      expect(bPrompt).toContain('details: use PKCE + RS256')
+      expect(bPrompt).toContain('Implement PKCE Auth')
+
+      // Trigger 2: A posts plain status message to C (no task created) -> C stays deferred while A is running, then wakes IMMEDIATELY when A finishes!
+      await engine.executeToolCall(a.id, 'tb_post', { requestId: 'a-post-c', body: '@c1 heads up, auth work started' })
+      await new Promise(r => setTimeout(r, 80))
+      expect(promptsByMember.get(c.id)?.length ?? 0).toBe(0)
+
+      // Finish A's run -> C wakes immediately!
+      memberGates.get(a.id)![0]!()
+      await waitPrompts(c.id, 1)
+      expect(promptsByMember.get(c.id)![0]!).toContain('heads up, auth work started')
+
+      // Release B and C so engine stops cleanly
+      memberGates.get(b.id)![0]!()
+      memberGates.get(c.id)![0]!()
+      await new Promise(r => setTimeout(r, 60))
+    } finally {
+      await engine.stop()
+    }
+
+    // Trigger 3: Short safety timeout cap (200ms) releases plain message even if sender stays running
+    const dataDir2 = await makeTempDir('tb-defer-cap-data-')
+    const wsDir2 = await makeTempDir('tb-defer-cap-ws-')
+    await writeFile(join(wsDir2, 'README.md'), '# Defer Cap Test\n', 'utf8')
+    execFileSync('git', ['init'], { cwd: wsDir2, windowsHide: true })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir2, windowsHide: true })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: wsDir2, windowsHide: true })
+    execFileSync('git', ['add', '.'], { cwd: wsDir2, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: wsDir2, windowsHide: true })
+    promptsByMember.clear()
+    memberGates.clear()
+
+    const engine2 = new TeamBuddyEngine({
+      dataDir: dataDir2,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      adapters: { dsh: adapter, codex: adapter, antigravity: adapter },
+      agentMessageDeferMs: 200,
+    })
+    await engine2.start()
+    try {
+      const team2 = await engine2.initTeam({ workspaceId: 'ws-def-2', name: 'Defer Cap Team', workspacePath: wsDir2 })
+      const a2 = await engine2.addMember({ teamId: team2.id, roleId: 'software-product-manager', runtime: 'codex', handle: 'a2' })
+      const b2 = await engine2.addMember({ teamId: team2.id, roleId: 'senior-developer', runtime: 'codex', handle: 'b2' })
+
+      await engine2.postHumanMessage({ teamId: team2.id, body: '@a2 start long run' })
+      await waitPrompts(a2.id, 1)
+      await engine2.executeToolCall(a2.id, 'tb_post', { requestId: 'a2-post-b2', body: '@b2 inspect logs in parallel' })
+      // Initially deferred
+      expect(promptsByMember.get(b2.id)?.length ?? 0).toBe(0)
+      // Automatically released by 200ms safety timeout while a2 is STILL running!
+      await waitPrompts(b2.id, 1)
+      expect(promptsByMember.get(b2.id)![0]!).toContain('inspect logs in parallel')
+
+      memberGates.get(a2.id)![0]!()
+      memberGates.get(b2.id)![0]!()
+      await new Promise(r => setTimeout(r, 60))
+    } finally {
+      await engine2.stop()
     }
   })
 })

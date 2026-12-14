@@ -162,6 +162,8 @@ export interface Member {
   readonly activeRunId?: string
   /** Transient runtime hint when member is queued waiting for a physical directory read/write lock. */
   readonly waitingDirLockBy?: string
+  /** Transient count of remaining pending delivery buckets queued for this member. */
+  readonly pendingQueueCount?: number
   readonly todayTokens: number
   readonly totalTokens: number
   readonly createdAt: string
@@ -270,6 +272,29 @@ export interface RunEvent {
   readonly at: string
 }
 
+export type DeliveryPriority = 0 | 1 | 2
+
+export type DeliveryKind =
+  | 'human_message'
+  | 'agent_message'
+  | 'task_assigned'
+  | 'review_requested'
+  | 'review_feedback'
+  | 'task_handoff'
+
+export interface QueuedBucketPreview {
+  readonly queueId: string
+  readonly priority: DeliveryPriority
+  readonly priorityLabel: 'P0' | 'P1' | 'P2'
+  readonly deliveryIds: readonly string[]
+  readonly threadId: string
+  readonly taskId?: string
+  readonly fromHandles: readonly string[]
+  readonly messageCount: number
+  readonly preview: string
+  readonly createdAt: string
+}
+
 export interface Delivery {
   readonly id: string
   readonly teamId: string
@@ -279,6 +304,16 @@ export interface Delivery {
   readonly state: DeliveryState
   readonly attempts: number
   readonly lastError?: string
+  /** Structured task ID explicitly associated by the triggering Host action (never regex-scraped from prose). */
+  readonly taskId?: string
+  /** Semantic origin of this delivery for deterministic bucketing & priority. */
+  readonly kind?: DeliveryKind
+  /** Deterministic priority assigned at creation time (0=P0, 1=P1, 2=P2). */
+  readonly priority?: DeliveryPriority
+  /** Author actor ID (`human`, `system`, or sender `member.id`). */
+  readonly sourceActor?: string
+  /** Sender's active Run ID when created during an agent run (for same-runId coalescing & deferred release). */
+  readonly sourceRunId?: string
   readonly createdAt: string
   readonly updatedAt: string
 }

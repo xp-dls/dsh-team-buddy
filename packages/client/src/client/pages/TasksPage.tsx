@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Task, TaskStatus, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi } from '../types.js'
 import { useI18n, type I18nKey } from '../i18n.js'
@@ -21,11 +22,15 @@ const COLUMNS: readonly { status: TaskStatus; labelKey: I18nKey }[] = [
 export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPageProps): React.ReactElement {
   const { t } = useI18n()
   const [filterTeamId, setFilterTeamId] = useState<string>(activeTeamId || '__all__')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [modalTeamId, setModalTeamId] = useState<string>(activeTeamId || snapshots[0]?.team.id || '')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [acceptance, setAcceptance] = useState('')
   const [ownerId, setOwnerId] = useState('')
   const [reviewerId, setReviewerId] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [modalError, setModalError] = useState<string | null>(null)
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -34,10 +39,42 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
       ? snapshots
       : snapshots.filter(s => s.team.id === filterTeamId)
 
-  const createTarget =
-    (filterTeamId !== '__all__' ? snapshots.find(s => s.team.id === filterTeamId) : undefined) ?? snapshots[0]
+  const defaultCreateTeamId =
+    (filterTeamId !== '__all__' ? snapshots.find(s => s.team.id === filterTeamId)?.team.id : undefined) ??
+    activeTeamId ??
+    snapshots[0]?.team.id ??
+    ''
 
+  const createTarget = snapshots.find(s => s.team.id === modalTeamId) ?? snapshots[0]
   const createActiveMembers = createTarget ? createTarget.members.filter(m => m.state !== 'archived') : []
+
+  useEffect(() => {
+    if (!createOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !creating) {
+        setCreateOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [createOpen, creating])
+
+  const openCreateModal = () => {
+    setModalTeamId(defaultCreateTeamId)
+    setTitle('')
+    setDescription('')
+    setAcceptance('')
+    setOwnerId('')
+    setReviewerId('')
+    setModalError(null)
+    setCreateOpen(true)
+  }
+
+  const closeCreateModal = () => {
+    if (creating) return
+    setCreateOpen(false)
+    setModalError(null)
+  }
 
   const formatActor = (snap: TeamSnapshot, actorId?: string): string => {
     if (!actorId) return t('tasksUnassigned')
@@ -48,12 +85,13 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!createTarget || !title.trim()) return
+    if (!createTarget || !title.trim() || creating) return
     if (ownerId && reviewerId && ownerId === reviewerId) {
-      setError(t('tasksSameOwnerReviewerError'))
+      setModalError(t('tasksSameOwnerReviewerError'))
       return
     }
-    setError(null)
+    setModalError(null)
+    setCreating(true)
     try {
       await api.createTask({
         teamId: createTarget.team.id,
@@ -63,12 +101,17 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
         ...(ownerId ? { ownerMemberId: ownerId } : {}),
         ...(reviewerId ? { reviewerMemberId: reviewerId } : {}),
       })
+      setCreateOpen(false)
       setTitle('')
       setDescription('')
       setAcceptance('')
+      setOwnerId('')
+      setReviewerId('')
       await onRefresh(createTarget.team.id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setModalError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -137,80 +180,24 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
             ))}
           </select>
         </div>
+        {snapshots.length > 0 && (
+          <div className={styles.headerGroup}>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={openCreateModal}
+            >
+              + {t('tasksCreateBtn')}
+            </button>
+          </div>
+        )}
       </header>
 
       <div className={styles.content}>
-        {createTarget && (
-          <form onSubmit={handleCreate} className={styles.card}>
-            <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <h4 style={{ margin: 0 }}>{t('tasksCreateHeading')}</h4>
-              <span className={styles.badge}>{createTarget.team.name}</span>
-            </div>
-            <div className={styles.row} style={{ marginBottom: 8 }}>
-              <input
-                aria-label={t('tasksTitleAria')}
-                className={styles.input}
-                style={{ flex: 2, minWidth: 160 }}
-                placeholder={t('tasksTitlePlaceholder')}
-                value={title}
-                onChange={e => setTitle(e.target.value)}
-              />
-              <select
-                aria-label={t('tasksOwnerAria')}
-                className={styles.select}
-                style={{ flex: 1 }}
-                value={ownerId}
-                onChange={e => setOwnerId(e.target.value)}
-              >
-                <option value="">{t('tasksOwnerOptional')}</option>
-                <option value={HUMAN_ACTOR_ID}>{t('humanMemberLabel')}</option>
-                {createActiveMembers.map(m => (
-                  <option key={m.id} value={m.id}>
-                    @{m.handle}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={t('tasksReviewerAria')}
-                className={styles.select}
-                style={{ flex: 1 }}
-                value={reviewerId}
-                onChange={e => setReviewerId(e.target.value)}
-              >
-                <option value="">{t('tasksReviewerOptional')}</option>
-                <option value={HUMAN_ACTOR_ID}>{t('humanMemberLabel')}</option>
-                {createActiveMembers.map(m => (
-                  <option key={m.id} value={m.id}>
-                    @{m.handle}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className={styles.row} style={{ marginBottom: 8 }}>
-              <input
-                aria-label={t('tasksDescAria')}
-                className={styles.input}
-                style={{ flex: 1 }}
-                placeholder={t('tasksDescPlaceholder')}
-                value={description}
-                onChange={e => setDescription(e.target.value)}
-              />
-              <input
-                aria-label={t('tasksAcceptanceAria')}
-                className={styles.input}
-                style={{ flex: 1 }}
-                placeholder={t('tasksAcceptancePlaceholder')}
-                value={acceptance}
-                onChange={e => setAcceptance(e.target.value)}
-              />
-              <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!title.trim()}>
-                {t('tasksCreateBtn')}
-              </button>
-            </div>
-            {error && (
-              <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: 0 }}>{error}</p>
-            )}
-          </form>
+        {error && (
+          <div className={styles.card} style={{ borderColor: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>
+            <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: 0 }}>{error}</p>
+          </div>
         )}
 
         {visibleSnapshots.map(snap => (
@@ -276,7 +263,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                             </div>
                           </div>
                           {task.description && (
-                            <p className={styles.muted} style={{ margin: '4px 0' }}>
+                            <p className={`${styles.muted} ${styles.tbTaskCardDesc}`}>
                               {task.description}
                             </p>
                           )}
@@ -400,6 +387,201 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
           </section>
         ))}
       </div>
+
+      {createOpen &&
+        createTarget &&
+        createPortal(
+          <div
+            className={styles.modalBackdrop}
+            role="presentation"
+            onClick={e => {
+              if (e.target === e.currentTarget) closeCreateModal()
+            }}
+          >
+            <div
+              className={`${styles.modalDialog} ${styles.tbTaskModalDialog}`}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="tb-create-task-modal-title"
+            >
+              <div className={styles.modalHeader}>
+                <h3 id="tb-create-task-modal-title" style={{ margin: 0, fontSize: 16 }}>
+                  {t('tasksCreateHeading')}
+                </h3>
+                <button
+                  type="button"
+                  className={styles.tbIconBtn}
+                  aria-label={t('cancel')}
+                  disabled={creating}
+                  onClick={closeCreateModal}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleCreate}>
+                {snapshots.length > 1 ? (
+                  <div className={styles.modalField}>
+                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-project">
+                      {t('tasksProjectLabel')}
+                    </label>
+                    <select
+                      id="tb-task-modal-project"
+                      aria-label={t('tasksProjectLabel')}
+                      className={styles.tbTaskSelect}
+                      value={createTarget.team.id}
+                      onChange={e => {
+                        setModalTeamId(e.target.value)
+                        setOwnerId('')
+                        setReviewerId('')
+                        setModalError(null)
+                      }}
+                    >
+                      {snapshots.map(s => (
+                        <option key={s.team.id} value={s.team.id}>
+                          {s.team.name} ({s.team.workspacePath})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className={styles.modalField}>
+                    <span className={styles.tbTaskFieldLabel}>{t('tasksProjectLabel')}</span>
+                    <div className={styles.row} style={{ gap: 8 }}>
+                      <span className={styles.badge}>{createTarget.team.name}</span>
+                      <span className={styles.muted}>{createTarget.team.workspacePath}</span>
+                    </div>
+                  </div>
+                )}
+
+                <div className={styles.modalField}>
+                  <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-title">
+                    {t('tasksTitleAria')} *
+                  </label>
+                  <input
+                    id="tb-task-modal-title"
+                    aria-label={t('tasksTitleAria')}
+                    className={styles.tbTaskInput}
+                    placeholder={t('tasksTitlePlaceholder')}
+                    value={title}
+                    onChange={e => {
+                      setTitle(e.target.value)
+                      setModalError(null)
+                    }}
+                    autoFocus
+                  />
+                </div>
+
+                <div className={styles.tbTaskModalGrid2}>
+                  <div className={styles.modalField}>
+                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-owner">
+                      {t('tasksOwnerAria')}
+                    </label>
+                    <select
+                      id="tb-task-modal-owner"
+                      aria-label={t('tasksOwnerAria')}
+                      className={styles.tbTaskSelect}
+                      value={ownerId}
+                      onChange={e => {
+                        setOwnerId(e.target.value)
+                        setModalError(null)
+                      }}
+                    >
+                      <option value="">{t('tasksOwnerOptional')}</option>
+                      <option value={HUMAN_ACTOR_ID}>{t('humanMemberLabel')}</option>
+                      {createActiveMembers.map(m => (
+                        <option key={m.id} value={m.id}>
+                          @{m.handle}
+                          {m.displayName && m.displayName !== m.handle ? ` (${m.displayName})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className={styles.modalField}>
+                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-reviewer">
+                      {t('tasksReviewerAria')}
+                    </label>
+                    <select
+                      id="tb-task-modal-reviewer"
+                      aria-label={t('tasksReviewerAria')}
+                      className={styles.tbTaskSelect}
+                      value={reviewerId}
+                      onChange={e => {
+                        setReviewerId(e.target.value)
+                        setModalError(null)
+                      }}
+                    >
+                      <option value="">{t('tasksReviewerOptional')}</option>
+                      <option value={HUMAN_ACTOR_ID}>{t('humanMemberLabel')}</option>
+                      {createActiveMembers.map(m => (
+                        <option key={m.id} value={m.id}>
+                          @{m.handle}
+                          {m.displayName && m.displayName !== m.handle ? ` (${m.displayName})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className={styles.modalField}>
+                  <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-desc">
+                    {t('tasksDescAria')}
+                  </label>
+                  <textarea
+                    id="tb-task-modal-desc"
+                    aria-label={t('tasksDescAria')}
+                    className={styles.tbTaskTextarea}
+                    rows={5}
+                    placeholder={t('tasksDescPlaceholder')}
+                    value={description}
+                    onChange={e => setDescription(e.target.value)}
+                  />
+                </div>
+
+                <div className={styles.modalField}>
+                  <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-acceptance">
+                    {t('tasksAcceptanceAria')}
+                  </label>
+                  <textarea
+                    id="tb-task-modal-acceptance"
+                    aria-label={t('tasksAcceptanceAria')}
+                    className={`${styles.tbTaskTextarea} ${styles.tbTaskTextareaCompact}`}
+                    rows={4}
+                    placeholder={t('tasksAcceptancePlaceholder')}
+                    value={acceptance}
+                    onChange={e => setAcceptance(e.target.value)}
+                  />
+                </div>
+
+                {modalError && (
+                  <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>
+                    {modalError}
+                  </p>
+                )}
+
+                <div className={styles.modalFooter}>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    disabled={creating}
+                    onClick={closeCreateModal}
+                  >
+                    {t('cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    disabled={!title.trim() || creating}
+                  >
+                    {creating ? t('tasksCreatingBtn') : t('tasksCreateBtn')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

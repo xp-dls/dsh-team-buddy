@@ -23,6 +23,7 @@ export const TB_TOOL_NAMES = Object.freeze([
   'tb_memory_read',
   'tb_memory_write',
   'tb_team_summary',
+  'tb_queue_claim',
 ] as const)
 
 export type TbToolName = (typeof TB_TOOL_NAMES)[number]

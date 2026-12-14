@@ -384,6 +384,12 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       throw new Error('Antigravity ACP session has no bound sessionId')
     }
 
+    // Antigravity ACP does not support mid-turn steering over an active `session/prompt`.
+    // Decline steer gracefully so Host keeps the message queued at P0 head for immediate next execution.
+    if (mode === 'steer' && live.state === 'running') {
+      return { deliveryId: batch.deliveryId, accepted: false, mode: 'steer' }
+    }
+
     live.lastActivityAt = new Date().toISOString()
     live.activeRunId = batch.runId
     live.accumulatedText = ''

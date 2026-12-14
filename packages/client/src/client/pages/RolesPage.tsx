@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { LoadedRolePack, MaterializationPreview, RoleScope, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { TeamBuddyClientApi } from '../types.js'
 import { formatRuntime, formatScope, useI18n } from '../i18n.js'
@@ -123,7 +124,7 @@ function RolePackFields({
     <>
       <div className={styles.tbRoleEditorGrid}>
         <div className={styles.tbRoleEditorPane}>
-          <label className={styles.muted} htmlFor={`${idPrefix}-role-yaml-input`}>
+          <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-yaml-input`}>
             role.yaml
           </label>
           <textarea
@@ -136,7 +137,7 @@ function RolePackFields({
           />
         </div>
         <div className={styles.tbRoleEditorPane}>
-          <label className={styles.muted} htmlFor={`${idPrefix}-role-charter-input`}>
+          <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-charter-input`}>
             {t('rolesCharterLabel')}
           </label>
           <textarea
@@ -150,20 +151,22 @@ function RolePackFields({
         </div>
       </div>
 
-      <label className={styles.muted} htmlFor={`${idPrefix}-role-mcp-input`}>
-        {t('rolesMcpLabel')}
-      </label>
-      <textarea
-        id={`${idPrefix}-role-mcp-input`}
-        aria-label={t('rolesMcpLabel')}
-        className={`${styles.textarea} ${styles.mono}`}
-        rows={4}
-        value={mcpJsonText}
-        onChange={e => onMcpJsonChange(e.target.value)}
-      />
+      <div className={styles.modalField} style={{ marginTop: 10 }}>
+        <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-mcp-input`}>
+          {t('rolesMcpLabel')}
+        </label>
+        <textarea
+          id={`${idPrefix}-role-mcp-input`}
+          aria-label={t('rolesMcpLabel')}
+          className={`${styles.tbTaskTextarea} ${styles.tbTaskTextareaCompact} ${styles.mono}`}
+          rows={4}
+          value={mcpJsonText}
+          onChange={e => onMcpJsonChange(e.target.value)}
+        />
+      </div>
 
-      <div className={styles.row} style={{ justifyContent: 'space-between', marginTop: 8, marginBottom: 4 }}>
-        <label className={styles.muted}>{t('rolesSkillsSectionLabel')}</label>
+      <div className={styles.row} style={{ justifyContent: 'space-between', marginTop: 8, marginBottom: 6 }}>
+        <label className={styles.tbTaskFieldLabel}>{t('rolesSkillsSectionLabel')}</label>
         <button
           type="button"
           className={styles.btn}
@@ -182,11 +185,11 @@ function RolePackFields({
       </div>
 
       {skills.map((skill, idx) => (
-        <div key={idx} className={styles.card} style={{ padding: 8, marginBottom: 8 }}>
-          <div className={styles.row} style={{ marginBottom: 4 }}>
+        <div key={idx} className={styles.card} style={{ padding: 10, marginBottom: 8 }}>
+          <div className={styles.row} style={{ marginBottom: 6 }}>
             <input
               aria-label={`${t('rolesSkillLabel')} ${idx + 1}`}
-              className={styles.input}
+              className={styles.tbTaskInput}
               style={{ flex: 1 }}
               value={skill.name}
               placeholder={t('rolesSkillNamePlaceholder')}
@@ -203,7 +206,7 @@ function RolePackFields({
             </button>
           </div>
           <textarea
-            className={`${styles.textarea} ${styles.mono}`}
+            className={`${styles.tbTaskTextarea} ${styles.tbTaskTextareaCompact} ${styles.mono}`}
             rows={4}
             value={skill.content}
             onChange={e =>
@@ -229,7 +232,8 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
   const [editError, setEditError] = useState<string | null>(null)
   const [editStatusMsg, setEditStatusMsg] = useState<string | null>(null)
 
-  // Bottom create-only form state
+  // Create RolePack modal state
+  const [createOpen, setCreateOpen] = useState(false)
   const [createRoleId, setCreateRoleId] = useState('custom-role')
   const [createScope, setCreateScope] = useState<RoleScope>('project')
   const [createRoleYamlText, setCreateRoleYamlText] = useState(buildDefaultRoleYaml('custom-role'))
@@ -238,7 +242,6 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
   const [createSkills, setCreateSkills] = useState<EditableSkill[]>([DEFAULT_SKILL])
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const [createStatusMsg, setCreateStatusMsg] = useState<string | null>(null)
 
   // List actions & preview state
   const [selectedRoleKey, setSelectedRoleKey] = useState<string | null>(null)
@@ -247,6 +250,34 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
   const [listBusy, setListBusy] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const [listStatusMsg, setListStatusMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!createOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !createBusy) {
+        setCreateOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [createOpen, createBusy])
+
+  const openCreateModal = () => {
+    setCreateRoleId('custom-role')
+    setCreateScope('project')
+    setCreateRoleYamlText(buildDefaultRoleYaml('custom-role'))
+    setCreateCharterText(DEFAULT_CHARTER)
+    setCreateMcpJsonText(DEFAULT_MCP_JSON)
+    setCreateSkills([DEFAULT_SKILL])
+    setCreateError(null)
+    setCreateOpen(true)
+  }
+
+  const closeCreateModal = () => {
+    if (createBusy) return
+    setCreateOpen(false)
+    setCreateError(null)
+  }
 
   const closeEditRole = () => {
     setEditingTarget(null)
@@ -335,7 +366,6 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     setCreateError(null)
-    setCreateStatusMsg(null)
 
     const targetId = createRoleId.trim()
     if (!ROLE_ID_PATTERN.test(targetId)) {
@@ -360,13 +390,14 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
         replaceSkills: true,
         mode: 'create',
       })
+      setCreateOpen(false)
       setCreateRoleId('custom-role')
       setCreateScope('project')
       setCreateRoleYamlText(buildDefaultRoleYaml('custom-role'))
       setCreateCharterText(DEFAULT_CHARTER)
       setCreateMcpJsonText(DEFAULT_MCP_JSON)
       setCreateSkills([DEFAULT_SKILL])
-      setCreateStatusMsg(
+      setListStatusMsg(
         t('rolesSavedMsg', {
           id: saved.id,
           scope: formatScope(t, saved.scope),
@@ -442,7 +473,16 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
     <div className={styles.grid2}>
       <div>
         <div className={styles.card}>
-          <h4 style={{ margin: '0 0 8px' }}>{t('rolesAvailableHeading')}</h4>
+          <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+            <h4 style={{ margin: 0 }}>{t('rolesAvailableHeading')}</h4>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={openCreateModal}
+            >
+              + {t('rolesCreateHeading')}
+            </button>
+          </div>
           {snapshot.roles.map(r => {
             const key = `${r.scope}:${r.id}`
             const associatedCount = countAssociatedMembers(r)
@@ -641,54 +681,6 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
             <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '8px 0 0' }}>{listError}</p>
           )}
         </div>
-
-        <form aria-label={t('rolesCreateHeading')} onSubmit={handleCreate} className={styles.card}>
-          <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-            <h4 style={{ margin: 0 }}>{t('rolesCreateHeading')}</h4>
-          </div>
-
-          <label className={styles.muted}>{t('rolesIdLabel')}</label>
-          <div className={styles.row} style={{ marginTop: 4, marginBottom: 4 }}>
-            <input
-              aria-label={t('rolesIdAria')}
-              className={styles.input}
-              style={{ flex: 1 }}
-              value={createRoleId}
-              placeholder={t('rolesIdPlaceholder')}
-              onChange={e => handleCreateRoleIdChange(e.target.value)}
-            />
-            <select
-              aria-label={t('rolesScopeAria')}
-              className={styles.select}
-              style={{ width: 220 }}
-              value={createScope}
-              onChange={e => setCreateScope(e.target.value as RoleScope)}
-            >
-              <option value="project">{t('rolesScopeProjectOption')}</option>
-              <option value="global">{t('rolesScopeGlobalOption')}</option>
-            </select>
-            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={createBusy}>
-              {t('rolesCreateBtn')}
-            </button>
-          </div>
-
-          <RolePackFields
-            idPrefix="tb-create"
-            roleYamlText={createRoleYamlText}
-            onRoleYamlChange={setCreateRoleYamlText}
-            charterText={createCharterText}
-            onCharterChange={setCreateCharterText}
-            mcpJsonText={createMcpJsonText}
-            onMcpJsonChange={setCreateMcpJsonText}
-            skills={createSkills}
-            setSkills={setCreateSkills}
-          />
-
-          {createStatusMsg && (
-            <p style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>{createStatusMsg}</p>
-          )}
-          {createError && <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>{createError}</p>}
-        </form>
       </div>
 
       <aside>
@@ -717,6 +709,110 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
           )}
         </div>
       </aside>
+
+      {createOpen &&
+        createPortal(
+          <div
+            className={styles.modalBackdrop}
+            role="presentation"
+            onMouseDown={e => {
+              if (e.target === e.currentTarget) closeCreateModal()
+            }}
+          >
+            <div
+              className={`${styles.modalDialog} ${styles.tbRoleModalDialog}`}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="tb-create-role-modal-title"
+            >
+              <div className={styles.modalHeader}>
+                <h3 id="tb-create-role-modal-title" style={{ margin: 0, fontSize: 16 }}>
+                  {t('rolesCreateHeading')}
+                </h3>
+                <button
+                  type="button"
+                  className={styles.tbIconBtn}
+                  aria-label={t('cancel')}
+                  disabled={createBusy}
+                  onClick={closeCreateModal}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form aria-label={t('rolesCreateHeading')} onSubmit={handleCreate}>
+                <div className={styles.tbTaskModalGrid2}>
+                  <div className={styles.modalField}>
+                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-create-role-id-input">
+                      {t('rolesIdLabel')} *
+                    </label>
+                    <input
+                      id="tb-create-role-id-input"
+                      aria-label={t('rolesIdAria')}
+                      className={styles.tbTaskInput}
+                      value={createRoleId}
+                      placeholder={t('rolesIdPlaceholder')}
+                      onChange={e => handleCreateRoleIdChange(e.target.value)}
+                      autoFocus
+                    />
+                  </div>
+                  <div className={styles.modalField}>
+                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-create-role-scope-select">
+                      {t('rolesScopeAria')}
+                    </label>
+                    <select
+                      id="tb-create-role-scope-select"
+                      aria-label={t('rolesScopeAria')}
+                      className={styles.tbTaskSelect}
+                      value={createScope}
+                      onChange={e => setCreateScope(e.target.value as RoleScope)}
+                    >
+                      <option value="project">{t('rolesScopeProjectOption')}</option>
+                      <option value="global">{t('rolesScopeGlobalOption')}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <RolePackFields
+                  idPrefix="tb-create"
+                  roleYamlText={createRoleYamlText}
+                  onRoleYamlChange={setCreateRoleYamlText}
+                  charterText={createCharterText}
+                  onCharterChange={setCreateCharterText}
+                  mcpJsonText={createMcpJsonText}
+                  onMcpJsonChange={setCreateMcpJsonText}
+                  skills={createSkills}
+                  setSkills={setCreateSkills}
+                />
+
+                {createError && (
+                  <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '8px 0 0' }}>
+                    {createError}
+                  </p>
+                )}
+
+                <div className={styles.modalFooter}>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    disabled={createBusy}
+                    onClick={closeCreateModal}
+                  >
+                    {t('cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    disabled={createBusy || !createRoleId.trim()}
+                  >
+                    {t('rolesCreateBtn')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }
