@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { Member, MemberScope, RoleScope, RuntimeKind, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { TeamBuddyClientApi } from '../types.js'
 import { formatMemberState, formatRunStatus, formatRuntime, formatScope, useI18n } from '../i18n.js'
+import { RolePackDropdown } from '../RolePackDropdown.js'
 import styles from '../styles.module.css'
 
 export interface MembersPageProps {
@@ -14,12 +15,15 @@ export interface MembersPageProps {
 export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): React.ReactElement {
   const { t } = useI18n()
   const [selectedId, setSelectedId] = useState<string>(snapshot.members[0]?.id ?? '')
+  const [addOpen, setAddOpen] = useState(false)
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [memberScope, setMemberScope] = useState<MemberScope>('project')
   const [roleKey, setRoleKey] = useState<string>('')
   const [runtime, setRuntime] = useState<RuntimeKind>(snapshot.settings.defaultRuntime)
   const [modelOverride, setModelOverride] = useState('')
+  const [addError, setAddError] = useState<string | null>(null)
+  const [addBusy, setAddBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -60,6 +64,37 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
     }
   }, [selectedRole, runtime])
 
+  useEffect(() => {
+    if (!addOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !addBusy) {
+        setAddOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [addOpen, addBusy])
+
+  const openAddModal = () => {
+    setHandle('')
+    setDisplayName('')
+    setMemberScope('project')
+    setModelOverride('')
+    setAddError(null)
+    const first = snapshot.roles.find(r => !r.archived)
+    if (first) {
+      setRoleKey(`${first.scope}:${first.id}`)
+      setRuntime(first.config.runtime.default)
+    }
+    setAddOpen(true)
+  }
+
+  const closeAddModal = () => {
+    if (addBusy) return
+    setAddOpen(false)
+    setAddError(null)
+  }
+
   const selected = snapshot.members.find(m => m.id === selectedId) ?? snapshot.members[0]
   const memberRuns = selected ? snapshot.runs.filter(r => r.memberId === selected.id) : []
 
@@ -79,9 +114,11 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmedHandle = handle.trim().replace(/^@/, '')
-    if (!trimmedHandle || !roleKey) return
+    if (!trimmedHandle || !roleKey || addBusy) return
     const [scope, roleId] = roleKey.split(':') as [RoleScope, string]
-    await runAction(async () => {
+    setAddBusy(true)
+    setAddError(null)
+    try {
       const created = await api.addMember({
         teamId: snapshot.team.id,
         memberScope,
@@ -92,11 +129,17 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
       })
+      setAddOpen(false)
       setHandle('')
       setDisplayName('')
       setModelOverride('')
       setSelectedId(created.id)
-    })
+      await onRefresh()
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setAddBusy(false)
+    }
   }
 
   const submitRename = async (e: React.FormEvent) => {
@@ -172,13 +215,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         </div>
         <form onSubmit={e => void submitRename(e)}>
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-rename-member-display">
+            <label className={styles.tbTaskFieldLabel} htmlFor="tb-rename-member-display">
               {t('membersDisplayNameAria')}
             </label>
             <input
               id="tb-rename-member-display"
               aria-label={t('membersDisplayNameAria')}
-              className={styles.input}
+              className={styles.tbTaskInput}
               placeholder={t('memberDisplayNamePlaceholder')}
               value={renameValue}
               onChange={e => setRenameValue(e.target.value)}
@@ -254,94 +297,174 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
     </div>
   ) : null
 
-  return (
-    <div className={styles.grid2}>
-      <div>
-        <form onSubmit={handleAdd} className={styles.card}>
-          <h4 style={{ margin: '0 0 8px' }}>{t('membersAddHeading')}</h4>
-          <div className={styles.row}>
-            <input
-              aria-label={t('membersHandleAria')}
-              className={styles.input}
-              style={{ flex: 1, minWidth: 120 }}
-              placeholder={t('membersHandlePlaceholder')}
-              value={handle}
-              onChange={e => setHandle(e.target.value)}
-            />
-            <input
-              aria-label={t('membersDisplayNameAria')}
-              className={styles.input}
-              style={{ flex: 1, minWidth: 120 }}
-              placeholder={t('memberDisplayNamePlaceholder')}
-              value={displayName}
-              onChange={e => setDisplayName(e.target.value)}
-            />
-            <select
-              aria-label={t('memberScopeLabel')}
-              className={styles.select}
-              style={{ width: 130 }}
-              value={memberScope}
-              onChange={e => setMemberScope(e.target.value as MemberScope)}
-            >
-              <option value="project">{t('memberScopeProject')}</option>
-              <option value="global">{t('memberScopeGlobal')}</option>
-            </select>
-            <select
-              aria-label={t('membersRolePackAria')}
-              className={styles.select}
-              style={{ flex: 1, minWidth: 140 }}
+  const addMemberModal = addOpen ? (
+    <div
+      className={styles.modalBackdrop}
+      role="presentation"
+      onMouseDown={e => {
+        if (e.target === e.currentTarget) closeAddModal()
+      }}
+    >
+      <div
+        className={`${styles.modalDialog} ${styles.tbMemberModalDialog}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tb-add-member-modal-title"
+      >
+        <div className={styles.modalHeader}>
+          <h3 id="tb-add-member-modal-title" style={{ margin: 0, fontSize: 16 }}>
+            {t('membersAddHeading')}
+          </h3>
+          <button
+            type="button"
+            className={styles.tbIconBtn}
+            aria-label={t('cancel')}
+            disabled={addBusy}
+            onClick={closeAddModal}
+          >
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={e => void handleAdd(e)}>
+          <div className={styles.tbTaskModalGrid2}>
+            <div className={styles.modalField}>
+              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-handle">
+                {t('membersHandleAria')} *
+              </label>
+              <input
+                id="tb-members-modal-handle"
+                aria-label={t('membersHandleAria')}
+                className={styles.tbTaskInput}
+                placeholder={t('membersHandlePlaceholder')}
+                value={handle}
+                onChange={e => {
+                  setHandle(e.target.value)
+                  setAddError(null)
+                }}
+                autoFocus
+              />
+            </div>
+
+            <div className={styles.modalField}>
+              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-display">
+                {t('membersDisplayNameAria')}
+              </label>
+              <input
+                id="tb-members-modal-display"
+                aria-label={t('membersDisplayNameAria')}
+                className={styles.tbTaskInput}
+                placeholder={t('memberDisplayNamePlaceholder')}
+                value={displayName}
+                onChange={e => setDisplayName(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className={styles.modalField}>
+            <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-role">
+              {t('membersRolePackAria')}
+            </label>
+            <RolePackDropdown
+              id="tb-members-modal-role"
+              ariaLabel={t('membersRolePackAria')}
+              roles={selectableRoles}
               value={roleKey}
-              disabled={selectableRoles.length === 0}
-              onChange={e => {
-                const nextKey = e.target.value
+              onChange={(nextKey, found) => {
                 setRoleKey(nextKey)
-                const found = selectableRoles.find(r => `${r.scope}:${r.id}` === nextKey)
-                if (found) setRuntime(found.config.runtime.default)
+                setRuntime(found.config.runtime.default)
               }}
-            >
-              {selectableRoles.length === 0 ? (
-                <option value="">{t('membersNoAvailableRoles')}</option>
-              ) : (
-                selectableRoles.map(r => (
-                  <option key={`${r.scope}:${r.id}`} value={`${r.scope}:${r.id}`}>
-                    [{formatScope(t, r.scope)}] {r.config.name} ({r.id})
+            />
+          </div>
+
+          <div className={styles.tbTaskModalGrid2}>
+            <div className={styles.modalField}>
+              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-scope">
+                {t('memberScopeLabel')}
+              </label>
+              <select
+                id="tb-members-modal-scope"
+                aria-label={t('memberScopeLabel')}
+                className={styles.tbTaskSelect}
+                value={memberScope}
+                onChange={e => setMemberScope(e.target.value as MemberScope)}
+              >
+                <option value="project">{t('memberScopeProject')}</option>
+                <option value="global">{t('memberScopeGlobal')}</option>
+              </select>
+            </div>
+
+            <div className={styles.modalField}>
+              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-runtime">
+                {t('membersRuntimeAria')}
+              </label>
+              <select
+                id="tb-members-modal-runtime"
+                aria-label={t('membersRuntimeAria')}
+                className={styles.tbTaskSelect}
+                value={runtime}
+                onChange={e => setRuntime(e.target.value as RuntimeKind)}
+              >
+                {allowedRuntimes.map(rt => (
+                  <option key={rt} value={rt}>
+                    {formatRuntime(t, rt)}
                   </option>
-                ))
-              )}
-            </select>
-            <select
-              aria-label={t('membersRuntimeAria')}
-              className={styles.select}
-              style={{ width: 140 }}
-              value={runtime}
-              onChange={e => setRuntime(e.target.value as RuntimeKind)}
-            >
-              {allowedRuntimes.map(rt => (
-                <option key={rt} value={rt}>
-                  {formatRuntime(t, rt)}
-                </option>
-              ))}
-            </select>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className={styles.modalField}>
+            <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-model">
+              {t('membersModelOverrideAria')}
+            </label>
             <input
+              id="tb-members-modal-model"
               aria-label={t('membersModelOverrideAria')}
-              className={styles.input}
-              style={{ flex: 1, minWidth: 140 }}
+              className={styles.tbTaskInput}
               placeholder={t('memberModelOverridePlaceholder')}
               value={modelOverride}
               onChange={e => setModelOverride(e.target.value)}
             />
+          </div>
+
+          {addError && (
+            <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>{addError}</p>
+          )}
+
+          <div className={styles.modalFooter}>
+            <button type="button" className={styles.btn} disabled={addBusy} onClick={closeAddModal}>
+              {t('cancel')}
+            </button>
             <button
               type="submit"
               className={`${styles.btn} ${styles.btnPrimary}`}
-              disabled={busy || !handle.trim() || !roleKey}
+              disabled={addBusy || !handle.trim() || !roleKey}
             >
-              {busy ? t('membersCreating') : t('membersAddBtn')}
+              {addBusy ? t('membersCreating') : t('membersAddBtn')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  ) : null
+
+  return (
+    <div className={styles.grid2}>
+      <div>
+        <div className={styles.card}>
+          <div className={styles.row} style={{ justifyContent: 'space-between' }}>
+            <h4 style={{ margin: 0 }}>
+              {t('membersListHeading')} ({snapshot.members.length})
+            </h4>
+            <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={openAddModal}>
+              + {t('membersAddBtn')}
             </button>
           </div>
           {error && (
-            <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', marginTop: 6 }}>{error}</p>
+            <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '8px 0 0' }}>{error}</p>
           )}
-        </form>
+        </div>
 
         {snapshot.members.length === 0 ? (
           <div className={styles.card}>
@@ -372,6 +495,11 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                   </span>
                   <span className={styles.badge}>{formatRuntime(t, m.runtime)}</span>
                   <span className={styles.badge}>{formatMemberState(t, m.state)}</span>
+                  {(m.pendingQueueCount ?? 0) > 0 && (
+                    <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                      {t('membersPendingQueue', { count: m.pendingQueueCount ?? 0 })}
+                    </span>
+                  )}
                   {m.waitingDirLockBy && (
                     <span className={`${styles.badge} ${styles.badgeWarn}`}>
                       {t('membersWaitingDirLock', { holders: m.waitingDirLockBy })}
@@ -554,6 +682,9 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         )}
       </aside>
 
+      {addMemberModal && typeof document !== 'undefined' && document.body
+        ? createPortal(addMemberModal, document.body)
+        : addMemberModal}
       {renameModal && typeof document !== 'undefined' && document.body
         ? createPortal(renameModal, document.body)
         : renameModal}

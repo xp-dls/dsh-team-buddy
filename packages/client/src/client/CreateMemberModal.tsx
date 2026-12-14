@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { LoadedRolePack, Member, MemberScope, RoleScope, RuntimeKind, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { formatRuntime, formatScope, useI18n } from './i18n.js'
+import { formatRuntime, useI18n } from './i18n.js'
+import { RolePackDropdown } from './RolePackDropdown.js'
 import type { TeamBuddyClientApi } from './types.js'
 import styles from './styles.module.css'
 
@@ -229,32 +230,19 @@ export function CreateMemberModal({
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-role">
+            <label className={styles.tbTaskFieldLabel} htmlFor="tb-modal-member-role">
               {t('memberRoleLabel')}
             </label>
-            <select
+            <RolePackDropdown
               id="tb-modal-member-role"
-              aria-label={t('memberRoleLabel')}
-              className={styles.select}
+              ariaLabel={t('memberRoleLabel')}
+              roles={selectableRoles}
               value={roleKey}
-              disabled={selectableRoles.length === 0}
-              onChange={e => {
-                const nextKey = e.target.value
+              onChange={(nextKey, found) => {
                 setRoleKey(nextKey)
-                const found = selectableRoles.find(r => `${r.scope}:${r.id}` === nextKey)
-                if (found) setRuntime(found.config.runtime.default)
+                setRuntime(found.config.runtime.default)
               }}
-            >
-              {selectableRoles.length === 0 ? (
-                <option value="">{t('membersNoAvailableRoles')}</option>
-              ) : (
-                selectableRoles.map(r => (
-                  <option key={`${r.scope}:${r.id}`} value={`${r.scope}:${r.id}`}>
-                    [{formatScope(t, r.scope)}] {r.config.name} ({r.id})
-                  </option>
-                ))
-              )}
-            </select>
+            />
           </div>
 
           <div className={styles.modalField}>

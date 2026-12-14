@@ -30,6 +30,7 @@ import {
   type Approval,
   type ChangeNotification,
   type ChangeScope,
+  type Delivery,
   type HealthSnapshot,
   type HumanGateMode,
   type LoadedRolePack,
@@ -71,6 +72,12 @@ import {
   summarizeConciseText,
   type TeammateRosterEntry,
 } from './prompt-assembler.js'
+import {
+  formatQueuedNextPromptSection,
+  planMemberDeliveryBuckets,
+  type MemberQueuePlan,
+  type PlannedDeliveryBucket,
+} from './queue-planner.js'
 import { resolveMcpSecrets, RolePackStore, type RolePackSaveInput } from './rolepack-store.js'
 import {
   formatProjectSpecPromptSection,
@@ -102,7 +109,23 @@ export interface TeamBuddyEngineOptions {
   readonly adapters: Readonly<Partial<Record<RuntimeKind, RuntimeAdapter>>>
   readonly resolveSecret?: (key: string) => string | undefined
   readonly autoStartBridge?: boolean
+  /**
+   * Safety cap (ms) for deferring plain agent messages (`tb_post`/`tb_reply`/`tb_dm`) while the
+   * sender's run is still active, waiting for a companion `tb_task_create`/`tb_handoff` or run end.
+   * Defaults to 45_000 ms. Set to 0 to disable deferring.
+   */
+  readonly agentMessageDeferMs?: number
 }
+
+interface DeferredDeliveryHold {
+  readonly deliveryId: string
+  readonly teamId: string
+  readonly recipientId: string
+  readonly senderRunId: string
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
+const DEFAULT_AGENT_MESSAGE_DEFER_MS = 45_000
 
 interface ActiveSessionState {
   readonly adapter: RuntimeAdapter
@@ -154,6 +177,7 @@ export class TeamBuddyEngine {
   private readonly dataDir: string
   private readonly bridgeScriptPath: string
   private readonly dshVersion: string
+  private readonly agentMessageDeferMs: number
   private readonly adapters: Map<RuntimeKind, RuntimeAdapter>
   private readonly resolveSecret: (key: string) => string | undefined
   private readonly activeSessions = new Map<string, ActiveSessionState>()
@@ -165,6 +189,9 @@ export class TeamBuddyEngine {
   private readonly memberWaitingDirLockBy = new Map<string, string>()
   private readonly teamAutoHandoffHops = new Map<string, number>()
   private readonly memoryWriteRequestIds = new Set<string>()
+  private readonly queueClaimIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
+  private readonly activeRunClaimedDeliveries = new Map<string, Delivery[]>()
+  private readonly deferredDeliveries = new Map<string, DeferredDeliveryHold>()
   private readonly activeBatches = new Set<Promise<void>>()
   private readonly healthCache = new Map<RuntimeKind, RuntimeProbeResult>()
   private probeInFlight?: Promise<HealthSnapshot>
@@ -178,6 +205,7 @@ export class TeamBuddyEngine {
     this.dataDir = resolve(options.dataDir)
     this.bridgeScriptPath = resolve(options.bridgeScriptPath)
     this.dshVersion = options.dshVersion ?? '0.2.2-rc.5'
+    this.agentMessageDeferMs = options.agentMessageDeferMs ?? DEFAULT_AGENT_MESSAGE_DEFER_MS
     this.resolveSecret = options.resolveSecret ?? (key => process.env[key.toUpperCase().replaceAll('.', '_')])
     this.adapters = new Map(
       Object.entries(options.adapters).filter(([, v]) => v !== undefined) as Array<[RuntimeKind, RuntimeAdapter]>,
@@ -257,6 +285,10 @@ export class TeamBuddyEngine {
 
   async stop(): Promise<void> {
     this.disposed = true
+    for (const hold of this.deferredDeliveries.values()) {
+      clearTimeout(hold.timer)
+    }
+    this.deferredDeliveries.clear()
     this.dirLocks.clear()
     this.memberDirLock.clear()
     this.memberWaitingDirLockBy.clear()
@@ -1114,6 +1146,9 @@ export class TeamBuddyEngine {
             memberId,
             messageIds: [messageId],
             threadIds: [threadId],
+            kind: 'human_message',
+            priority: 0,
+            sourceActor: HUMAN_ACTOR_ID,
           },
         })
       }
@@ -1274,6 +1309,10 @@ export class TeamBuddyEngine {
               memberId: ownerMember.id,
               messageIds: [noticeId],
               threadIds: [mainThreadId],
+              taskId: beforeTask.id,
+              kind: 'review_feedback',
+              priority: params.reviewerActor === HUMAN_ACTOR_ID ? 0 : 1,
+              sourceActor: params.reviewerActor,
             },
           })
         }
@@ -1606,9 +1645,23 @@ export class TeamBuddyEngine {
       }
     }
 
+    const pendingAll = this.store.listPendingDeliveries(teamId).filter(d => !this.deferredDeliveries.has(d.id))
+    const pendingByMember = new Map<string, Delivery[]>()
+    for (const del of pendingAll) {
+      const list = pendingByMember.get(del.memberId) ?? []
+      list.push(del)
+      pendingByMember.set(del.memberId, list)
+    }
     const members = this.store.listMembers(teamId).map(m => {
       const waitingBy = this.memberWaitingDirLockBy.get(m.id)
-      return waitingBy ? { ...m, waitingDirLockBy: waitingBy } : m
+      const memberPending = pendingByMember.get(m.id) ?? []
+      const pendingQueueCount =
+        memberPending.length > 0 ? this.planPendingBucketsForMember(teamId, m.id, memberPending).allBuckets.length : 0
+      return {
+        ...m,
+        ...(waitingBy ? { waitingDirLockBy: waitingBy } : {}),
+        ...(pendingQueueCount > 0 ? { pendingQueueCount } : {}),
+      }
     })
     const settings = this.store.getSettings(teamId)
     const projectSpecContent = await readProjectSpecContent(team.workspacePath)
@@ -1829,6 +1882,7 @@ export class TeamBuddyEngine {
           const recipients = this.resolveMessageRecipients(team.id, threadId, member.id, mentions)
           const hopCheck = this.tryConsumeAutoHandoffHop(team.id, recipients.length)
 
+          const createdDeliveries: Array<{ readonly deliveryId: string; readonly recipientId: string }> = []
           const receipt = await this.enqueueWrite(() => {
             const r = this.store.commitOp({
               teamId: team.id,
@@ -1848,18 +1902,24 @@ export class TeamBuddyEngine {
             if (r.committed && recipients.length > 0) {
               if (hopCheck.allowed) {
                 for (const targetId of recipients) {
+                  const deliveryId = `del-${randomUUID()}`
                   this.store.commitOp({
                     teamId: team.id,
                     actor: 'system',
                     idempotencyKey: `del-create:${messageId}:${targetId}`,
                     opType: 'delivery/created',
                     payload: {
-                      deliveryId: `del-${randomUUID()}`,
+                      deliveryId,
                       memberId: targetId,
                       messageIds: [messageId],
                       threadIds: [threadId],
+                      kind: 'agent_message',
+                      priority: 2,
+                      sourceActor: member.id,
+                      ...(member.activeRunId ? { sourceRunId: member.activeRunId } : {}),
                     },
                   })
+                  createdDeliveries.push({ deliveryId, recipientId: targetId })
                 }
               } else {
                 this.commitHopGuardrailAlert(team.id, threadId, member.handle, hopCheck.currentHops, hopCheck.maxHops, messageId)
@@ -1869,8 +1929,18 @@ export class TeamBuddyEngine {
           })
 
           this.emitChange(team.id, ['messages', 'threads', 'runs'])
-          if (receipt.committed && recipients.length > 0 && hopCheck.allowed) {
-            void this.schedulePendingDeliveries(team.id)
+          if (receipt.committed && createdDeliveries.length > 0 && hopCheck.allowed) {
+            const shouldDefer =
+              Boolean(member.activeRunId) &&
+              this.memberRunLocks.has(member.id) &&
+              this.agentMessageDeferMs > 0
+            if (shouldDefer) {
+              for (const item of createdDeliveries) {
+                this.holdDeferredDelivery(team.id, item.deliveryId, item.recipientId, member.activeRunId!)
+              }
+            } else {
+              void this.schedulePendingDeliveries(team.id)
+            }
           }
           return okResult({
             messageId,
@@ -1901,6 +1971,7 @@ export class TeamBuddyEngine {
           const messageId = `msg-${randomUUID()}`
           const hopCheck = this.tryConsumeAutoHandoffHop(team.id, !isHuman ? 1 : 0)
 
+          let dmDeliveryId: string | undefined
           const receipt = await this.enqueueWrite(() => {
             if (!this.store.getThread(threadId)) {
               this.store.commitOp({
@@ -1932,16 +2003,21 @@ export class TeamBuddyEngine {
             })
             if (r.committed && !isHuman) {
               if (hopCheck.allowed) {
+                dmDeliveryId = `del-${randomUUID()}`
                 this.store.commitOp({
                   teamId: team.id,
                   actor: 'system',
                   idempotencyKey: `del-create:${messageId}:${targetId}`,
                   opType: 'delivery/created',
                   payload: {
-                    deliveryId: `del-${randomUUID()}`,
+                    deliveryId: dmDeliveryId,
                     memberId: targetId,
                     messageIds: [messageId],
                     threadIds: [threadId],
+                    kind: 'agent_message',
+                    priority: 2,
+                    sourceActor: member.id,
+                    ...(member.activeRunId ? { sourceRunId: member.activeRunId } : {}),
                   },
                 })
               } else {
@@ -1952,8 +2028,16 @@ export class TeamBuddyEngine {
           })
 
           this.emitChange(team.id, ['messages', 'threads', 'runs'])
-          if (receipt.committed && !isHuman && hopCheck.allowed) {
-            void this.schedulePendingDeliveries(team.id)
+          if (receipt.committed && !isHuman && dmDeliveryId && hopCheck.allowed) {
+            const shouldDefer =
+              Boolean(member.activeRunId) &&
+              this.memberRunLocks.has(member.id) &&
+              this.agentMessageDeferMs > 0
+            if (shouldDefer) {
+              this.holdDeferredDelivery(team.id, dmDeliveryId, targetId, member.activeRunId!)
+            } else {
+              void this.schedulePendingDeliveries(team.id)
+            }
           }
           return okResult({
             messageId,
@@ -2078,6 +2162,11 @@ export class TeamBuddyEngine {
                     memberId: notifyTarget.id,
                     messageIds: [noticeId],
                     threadIds: [threadId],
+                    taskId,
+                    kind: kind === 'review_merge' ? 'review_requested' : 'task_assigned',
+                    priority: kind === 'review_merge' ? 1 : 2,
+                    sourceActor: member.id,
+                    ...(member.activeRunId ? { sourceRunId: member.activeRunId } : {}),
                   },
                 })
               } else {
@@ -2088,7 +2177,12 @@ export class TeamBuddyEngine {
           })
 
           this.emitChange(team.id, ['tasks', 'threads', 'messages'])
-          if (receipt.committed && shouldWake && hopCheck.allowed) {
+          if (receipt.committed && shouldWake && notifyTarget && hopCheck.allowed) {
+            this.releaseDeferredDeliveries({
+              teamId: team.id,
+              recipientId: notifyTarget.id,
+              ...(member.activeRunId ? { senderRunId: member.activeRunId } : {}),
+            })
             void this.schedulePendingDeliveries(team.id)
           }
           return okResult({
@@ -2299,6 +2393,11 @@ export class TeamBuddyEngine {
                         memberId: ownerMember.id,
                         messageIds: [noticeId],
                         threadIds: [mainThreadId],
+                        taskId,
+                        kind: 'review_feedback',
+                        priority: 1,
+                        sourceActor: member.id,
+                        ...(member.activeRunId ? { sourceRunId: member.activeRunId } : {}),
                       },
                     })
                   } else {
@@ -2330,7 +2429,12 @@ export class TeamBuddyEngine {
                 commitSha: beforeTask.sourceCommitSha ?? beforeTask.commitSha,
               })
             }
-            if (receipt.committed && shouldWakeOwner && hopCheck.allowed) {
+            if (receipt.committed && shouldWakeOwner && ownerMember && hopCheck.allowed) {
+              this.releaseDeferredDeliveries({
+                teamId: team.id,
+                recipientId: ownerMember.id,
+                ...(member.activeRunId ? { senderRunId: member.activeRunId } : {}),
+              })
               void this.schedulePendingDeliveries(team.id)
             }
             return okResult({
@@ -2571,6 +2675,15 @@ export class TeamBuddyEngine {
             })
             if (r.committed && target) {
               if (hopCheck.allowed) {
+                const structuredTaskId = createReviewTask
+                  ? createdReviewTaskId
+                  : transferOwnership && task
+                    ? task.id
+                    : task &&
+                        task.status !== 'done' &&
+                        (task.ownerMemberId === target.id || task.reviewerMemberId === target.id)
+                      ? task.id
+                      : undefined
                 this.store.commitOp({
                   teamId: team.id,
                   actor: 'system',
@@ -2581,6 +2694,11 @@ export class TeamBuddyEngine {
                     memberId: target.id,
                     messageIds: [messageId],
                     threadIds: [threadId],
+                    ...(structuredTaskId ? { taskId: structuredTaskId } : {}),
+                    kind: createReviewTask ? 'review_requested' : 'task_handoff',
+                    priority: createReviewTask ? 1 : 2,
+                    sourceActor: member.id,
+                    ...(member.activeRunId ? { sourceRunId: member.activeRunId } : {}),
                   },
                 })
               } else {
@@ -2607,7 +2725,14 @@ export class TeamBuddyEngine {
               commitSha,
             })
           }
-          if (receipt.committed && target && hopCheck.allowed) void this.schedulePendingDeliveries(team.id)
+          if (receipt.committed && target && hopCheck.allowed) {
+            this.releaseDeferredDeliveries({
+              teamId: team.id,
+              recipientId: target.id,
+              ...(member.activeRunId ? { senderRunId: member.activeRunId } : {}),
+            })
+            void this.schedulePendingDeliveries(team.id)
+          }
           return okResult({
             messageId,
             threadId,
@@ -2745,6 +2870,117 @@ export class TeamBuddyEngine {
             entries,
           })
         }
+        case 'tb_queue_claim': {
+          const requestId = String(args.requestId ?? '').trim()
+          const requestedIds = this.normalizeStringList(args.queueIds)
+          if (!requestId || requestedIds.length === 0) {
+            return errResult('tool/invalid-args', 'requestId and non-empty queueIds are required')
+          }
+          const dedupKey = `${member.id}:${requestId}`
+          const cached = this.queueClaimIdempotency.get(dedupKey)
+          if (cached) {
+            return okResult({ ...cached, committed: false })
+          }
+
+          const currentPlan = this.planPendingBucketsForMember(team.id, member.id)
+          const bucketByQueueId = new Map<string, PlannedDeliveryBucket>()
+          const bucketByDeliveryId = new Map<string, PlannedDeliveryBucket>()
+          for (const bucket of currentPlan.allBuckets) {
+            bucketByQueueId.set(bucket.queueId.toLowerCase(), bucket)
+            for (const del of bucket.deliveries) {
+              bucketByDeliveryId.set(del.id.toLowerCase(), bucket)
+            }
+          }
+
+          const matchedBuckets: PlannedDeliveryBucket[] = []
+          const seenBucketKeys = new Set<string>()
+          const unmatchedQueueIds: string[] = []
+          for (const rawId of requestedIds) {
+            const key = rawId.toLowerCase()
+            const bucket = bucketByQueueId.get(key) ?? bucketByDeliveryId.get(key)
+            if (!bucket) {
+              unmatchedQueueIds.push(rawId)
+              continue
+            }
+            if (!seenBucketKeys.has(bucket.bucketKey)) {
+              seenBucketKeys.add(bucket.bucketKey)
+              matchedBuckets.push(bucket)
+            }
+          }
+
+          const targetDeliveries = matchedBuckets.flatMap(b => b.deliveries)
+          const hasActiveRun = this.activeRunClaimedDeliveries.has(member.id)
+          const nextState: 'delivering' | 'delivered' = hasActiveRun ? 'delivering' : 'delivered'
+          const claimedDeliveries: Delivery[] = []
+
+          if (targetDeliveries.length > 0) {
+            await this.enqueueWrite(() => {
+              const livePending = new Map(
+                this.store
+                  .listPendingDeliveries(team.id)
+                  .filter(d => d.memberId === member.id)
+                  .map(d => [d.id, d]),
+              )
+              for (const del of targetDeliveries) {
+                const fresh = livePending.get(del.id)
+                if (!fresh) continue
+                const nextAttempts = fresh.attempts + 1
+                this.store.commitOp({
+                  teamId: team.id,
+                  actor: member.id,
+                  idempotencyKey: `queue-claim:${member.id}:${requestId}:${fresh.id}:${nextAttempts}`,
+                  opType: 'delivery/updated',
+                  payload: {
+                    deliveryId: fresh.id,
+                    state: nextState,
+                    attempts: nextAttempts,
+                  },
+                })
+                claimedDeliveries.push({ ...fresh, state: nextState, attempts: nextAttempts })
+              }
+            })
+          }
+
+          if (hasActiveRun && claimedDeliveries.length > 0) {
+            this.activeRunClaimedDeliveries.get(member.id)!.push(...claimedDeliveries)
+          }
+
+          const claimedDeliveryIdSet = new Set(claimedDeliveries.map(d => d.id))
+          const authorNames = this.buildAuthorNameMap(team.id)
+          const claimedItems = matchedBuckets
+            .filter(b => b.deliveries.some(d => claimedDeliveryIdSet.has(d.id)))
+            .map(b => ({
+              queueId: b.queueId,
+              priorityLabel: b.priorityLabel,
+              threadId: b.threadId,
+              ...(b.taskId ? { taskId: b.taskId } : {}),
+              fromHandles: b.fromHandles,
+              messages: b.messages.map(m => ({
+                messageId: m.id,
+                threadId: m.threadId,
+                authorHandle: authorNames.get(m.author) ?? m.author,
+                ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+                body: m.body,
+                createdAt: m.createdAt,
+              })),
+            }))
+
+          if (claimedDeliveries.length > 0) {
+            this.emitChange(team.id, ['members'])
+          }
+
+          const remainingCount = this.planPendingBucketsForMember(team.id, member.id).allBuckets.length
+          const resultPayload = {
+            claimed: claimedItems,
+            claimedCount: claimedItems.length,
+            unmatchedQueueIds,
+            remainingQueuedCount: remainingCount,
+            deliveryGuidance:
+              'Close out each absorbed task/origin separately via dedicated tb_handoff / tb_reply / tb_task_update mentioning the corresponding downstream @handle; keep Git commits cleanly scoped per reviewable unit.',
+          }
+          this.queueClaimIdempotency.set(dedupKey, resultPayload)
+          return okResult({ ...resultPayload, committed: claimedDeliveries.length > 0 })
+        }
         default:
           return errResult('tool/unknown', `Unknown Team Buddy tool: "${toolName}"`)
       }
@@ -2854,7 +3090,9 @@ export class TeamBuddyEngine {
     const settings = this.store.getSettings(teamId)
     if (settings.emergencyStopped) return
 
-    const pending = this.store.listPendingDeliveries(teamId)
+    const pending = this.store
+      .listPendingDeliveries(teamId)
+      .filter(d => !this.deferredDeliveries.has(d.id))
     if (pending.length === 0) {
       let cleared = false
       for (const m of this.store.listMembers(teamId)) {
@@ -2864,7 +3102,9 @@ export class TeamBuddyEngine {
       return
     }
 
-    // Group pending deliveries by member in FIFO arrival order (coalescing multiple unread messages into 1 turn).
+    // Group pending deliveries by member, then plan priority-ordered smart buckets per member
+    // (pop ONLY the highest-priority head bucket per run; keep remaining buckets pending for
+    // `Queued Next` radar / `tb_queue_claim` / subsequent turns).
     const byMember = new Map<string, typeof pending>()
     for (const del of pending) {
       const list = byMember.get(del.memberId) ?? []
@@ -2881,20 +3121,24 @@ export class TeamBuddyEngine {
     interface Candidate {
       readonly memberId: string
       readonly member: Member
-      readonly batch: typeof pending
+      readonly batch: readonly Delivery[]
       readonly dirKey: string
       readonly accessMode: 'read' | 'write'
     }
     const candidates: Candidate[] = []
-    for (const [memberId, batch] of byMember.entries()) {
+    for (const [memberId, memberPending] of byMember.entries()) {
       const member = this.store.getMember(memberId)
       if (!member || member.state === 'archived' || member.state === 'paused' || member.state === 'error') {
         this.memberWaitingDirLockBy.delete(memberId)
         continue
       }
+      const plan = this.planPendingBucketsForMember(teamId, memberId, memberPending)
+      const headBatch = plan.headBucket?.deliveries
+      if (!headBatch || headBatch.length === 0) continue
+
       if (this.memberRunLocks.has(memberId)) {
         if (opts.steer) {
-          void this.steerActiveMember(teamId, member, batch)
+          void this.steerActiveMember(teamId, member, headBatch)
         }
         continue
       }
@@ -2906,7 +3150,7 @@ export class TeamBuddyEngine {
         accessMode = 'write'
       }
       const dirKey = normalizeDirLockKey(member.worktree?.path ?? team.workspacePath)
-      candidates.push({ memberId, member, batch, dirKey, accessMode })
+      candidates.push({ memberId, member, batch: headBatch, dirKey, accessMode })
     }
 
     // Fair per-physical-directory Read-Write Lock:
@@ -2970,13 +3214,13 @@ export class TeamBuddyEngine {
     }
   }
 
-  private async steerActiveMember(teamId: string, member: Member, batch: readonly ReturnType<TeamBuddyStore['listPendingDeliveries']>[number][]): Promise<void> {
+  private async steerActiveMember(teamId: string, member: Member, batch: readonly Delivery[]): Promise<void> {
     const active = this.activeSessions.get(member.id)
     if (!active || !member.activeRunId) return
     const team = this.requireTeam(teamId)
     const role = await this.resolveRoleForMember(team, member)
     const prompt = await this.buildPromptForBatch(team, member, role, batch)
-    await active.adapter.deliver(
+    const receipt = await active.adapter.deliver(
       active.session,
       {
         deliveryId: batch[0]!.id,
@@ -2987,13 +3231,19 @@ export class TeamBuddyEngine {
       },
       'steer',
     )
-    await this.markDeliveriesState(teamId, batch, 'delivered')
+    // Only mark delivered when the adapter actually accepted mid-turn steering;
+    // adapters without native steer (e.g. Antigravity ACP) return accepted:false so
+    // the P0 message safely remains queued at head for the immediate next turn.
+    if (receipt.accepted) {
+      await this.markDeliveriesState(teamId, batch, 'delivered')
+      this.emitChange(teamId, ['members'])
+    }
   }
 
   private async executeMemberBatch(
     teamId: string,
     memberId: string,
-    batch: readonly ReturnType<TeamBuddyStore['listPendingDeliveries']>[number][],
+    batch: readonly Delivery[],
     triggerByHuman: boolean,
   ): Promise<void> {
     if (this.disposed) return
@@ -3029,6 +3279,7 @@ export class TeamBuddyEngine {
     }
 
     await this.markDeliveriesState(teamId, batch, 'delivering')
+    this.activeRunClaimedDeliveries.set(memberId, [])
     const runId = `run-${randomUUID()}`
     const threadIds = [...new Set(batch.flatMap(b => b.threadIds))]
     const messageIds = [...new Set(batch.flatMap(b => b.messageIds))]
@@ -3058,7 +3309,9 @@ export class TeamBuddyEngine {
       const handoverSection = active.needsHandover
         ? await this.buildMemberHandoverSection(team, member, batch)
         : undefined
-      const prompt = await this.buildPromptForBatch(team, member, role, batch, handoverSection)
+      const remainingBuckets = this.planPendingBucketsForMember(teamId, memberId).allBuckets
+      const queuedNextSection = formatQueuedNextPromptSection(remainingBuckets)
+      const prompt = await this.buildPromptForBatch(team, member, role, batch, handoverSection, queuedNextSection)
       const outcomePromise = this.awaitRunCompletion(teamId, memberId, runId, active, settings)
 
       await adapter.deliver(
@@ -3077,6 +3330,20 @@ export class TeamBuddyEngine {
       await this.markDeliveriesState(teamId, batch, 'delivered')
       const outcome = await outcomePromise
       if (this.disposed) return
+
+      const claimed = this.activeRunClaimedDeliveries.get(memberId) ?? []
+      if (claimed.length > 0) {
+        if (outcome.status === 'completed') {
+          await this.markDeliveriesState(teamId, claimed, 'delivered')
+        } else {
+          await this.markDeliveriesState(
+            teamId,
+            claimed,
+            'pending',
+            `Rolled back to queue after run ${outcome.status}`,
+          )
+        }
+      }
 
       await this.enqueueWrite(() => {
         this.store.commitOp({
@@ -3107,6 +3374,15 @@ export class TeamBuddyEngine {
     } catch (error) {
       if (this.disposed) return
       await this.markDeliveriesState(teamId, batch, 'failed', error instanceof Error ? error.message : String(error))
+      const claimed = this.activeRunClaimedDeliveries.get(memberId) ?? []
+      if (claimed.length > 0) {
+        await this.markDeliveriesState(
+          teamId,
+          claimed,
+          'pending',
+          `Rolled back to queue after execution error: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
       const existingRun = this.store.getRun(runId)
       if (existingRun && existingRun.status === 'running') {
         await this.enqueueWrite(() => {
@@ -3132,7 +3408,48 @@ export class TeamBuddyEngine {
       }
       await this.disposeMemberSession(memberId)
       this.emitChange(teamId, ['runs', 'members'])
+    } finally {
+      this.activeRunClaimedDeliveries.delete(memberId)
+      const released = this.releaseDeferredDeliveries({ teamId, senderRunId: runId })
+      if (released > 0 && !this.disposed) {
+        void this.schedulePendingDeliveries(teamId)
+      }
     }
+  }
+
+  private holdDeferredDelivery(teamId: string, deliveryId: string, recipientId: string, senderRunId: string): void {
+    const existing = this.deferredDeliveries.get(deliveryId)
+    if (existing) clearTimeout(existing.timer)
+    const timer = setTimeout(() => {
+      this.deferredDeliveries.delete(deliveryId)
+      if (!this.disposed) {
+        void this.schedulePendingDeliveries(teamId)
+      }
+    }, this.agentMessageDeferMs)
+    this.deferredDeliveries.set(deliveryId, {
+      deliveryId,
+      teamId,
+      recipientId,
+      senderRunId,
+      timer,
+    })
+  }
+
+  private releaseDeferredDeliveries(filter: {
+    readonly teamId: string
+    readonly recipientId?: string
+    readonly senderRunId?: string
+  }): number {
+    let released = 0
+    for (const [deliveryId, hold] of [...this.deferredDeliveries.entries()]) {
+      if (hold.teamId !== filter.teamId) continue
+      if (filter.recipientId && hold.recipientId !== filter.recipientId) continue
+      if (filter.senderRunId && hold.senderRunId !== filter.senderRunId) continue
+      clearTimeout(hold.timer)
+      this.deferredDeliveries.delete(deliveryId)
+      released++
+    }
+    return released
   }
 
   private async ensureActiveSession(
@@ -3681,12 +3998,49 @@ export class TeamBuddyEngine {
     }
   }
 
+  private buildAuthorNameMap(teamId: string): Map<string, string> {
+    const authorNames = new Map<string, string>([['human', 'human'], ['system', 'system']])
+    for (const m of this.store.listMembers(teamId)) {
+      authorNames.set(m.id, m.handle)
+    }
+    return authorNames
+  }
+
+  private planPendingBucketsForMember(
+    teamId: string,
+    memberId: string,
+    pendingOverride?: readonly Delivery[],
+  ): MemberQueuePlan {
+    const memberPending =
+      pendingOverride ??
+      this.store
+        .listPendingDeliveries(teamId)
+        .filter(d => d.memberId === memberId && !this.deferredDeliveries.has(d.id))
+    if (memberPending.length === 0) {
+      return { queuedBuckets: [], allBuckets: [] }
+    }
+    const messagesById = new Map(this.store.listMessages(teamId, undefined, 500).map(m => [m.id, m]))
+    const threadsById = new Map(this.store.listThreads(teamId).map(t => [t.id, t]))
+    const tasksById = new Map(this.store.listTasks(teamId).map(t => [t.id, t]))
+    const authorNames = this.buildAuthorNameMap(teamId)
+    const mainThreadId = this.store.getMainThread(teamId)?.id
+    return planMemberDeliveryBuckets({
+      pendingDeliveries: memberPending,
+      messagesById,
+      threadsById,
+      tasksById,
+      authorNames,
+      ...(mainThreadId ? { mainThreadId } : {}),
+    })
+  }
+
   private async buildPromptForBatch(
     team: Team,
     member: Member,
     role: LoadedRolePack,
-    batch: readonly ReturnType<TeamBuddyStore['listPendingDeliveries']>[number][],
+    batch: readonly Delivery[],
     handoverSection?: string,
+    queuedNextSection?: string,
   ): Promise<string> {
     const wantedIds = new Set(batch.flatMap(b => b.messageIds))
     const allMsgs = this.store.listMessages(team.id, undefined, 500)
@@ -3698,10 +4052,7 @@ export class TeamBuddyEngine {
     const workflowContent = await readTeamWorkflowContent(team.workspacePath, settings, this.workflowTemplatesDir)
     const workflowSection = formatWorkflowPromptSection(settings, workflowContent)
     const teammates = await this.buildTeammateRoster(team, { excludeMemberId: member.id })
-    const authorNames = new Map<string, string>([['human', 'human']])
-    for (const m of this.store.listMembers(team.id)) {
-      authorNames.set(m.id, m.handle)
-    }
+    const authorNames = this.buildAuthorNameMap(team.id)
     return buildDynamicDeliveryPrompt({
       team,
       member,
@@ -3710,6 +4061,7 @@ export class TeamBuddyEngine {
       ...(projectSpecSection ? { projectSpecSection } : {}),
       workflowSection,
       ...(handoverSection ? { handoverSection } : {}),
+      ...(queuedNextSection ? { queuedNextSection } : {}),
       teammates,
       unreadMessages,
       activeTasks,
@@ -3719,21 +4071,26 @@ export class TeamBuddyEngine {
 
   private async markDeliveriesState(
     teamId: string,
-    batch: readonly ReturnType<TeamBuddyStore['listPendingDeliveries']>[number][],
-    state: 'delivering' | 'delivered' | 'failed',
+    batch: readonly Delivery[],
+    state: 'pending' | 'delivering' | 'delivered' | 'failed',
     lastError?: string,
   ): Promise<void> {
     await this.enqueueWrite(() => {
       for (const del of batch) {
+        const nextAttempts = state === 'delivering' ? del.attempts + 1 : del.attempts
+        const key =
+          state === 'pending'
+            ? `del-state:${del.id}:rollback-pending:${nextAttempts}:${randomUUID().slice(0, 8)}`
+            : `del-state:${del.id}:${state}:${nextAttempts}`
         this.store.commitOp({
           teamId,
           actor: 'system',
-          idempotencyKey: `del-state:${del.id}:${state}:${del.attempts + (state === 'delivering' ? 1 : 0)}`,
+          idempotencyKey: key,
           opType: 'delivery/updated',
           payload: {
             deliveryId: del.id,
             state,
-            attempts: state === 'delivering' ? del.attempts + 1 : del.attempts,
+            attempts: nextAttempts,
             ...(lastError ? { lastError } : {}),
           },
         })

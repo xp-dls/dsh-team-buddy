@@ -1,4 +1,4 @@
-/** Canonical JSON Schema definitions for all 14 `tb_*` Team Buddy collaboration tools. */
+/** Canonical JSON Schema definitions for all 15 `tb_*` Team Buddy collaboration tools. */
 
 import type { TbToolName } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
@@ -262,6 +262,27 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
           type: 'string',
           enum: ['task_submitted', 'task_reviewed', 'task_merged', 'task_handoff', 'task_completed', 'approval_decided'],
           description: 'Optional summary event kind filter.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_queue_claim',
+    description:
+      'Absorb one or more related queued delivery buckets listed under `Queued Next` into your current run. Transitioned items leave the pending queue immediately (marked delivered when this run completes, or rolled back to pending if this run fails/cancels). Do NOT claim unrelated tasks — leave them queued for subsequent turns.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['requestId', 'queueIds'],
+      properties: {
+        requestId: { type: 'string', minLength: 1, description: 'Idempotency key for safe retries.' },
+        queueIds: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 10,
+          items: { type: 'string', minLength: 1 },
+          description: 'Queue bucket IDs (e.g. ["q-a1b2c3d4"]) from the `Queued Next` radar.',
         },
       },
       additionalProperties: false,

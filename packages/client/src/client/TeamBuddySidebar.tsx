@@ -720,6 +720,14 @@ export function TeamBuddySidebar({
                                       ({member.displayName})
                                     </span>
                                   )}
+                                  {member && (member.pendingQueueCount ?? 0) > 0 && (
+                                    <span
+                                      className={`${styles.badge} ${styles.badgeWarn}`}
+                                      style={{ marginLeft: 6, fontSize: 10, padding: '0 5px' }}
+                                    >
+                                      {t('membersPendingQueue', { count: member.pendingQueueCount ?? 0 })}
+                                    </span>
+                                  )}
                                   {th.kind !== 'main' && th.kind !== 'dm' && (
                                     <span className={styles.muted} style={{ marginLeft: 4 }}>
                                       [{formatThreadKind(t, th.kind)}]

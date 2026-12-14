@@ -233,6 +233,20 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }))
     const renameMember = vi.fn(async req => ({ ...snap.members[0]!, displayName: req.displayName }))
     const deleteMember = vi.fn(async () => {})
+    const createTask = vi.fn(async req => ({
+      id: 'task-created-1',
+      teamId: req.teamId,
+      title: req.title,
+      description: req.description,
+      acceptance: req.acceptance,
+      status: 'open' as const,
+      ownerMemberId: req.ownerMemberId,
+      reviewerMemberId: req.reviewerMemberId,
+      workspaceMode: 'worktree' as const,
+      threadId: 'th-task-created-1',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }))
     const setMemberState = vi.fn(async req => ({ ...snap.members[0]!, state: req.state }))
     const rebuildMemberSession = vi.fn(async () => snap.members[0]!)
     const removeTeam = vi.fn(async () => {})
@@ -344,6 +358,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       addMember,
       renameMember,
       deleteMember,
+      createTask,
       setMemberState,
       rebuildMemberSession,
       removeTeam,
@@ -456,16 +471,25 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     await waitFor(() => expect(previewRolePack).toHaveBeenCalledWith('team-1', 'reviewer', 'project'))
     expect(await screen.findByText('id: tb-preview-reviewer')).toBeTruthy()
     expect(reviewerRow.getAttribute('aria-pressed')).toBe('true')
-    // role.yaml and AGENTS.md are side-by-side with equal doubled height (16 rows) and role skills path omits .agents prefix
-    const yamlEditor = screen.getByLabelText('role.yaml') as HTMLTextAreaElement
-    const charterEditor = screen.getByLabelText('AGENTS.md (Charter)') as HTMLTextAreaElement
+    // Create RolePack is now opened via modal rather than rendered inline at the bottom
+    expect(screen.queryByRole('form', { name: 'Create RolePack' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /\+ Create RolePack/ }))
+    const createRoleDialog = screen.getByRole('dialog', { name: 'Create RolePack' })
+    const yamlEditor = within(createRoleDialog).getByLabelText('role.yaml') as HTMLTextAreaElement
+    const charterEditor = within(createRoleDialog).getByLabelText('AGENTS.md (Charter)') as HTMLTextAreaElement
     expect(yamlEditor.rows).toBe(16)
     expect(charterEditor.rows).toBe(16)
-    expect(screen.getByText('Role Skills (skills/<name>/SKILL.md)')).toBeTruthy()
+    expect(within(createRoleDialog).getByText('Role Skills (skills/<name>/SKILL.md)')).toBeTruthy()
+    const createRoleIdInput = within(createRoleDialog).getByLabelText('Role ID') as HTMLInputElement
+    expect(createRoleIdInput.disabled).toBe(false)
+    expect(createRoleIdInput.value).toBe('custom-role')
+    fireEvent.click(within(createRoleDialog).getByText('Cancel'))
+    expect(screen.queryByRole('dialog', { name: 'Create RolePack' })).toBeNull()
+
     const archiveBtns = screen.getAllByRole('button', { name: 'Archive' }) as HTMLButtonElement[]
     expect(archiveBtns[0]?.disabled).toBe(true)
     expect(archiveBtns[1]?.disabled).toBe(false)
-    // Clicking Edit opens an inline edit form directly beneath that role row while keeping the bottom Create RolePack form untouched
+    // Clicking Edit opens an inline edit form directly beneath that role row
     const reviewerEditBtn = screen.getAllByRole('button', { name: 'Edit' })[0]!
     fireEvent.click(reviewerEditBtn)
     const inlineEditForm = screen.getByRole('form', { name: 'Edit RolePack: reviewer' })
@@ -475,11 +499,6 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(editRoleIdInput.value).toBe('reviewer')
     expect((within(inlineEditForm).getByLabelText('role.yaml') as HTMLTextAreaElement).rows).toBe(16)
     expect((within(inlineEditForm).getByLabelText('AGENTS.md (Charter)') as HTMLTextAreaElement).rows).toBe(16)
-
-    const createForm = screen.getByRole('form', { name: 'Create RolePack' })
-    const createRoleIdInput = within(createForm).getByLabelText('Role ID') as HTMLInputElement
-    expect(createRoleIdInput.disabled).toBe(false)
-    expect(createRoleIdInput.value).toBe('custom-role')
 
     fireEvent.click(within(inlineEditForm).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('form', { name: 'Edit RolePack: reviewer' })).toBeNull()
@@ -493,16 +512,24 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.click(openBtn)
     expect(openNativeSession).toHaveBeenCalledWith('dsh-sess-1')
 
-    // Archived role is hidden from Members RolePack dropdown
-    const roleSelect = screen.getByLabelText('RolePack') as HTMLSelectElement
-    expect(roleSelect.innerHTML).toContain('Reviewer (reviewer)')
-    expect(roleSelect.innerHTML).not.toContain('Archived Role (archived-role)')
+    // Add Team Member form is now opened via modal rather than rendered inline
+    expect(screen.queryByLabelText('Member handle')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Member/ }))
+    const addMemberDialog = screen.getByRole('dialog', { name: 'Add Team Member' })
 
-    // Add Team Member form includes Display Name and Model Override fields
-    fireEvent.change(screen.getByLabelText('Member handle'), { target: { value: 'impl-2' } })
-    fireEvent.change(screen.getByLabelText('Display Name'), { target: { value: 'Impl Two' } })
-    fireEvent.change(screen.getByLabelText('Model Override'), { target: { value: 'deepseek-reasoner' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add Member' }))
+    // Archived role is hidden from Members RolePack searchable dropdown
+    const roleTrigger = within(addMemberDialog).getByRole('combobox', { name: 'RolePack' })
+    fireEvent.click(roleTrigger)
+    const roleListbox = screen.getByRole('listbox', { name: 'RolePack' })
+    expect(roleListbox.textContent).toContain('Reviewer')
+    expect(roleListbox.textContent).not.toContain('Archived Role')
+    fireEvent.click(within(roleListbox).getByRole('option', { name: /Reviewer/ }))
+
+    // Add Team Member modal includes Display Name and Model Override fields
+    fireEvent.change(within(addMemberDialog).getByLabelText('Member handle'), { target: { value: 'impl-2' } })
+    fireEvent.change(within(addMemberDialog).getByLabelText('Display Name'), { target: { value: 'Impl Two' } })
+    fireEvent.change(within(addMemberDialog).getByLabelText('Model Override'), { target: { value: 'deepseek-reasoner' } })
+    fireEvent.click(within(addMemberDialog).getByRole('button', { name: 'Add Member' }))
     await waitFor(() =>
       expect(addMember).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -512,6 +539,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         }),
       ),
     )
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Team Member' })).toBeNull())
 
     // Rename member display name via modal
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
@@ -539,8 +567,31 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     // Navigate to Task Board (verify Human option, Approve & Merge to Main, and Merge to Main actions)
     fireEvent.click(screen.getByRole('button', { name: /Tasks/ }))
     expect(screen.getByText('Open (0)')).toBeTruthy()
-    const ownerSelect = screen.getByLabelText('Task owner') as HTMLSelectElement
+    // Create Task form is now presented via modal rather than inline
+    expect(screen.queryByLabelText('Task owner')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /\+ Create Task/ }))
+    const taskDialog = screen.getByRole('dialog', { name: 'Create Task' })
+    const ownerSelect = within(taskDialog).getByLabelText('Task owner') as HTMLSelectElement
     expect(ownerSelect.innerHTML).toContain('User (You)')
+    const descField = within(taskDialog).getByLabelText('Task description')
+    const acceptanceField = within(taskDialog).getByLabelText('Acceptance criteria')
+    expect(descField.tagName).toBe('TEXTAREA')
+    expect(acceptanceField.tagName).toBe('TEXTAREA')
+    fireEvent.change(within(taskDialog).getByLabelText('Task title'), { target: { value: 'Design Auth API' } })
+    fireEvent.change(descField, { target: { value: 'Line 1\nLine 2 details' } })
+    fireEvent.change(acceptanceField, { target: { value: '- Unit tests pass\n- Docs updated' } })
+    fireEvent.click(within(taskDialog).getByRole('button', { name: 'Create Task' }))
+    await waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          teamId: 'team-1',
+          title: 'Design Auth API',
+          description: 'Line 1\nLine 2 details',
+          acceptance: '- Unit tests pass\n- Docs updated',
+        }),
+      ),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create Task' })).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Approve & Merge to Main' }))
     await waitFor(() =>
       expect(reviewTask).toHaveBeenCalledWith(

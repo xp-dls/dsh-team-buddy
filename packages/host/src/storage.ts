@@ -19,6 +19,8 @@ import {
   type Approval,
   type ApprovalState,
   type Delivery,
+  type DeliveryKind,
+  type DeliveryPriority,
   type DeliveryState,
   type LedgerOpRecord,
   type LedgerOpType,
@@ -214,6 +216,11 @@ CREATE TABLE IF NOT EXISTS deliveries (
   state TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
+  task_id TEXT,
+  kind TEXT,
+  priority INTEGER,
+  source_actor TEXT,
+  source_run_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -339,6 +346,23 @@ export class TeamBuddyStore {
     }
     if (!taskColNames.has('rejection_count')) {
       this.db.exec('ALTER TABLE tasks ADD COLUMN rejection_count INTEGER NOT NULL DEFAULT 0')
+    }
+    const deliveryCols = this.db.prepare('PRAGMA table_info(deliveries)').all() as Array<{ name: string }>
+    const deliveryColNames = new Set(deliveryCols.map(c => c.name))
+    if (!deliveryColNames.has('task_id')) {
+      this.db.exec('ALTER TABLE deliveries ADD COLUMN task_id TEXT')
+    }
+    if (!deliveryColNames.has('kind')) {
+      this.db.exec('ALTER TABLE deliveries ADD COLUMN kind TEXT')
+    }
+    if (!deliveryColNames.has('priority')) {
+      this.db.exec('ALTER TABLE deliveries ADD COLUMN priority INTEGER')
+    }
+    if (!deliveryColNames.has('source_actor')) {
+      this.db.exec('ALTER TABLE deliveries ADD COLUMN source_actor TEXT')
+    }
+    if (!deliveryColNames.has('source_run_id')) {
+      this.db.exec('ALTER TABLE deliveries ADD COLUMN source_run_id TEXT')
     }
   }
 
@@ -1088,7 +1112,10 @@ export class TeamBuddyStore {
       case 'delivery/created': {
         this.db
           .prepare(
-            'INSERT INTO deliveries(id, team_id, member_id, message_ids_json, thread_ids_json, state, attempts, last_error, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)',
+            `INSERT INTO deliveries(
+              id, team_id, member_id, message_ids_json, thread_ids_json, state, attempts, last_error,
+              task_id, kind, priority, source_actor, source_run_id, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             String(p.deliveryId),
@@ -1097,6 +1124,11 @@ export class TeamBuddyStore {
             JSON.stringify(p.messageIds ?? []),
             JSON.stringify(p.threadIds ?? []),
             'pending',
+            p.taskId ? String(p.taskId) : null,
+            p.kind ? String(p.kind) : null,
+            p.priority !== undefined && p.priority !== null ? Number(p.priority) : null,
+            p.sourceActor ? String(p.sourceActor) : null,
+            p.sourceRunId ? String(p.sourceRunId) : null,
             op.at,
             op.at,
           )
@@ -1700,6 +1732,11 @@ export class TeamBuddyStore {
       state: String(r.state) as DeliveryState,
       attempts: Number(r.attempts ?? 0),
       ...(r.last_error ? { lastError: String(r.last_error) } : {}),
+      ...(r.task_id ? { taskId: String(r.task_id) } : {}),
+      ...(r.kind ? { kind: String(r.kind) as DeliveryKind } : {}),
+      ...(r.priority !== null && r.priority !== undefined ? { priority: Number(r.priority) as DeliveryPriority } : {}),
+      ...(r.source_actor ? { sourceActor: String(r.source_actor) } : {}),
+      ...(r.source_run_id ? { sourceRunId: String(r.source_run_id) } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }))
