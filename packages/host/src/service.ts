@@ -11,10 +11,13 @@
  * - Approvals routing and change invalidation stream
  */
 
+import { exec } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import {
+  assertInsideRoot,
   DEFAULT_TEAM_SETTINGS,
   DSH_COMPAT_RANGE,
   errResult,
@@ -27,6 +30,7 @@ import {
   TB_TOOL_NAMES,
   TeamBuddyError,
   teamDirName,
+  type AcceptanceChecklistItem,
   type Approval,
   type ChangeNotification,
   type ChangeScope,
@@ -47,6 +51,7 @@ import {
   type RuntimeKind,
   type RuntimeProbeResult,
   type Task,
+  type TaskDiffResult,
   type TaskKind,
   type TaskStatus,
   type Team,
@@ -57,6 +62,9 @@ import {
   type Thread,
   type ThreadKind,
   type ToolResult,
+  type TriadTrack,
+  type VerificationCommandResult,
+  type VerificationEvidence,
   type WorkflowTemplateRecord,
   type WorkspaceMode,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
@@ -80,6 +88,7 @@ import {
 } from './queue-planner.js'
 import { resolveMcpSecrets, RolePackStore, type RolePackSaveInput } from './rolepack-store.js'
 import {
+  detectDefaultVerificationCommands,
   formatProjectSpecPromptSection,
   PROJECT_SPEC_REL_PATH,
   readProjectSpecContent,
@@ -140,6 +149,63 @@ const DEFAULT_MEMBER_MEMORY_TEMPLATE =
 const MEMBER_MEMORY_INDEX_MAX_BYTES = 8 * 1024
 const MEMBER_MEMORY_NOTE_MAX_BYTES = 64 * 1024
 const TEAM_SUMMARY_REL_PATH = '.team-buddy/SUMMARY.md'
+const VERIFY_CMD_TIMEOUT_MS = 120_000
+const VERIFY_OUTPUT_TAIL_MAX_CHARS = 2000
+const ACTIVE_BLACKBOARD_KINDS: readonly TeamSummaryKind[] = Object.freeze([
+  'task_merged',
+  'project_spec_updated',
+  'contract_approved',
+  'shared_blackboard',
+  'task_reviewed',
+])
+
+const execAsync = promisify(exec)
+
+async function runVerificationCommand(
+  command: string,
+  cwd: string,
+  timeoutMs = VERIFY_CMD_TIMEOUT_MS,
+): Promise<VerificationCommandResult> {
+  const started = Date.now()
+  try {
+    const res = await execAsync(command, {
+      cwd,
+      windowsHide: true,
+      timeout: timeoutMs,
+      maxBuffer: 4 * 1024 * 1024,
+    })
+    const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim()
+    const outputTail =
+      combined.length > VERIFY_OUTPUT_TAIL_MAX_CHARS
+        ? `…${combined.slice(-VERIFY_OUTPUT_TAIL_MAX_CHARS)}`
+        : combined
+    return {
+      command,
+      exitCode: 0,
+      passed: true,
+      durationMs: Math.max(0, Date.now() - started),
+      outputTail,
+    }
+  } catch (error) {
+    const err = error as Error & { code?: number | string; stdout?: string; stderr?: string; killed?: boolean }
+    const exitCode = typeof err.code === 'number' ? err.code : 1
+    const combined = [err.stdout ?? '', err.stderr ?? '', err.killed ? '(command timed out)' : '']
+      .filter(Boolean)
+      .join('\n')
+      .trim() || err.message
+    const outputTail =
+      combined.length > VERIFY_OUTPUT_TAIL_MAX_CHARS
+        ? `…${combined.slice(-VERIFY_OUTPUT_TAIL_MAX_CHARS)}`
+        : combined
+    return {
+      command,
+      exitCode,
+      passed: false,
+      durationMs: Math.max(0, Date.now() - started),
+      outputTail,
+    }
+  }
+}
 
 interface DirLockState {
   writerMemberId?: string
@@ -190,6 +256,8 @@ export class TeamBuddyEngine {
   private readonly teamAutoHandoffHops = new Map<string, number>()
   private readonly memoryWriteRequestIds = new Set<string>()
   private readonly queueClaimIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
+  private readonly verifyRunIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
+  private readonly blackboardPostIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
   private readonly activeRunClaimedDeliveries = new Map<string, Delivery[]>()
   private readonly deferredDeliveries = new Map<string, DeferredDeliveryHold>()
   private readonly activeBatches = new Set<Promise<void>>()
@@ -402,7 +470,56 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(teamId)
     await writeProjectSpecContent(team.workspacePath, content)
     this.emitChange(team.id, ['settings'])
+    await this.recordTeamSummary(team, {
+      kind: 'project_spec_updated',
+      actor: HUMAN_ACTOR_ID,
+      actorHandle: HUMAN_ACTOR_ID,
+      title: 'Project Specification Updated',
+      summary: 'Updated .team-buddy/PROJECT.md project-wide specification; review latest rules before modifying files.',
+      artifacts: [PROJECT_SPEC_REL_PATH],
+    })
     return { content }
+  }
+
+  async detectProjectVerificationCommands(workspacePath: string): Promise<string[]> {
+    return detectDefaultVerificationCommands(workspacePath)
+  }
+
+  async getTaskDiff(teamId: string, taskId: string): Promise<TaskDiffResult> {
+    const team = this.requireTeam(teamId)
+    const task = this.store.getTask(taskId)
+    if (!task || task.teamId !== team.id) {
+      throw new TeamBuddyError('task/not-found', `Task "${taskId}" not found`)
+    }
+    const targetRef =
+      task.verificationEvidence?.commitSha ??
+      task.sourceCommitSha ??
+      task.commitSha ??
+      task.sourceBranch ??
+      task.branch
+    if (!targetRef) {
+      return {
+        taskId: task.id,
+        ...(task.verificationEvidence?.diffStat ? { diffStat: task.verificationEvidence.diffStat } : {}),
+        diffText: '',
+        truncated: false,
+      }
+    }
+    const baseBranch = (await this.worktrees.isGitRepo(team.workspacePath))
+      ? await this.worktrees.resolveHeadBranch(team.workspacePath)
+      : undefined
+    const effectiveBase = baseBranch && baseBranch !== targetRef ? baseBranch : undefined
+    let diff = await this.worktrees.getCommitDiff(team.workspacePath, targetRef, effectiveBase)
+    if (!diff.diffText && task.ownerMemberId && task.ownerMemberId !== HUMAN_ACTOR_ID) {
+      const owner = this.store.getMember(task.ownerMemberId)
+      if (owner?.worktree?.path && owner.worktree.path !== team.workspacePath) {
+        diff = await this.worktrees.getCommitDiff(owner.worktree.path, targetRef, owner.worktree.base)
+      }
+    }
+    return {
+      taskId: task.id,
+      ...diff,
+    }
   }
 
   async scanProjectSpec(teamId: string, persist = false): Promise<ProjectSpecScanResult> {
@@ -425,6 +542,9 @@ export class TeamBuddyEngine {
     humanGateMode?: HumanGateMode
     humanGateDescription?: string
     workflowContent?: string
+    verificationCommands?: readonly string[]
+    requireValidatorTests?: boolean
+    maxDebateRounds?: number
     requestId?: string
   }): Promise<Team> {
     const resolvedPath = resolve(params.workspacePath)
@@ -493,11 +613,27 @@ export class TeamBuddyEngine {
           ? params.humanGateDescription.trim()
           : resolvedTpl?.defaultHumanGateDescription ?? ''
 
+      const resolvedVerificationCommands =
+        params.verificationCommands !== undefined
+          ? params.verificationCommands.map(c => c.trim()).filter(Boolean)
+          : DEFAULT_TEAM_SETTINGS.verificationCommands
+      const resolvedRequireValidatorTests =
+        params.requireValidatorTests !== undefined
+          ? Boolean(params.requireValidatorTests)
+          : DEFAULT_TEAM_SETTINGS.requireValidatorTests
+      const resolvedMaxDebateRounds =
+        params.maxDebateRounds !== undefined && Number.isFinite(params.maxDebateRounds)
+          ? Math.max(1, Math.min(10, Math.floor(params.maxDebateRounds)))
+          : DEFAULT_TEAM_SETTINGS.maxDebateRounds
+
       await this.updateSettings(initResult.team.id, {
         workflowTemplate: chosenTemplate,
         humanGateMode: resolvedHumanGateMode,
         humanGateDescription: resolvedHumanGateDesc,
         workflowContent: resolvedContent,
+        verificationCommands: resolvedVerificationCommands,
+        requireValidatorTests: resolvedRequireValidatorTests,
+        maxDebateRounds: resolvedMaxDebateRounds,
       })
 
       // Automatically scan workspace directories/files and initialize `.team-buddy/PROJECT.md`
@@ -1338,6 +1474,20 @@ export class TeamBuddyEngine {
         branch: beforeTask.sourceBranch ?? beforeTask.branch,
         commitSha: beforeTask.sourceCommitSha ?? beforeTask.commitSha,
       })
+      if (params.approved && beforeTask.stage === 'contract') {
+        await this.recordTeamSummary(team, {
+          kind: 'contract_approved',
+          actor: params.reviewerActor,
+          actorHandle: reviewerHandle,
+          stage: 'contract',
+          taskId: beforeTask.id,
+          title: beforeTask.title,
+          summary: `Contract "${beforeTask.title}" approved by @${reviewerHandle}${params.note ? ` — ${params.note}` : ''}`,
+          artifacts: beforeTask.artifacts,
+          branch: beforeTask.sourceBranch ?? beforeTask.branch,
+          commitSha: beforeTask.sourceCommitSha ?? beforeTask.commitSha,
+        })
+      }
       if (mergeResult) {
         await this.recordTeamSummary(team, {
           kind: 'task_merged',
@@ -1704,6 +1854,8 @@ export class TeamBuddyEngine {
       'tb_task_claim',
       'tb_task_update',
       'tb_handoff',
+      'tb_verify_run',
+      'tb_blackboard_post',
     ].includes(toolName)
     if (isWrite && !member.activeRunId) {
       return { allowed: false, reason: 'Mutating tb_* tool calls require an active run' }
@@ -1714,6 +1866,233 @@ export class TeamBuddyEngine {
   private normalizeStringList(raw: unknown): string[] {
     if (!Array.isArray(raw)) return []
     return [...new Set(raw.map(item => String(item ?? '').trim()).filter(Boolean))]
+  }
+
+  private normalizeChecklist(raw: unknown): AcceptanceChecklistItem[] | undefined {
+    if (!Array.isArray(raw)) return undefined
+    const out: AcceptanceChecklistItem[] = []
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue
+      const obj = entry as Record<string, unknown>
+      const item = String(obj.item ?? '').trim()
+      const status = String(obj.status ?? '').trim()
+      if (!item || (status !== 'pass' && status !== 'warn' && status !== 'fail')) continue
+      const evidence = typeof obj.evidence === 'string' && obj.evidence.trim() ? obj.evidence.trim() : undefined
+      out.push({ item, status, ...(evidence ? { evidence } : {}) })
+    }
+    return out
+  }
+
+  private async getMemberTriadTrack(team: Team, member: Member): Promise<TriadTrack | undefined> {
+    try {
+      const role = await this.resolveRoleForMember(team, member)
+      return role.config.triadTrack
+    } catch {
+      return undefined
+    }
+  }
+
+  private async assertValidatorTestFilesExist(
+    worktreePath: string,
+    workspacePath: string,
+    files: readonly string[],
+  ): Promise<void> {
+    for (const rel of files) {
+      const normalized = rel.replaceAll('\\', '/').trim()
+      if (!normalized) continue
+      const checkIn = async (root: string): Promise<boolean> => {
+        try {
+          const target = assertInsideRoot(resolve(root), resolve(root, normalized))
+          return (await stat(target)).isFile()
+        } catch {
+          return false
+        }
+      }
+      const existsInWt = await checkIn(worktreePath)
+      const existsInWs = existsInWt || (worktreePath !== workspacePath && (await checkIn(workspacePath)))
+      if (!existsInWs) {
+        throw new TeamBuddyError(
+          'verify/missing-test-file',
+          `Independent validator test file "${normalized}" was not found on disk.`,
+          'Create and commit the independent test file in your worktree before running tb_verify_run or approving.',
+        )
+      }
+    }
+  }
+
+  private buildEvidencePatchFromArgs(args: Readonly<Record<string, unknown>>): VerificationEvidence | undefined {
+    const checklist = this.normalizeChecklist(args.checklist)
+    const validatorTestFiles =
+      args.validatorTestFiles !== undefined ? this.normalizeStringList(args.validatorTestFiles) : undefined
+    const auditSummary =
+      typeof args.auditSummary === 'string' && args.auditSummary.trim() ? args.auditSummary.trim() : undefined
+    const risks = args.risks !== undefined ? this.normalizeStringList(args.risks) : undefined
+
+    if (
+      checklist === undefined &&
+      validatorTestFiles === undefined &&
+      auditSummary === undefined &&
+      risks === undefined
+    ) {
+      return undefined
+    }
+    return {
+      ...(checklist !== undefined ? { checklist } : {}),
+      ...(validatorTestFiles !== undefined ? { validatorTestFiles } : {}),
+      ...(auditSummary !== undefined ? { auditSummary } : {}),
+      ...(risks !== undefined ? { risks } : {}),
+    }
+  }
+
+  private async enforceTriadGates(params: {
+    readonly team: Team
+    readonly settings: TeamSettings
+    readonly caller: Member
+    readonly target?: Member
+    readonly toHuman?: boolean
+    readonly task?: Task
+    readonly action: 'approve' | 'request_changes' | 'handoff'
+    readonly nextStage?: string
+    readonly evidencePatch?: VerificationEvidence
+    readonly debateRound?: number
+  }): Promise<VerificationEvidence | undefined> {
+    if (params.settings.workflowTemplate !== 'triad-contract') {
+      return params.evidencePatch
+    }
+
+    const callerTrack = await this.getMemberTriadTrack(params.team, params.caller)
+    const targetTrack = params.target ? await this.getMemberTriadTrack(params.team, params.target) : undefined
+    const maxDebateRounds = params.settings.maxDebateRounds || 2
+
+    // 1. Intra-role adversarial debate guardrails:
+    //    - Strictly forbidden for Builders (builder -> builder debate or debateRound on builder).
+    //    - Bounded by maxDebateRounds for Auditors and Validators.
+    if (callerTrack === 'builder' && (targetTrack === 'builder' || params.debateRound !== undefined)) {
+      throw new TeamBuddyError(
+        'triad/builder-debate-forbidden',
+        'Intra-role adversarial debate is disabled for Builder members. Builders work on distinct subtasks and escalate design questions via an Auditor review task.',
+        'Hand off or submit a review task to an Auditor instead of debating directly with another Builder.',
+      )
+    }
+    if (params.debateRound !== undefined) {
+      if (callerTrack !== 'auditor' && callerTrack !== 'validator') {
+        throw new TeamBuddyError(
+          'triad/debate-not-allowed',
+          `Intra-role adversarial debate is only enabled for Auditor and Validator tracks (current track: ${callerTrack ?? 'none'}).`,
+        )
+      }
+      if (params.debateRound > maxDebateRounds) {
+        throw new TeamBuddyError(
+          'triad/debate-limit-exceeded',
+          `Intra-role debate round ${params.debateRound} exceeds maxDebateRounds (${maxDebateRounds}). Converge into a single unified deliverable now.`,
+          'Synthesize the final consensus artifact and submit it without further debate rounds.',
+        )
+      }
+    }
+
+    const mergedEvidence: VerificationEvidence = {
+      ...(params.task?.verificationEvidence ?? {}),
+      ...(params.evidencePatch ?? {}),
+    }
+
+    const isValidatorIntraDebate =
+      params.action === 'handoff' && callerTrack === 'validator' && targetTrack === 'validator'
+    const isValidatorRejectToBuilder =
+      params.action === 'request_changes' || (params.action === 'handoff' && targetTrack === 'builder')
+
+    // 2. Validator release gate:
+    //    Enforced when a Validator approves a task or hands off from validate -> final_audit / auditor / human.
+    const isValidatorRelease =
+      !isValidatorIntraDebate &&
+      !isValidatorRejectToBuilder &&
+      (callerTrack === 'validator' || params.task?.stage === 'validate') &&
+      (params.action === 'approve' ||
+        (params.action === 'handoff' &&
+          (params.nextStage === 'final_audit' || targetTrack === 'auditor' || params.toHuman === true)))
+
+    if (isValidatorRelease) {
+      if (params.settings.verificationCommands.length > 0) {
+        if (!mergedEvidence.commands || mergedEvidence.commands.length === 0 || mergedEvidence.allPassed !== true) {
+          throw new TeamBuddyError(
+            'triad/verification-required',
+            'Validator release requires passing Host objective verification evidence (`tb_verify_run`) before approving or handing off to Auditor.',
+            'Call `tb_verify_run({ requestId, taskId, validatorTestFiles? })` and ensure all configured verification commands exit with code 0.',
+          )
+        }
+      }
+      if (params.settings.requireValidatorTests) {
+        const testFiles = mergedEvidence.validatorTestFiles ?? []
+        if (testFiles.length === 0) {
+          throw new TeamBuddyError(
+            'triad/validator-tests-required',
+            'This Triad project requires independent Validator test files (`requireValidatorTests: true`).',
+            'Create independent verification test file(s) and pass their relative paths in `tb_verify_run(validatorTestFiles: [...])` or `validatorTestFiles`.',
+          )
+        }
+        await this.assertValidatorTestFilesExist(
+          params.caller.worktree?.path ?? params.team.workspacePath,
+          params.team.workspacePath,
+          testFiles,
+        )
+      }
+      const checklist = mergedEvidence.checklist ?? []
+      if (checklist.length === 0) {
+        throw new TeamBuddyError(
+          'triad/checklist-required',
+          'Validator release requires a structured acceptance `checklist` (`[{ item, status, evidence }]`).',
+          'Pass every acceptance criterion with status "pass" / "warn" / "fail" and concrete evidence.',
+        )
+      }
+      const failedItems = checklist.filter(c => c.status === 'fail')
+      if (failedItems.length > 0) {
+        throw new TeamBuddyError(
+          'triad/checklist-has-failures',
+          `Cannot approve/advance while ${failedItems.length} acceptance checklist item(s) have status "fail" (${failedItems.map(i => i.item).join('; ')}).`,
+          'Use `tb_task_update(action: "request_changes")` to return the defects to the Builder.',
+        )
+      }
+    }
+
+    // 3. Auditor Final Audit release gate:
+    //    Enforced when Auditor submits final_audit to @human (NOT triggered on upfront `contract` sign-off).
+    const isContractStage = params.nextStage === 'contract' || params.task?.stage === 'contract'
+    const isAuditorFinalRelease =
+      !isContractStage &&
+      callerTrack === 'auditor' &&
+      params.action !== 'request_changes' &&
+      (params.toHuman === true || params.nextStage === 'final_audit' || params.task?.stage === 'final_audit')
+
+    if (isAuditorFinalRelease) {
+      if (params.settings.verificationCommands.length > 0 && mergedEvidence.allPassed !== true) {
+        throw new TeamBuddyError(
+          'triad/final-audit-missing-verification',
+          'Auditor cannot submit final audit to @human without passing Host verification evidence (`tb_verify_run`).',
+          'Ensure the Validator completed `tb_verify_run` with all configured commands passing before final audit.',
+        )
+      }
+      if (params.settings.requireValidatorTests && (!mergedEvidence.validatorTestFiles || mergedEvidence.validatorTestFiles.length === 0)) {
+        throw new TeamBuddyError(
+          'triad/final-audit-missing-validator-tests',
+          'Auditor cannot submit final audit to @human without recorded independent Validator test files.',
+        )
+      }
+      const checklist = mergedEvidence.checklist ?? []
+      if (checklist.length === 0 || checklist.some(c => c.status === 'fail')) {
+        throw new TeamBuddyError(
+          'triad/final-audit-checklist-invalid',
+          'Auditor final audit requires a non-empty acceptance checklist with zero "fail" items.',
+        )
+      }
+      if (!mergedEvidence.auditSummary || mergedEvidence.auditSummary.trim().length === 0) {
+        throw new TeamBuddyError(
+          'triad/audit-summary-required',
+          'Auditor final audit submission to @human requires a concise `auditSummary` (and optional `risks`) so the human reviewer can decide quickly.',
+          'Pass `auditSummary` (e.g. key changes, verification coverage, and residual risks) in `tb_handoff` or `tb_task_update`.',
+        )
+      }
+    }
+
+    return Object.keys(mergedEvidence).length > 0 ? mergedEvidence : undefined
   }
 
   private resolveActorHandle(teamId: string, rawHandle: unknown): { actorId?: string; member?: Member; error?: string } {
@@ -2294,6 +2673,20 @@ export class TeamBuddyEngine {
 
           if (action === 'approve' || action === 'request_changes') {
             const settings = this.store.getSettings(team.id)
+            const evidencePatch = this.buildEvidencePatchFromArgs(args)
+            const debateRound =
+              args.debateRound !== undefined && Number.isFinite(Number(args.debateRound))
+                ? Math.floor(Number(args.debateRound))
+                : undefined
+            const mergedEvidence = await this.enforceTriadGates({
+              team,
+              settings,
+              caller: member,
+              task: beforeTask,
+              action,
+              evidencePatch,
+              debateRound,
+            })
             const maxRejections = settings.maxTaskRejections
             const nextRejectionCount = (beforeTask.rejectionCount ?? 0) + (action === 'request_changes' ? 1 : 0)
             const autoBlocked =
@@ -2325,6 +2718,7 @@ export class TeamBuddyEngine {
                   blocked: autoBlocked,
                   reviewerMemberId: member.id,
                   ...(args.mergeCommitSha ? { mergeCommitSha: String(args.mergeCommitSha) } : {}),
+                  ...(mergedEvidence ? { verificationEvidence: mergedEvidence } : {}),
                   note: args.note ? String(args.note) : undefined,
                 },
               })
@@ -2445,6 +2839,7 @@ export class TeamBuddyEngine {
             })
           }
 
+          const evidencePatch = this.buildEvidencePatchFromArgs(args)
           const receipt = await this.enqueueWrite(() =>
             this.store.commitOp({
               teamId: team.id,
@@ -2459,6 +2854,7 @@ export class TeamBuddyEngine {
                 ...(args.branch ? { branch: String(args.branch) } : {}),
                 ...(args.commitSha ? { commitSha: String(args.commitSha) } : {}),
                 ...(args.mergeCommitSha ? { mergeCommitSha: String(args.mergeCommitSha) } : {}),
+                ...(evidencePatch ? { verificationEvidence: evidencePatch } : {}),
               },
             }),
           )
@@ -2509,6 +2905,24 @@ export class TeamBuddyEngine {
           const transferOwnership = args.transferOwnership === true
 
           let task = args.taskId ? this.store.getTask(String(args.taskId)) : undefined
+          const settings = this.store.getSettings(team.id)
+          const evidencePatch = this.buildEvidencePatchFromArgs(args)
+          const debateRound =
+            args.debateRound !== undefined && Number.isFinite(Number(args.debateRound))
+              ? Math.floor(Number(args.debateRound))
+              : undefined
+          const mergedEvidence = await this.enforceTriadGates({
+            team,
+            settings,
+            caller: member,
+            target,
+            toHuman,
+            task,
+            action: 'handoff',
+            nextStage,
+            evidencePatch,
+            debateRound,
+          })
           const threadId = task?.threadId ?? (args.threadId ? String(args.threadId) : this.store.getMainThread(team.id)?.id)
           if (!threadId) return errResult('thread/not-found', 'No target thread for handoff')
 
@@ -2522,6 +2936,18 @@ export class TeamBuddyEngine {
           let createdHumanTaskId: string | undefined
 
           const receipt = await this.enqueueWrite(() => {
+            if (task && evidencePatch) {
+              this.store.commitOp({
+                teamId: team.id,
+                actor: member.id,
+                idempotencyKey: `tool:${member.id}:${requestId}:update-evidence`,
+                opType: 'task/updated',
+                payload: {
+                  taskId: task.id,
+                  verificationEvidence: evidencePatch,
+                },
+              })
+            }
             if (createReviewTask) {
               createdReviewTaskId = `task-${randomUUID()}`
               const titleLine =
@@ -2538,17 +2964,19 @@ export class TeamBuddyEngine {
                   title: titleLine,
                   description: summary,
                   acceptance:
+                    task?.acceptance ||
                     'Inspect committed deliverables on the source branch/commit, verify quality/tests, and approve or request changes.',
                   kind: 'review_merge',
-                  stage: 'review_merge',
+                  stage: nextStage || 'review_merge',
                   status: 'review',
                   ownerMemberId: member.id,
                   reviewerMemberId: toHuman ? HUMAN_ACTOR_ID : target!.id,
                   dependsOn: task ? [task.id] : [],
-                  artifacts,
+                  artifacts: artifacts.length > 0 ? artifacts : task?.artifacts ?? [],
                   workspaceMode: member.worktree?.mode ?? 'worktree',
                   ...(branch ? { branch, sourceBranch: branch } : {}),
                   ...(commitSha ? { commitSha, sourceCommitSha: commitSha } : {}),
+                  ...(mergedEvidence ? { verificationEvidence: mergedEvidence } : {}),
                 },
               })
             } else if (toHuman) {
@@ -2559,7 +2987,11 @@ export class TeamBuddyEngine {
                     actor: member.id,
                     idempotencyKey: `tool:${member.id}:${requestId}:set-human-reviewer`,
                     opType: 'task/updated',
-                    payload: { taskId: task.id, reviewerMemberId: HUMAN_ACTOR_ID },
+                    payload: {
+                      taskId: task.id,
+                      reviewerMemberId: HUMAN_ACTOR_ID,
+                      ...(nextStage ? { stage: nextStage } : {}),
+                    },
                   })
                 }
                 if (task.status !== 'review' && task.status !== 'done') {
@@ -2575,6 +3007,7 @@ export class TeamBuddyEngine {
                       sourceBranch: branch,
                       sourceCommitSha: commitSha,
                       ...(artifacts.length > 0 ? { artifacts } : {}),
+                      ...(mergedEvidence ? { verificationEvidence: mergedEvidence } : {}),
                     },
                   })
                 }
@@ -2600,6 +3033,7 @@ export class TeamBuddyEngine {
                     workspaceMode: member.worktree?.mode ?? 'worktree',
                     ...(branch ? { branch, sourceBranch: branch } : {}),
                     ...(commitSha ? { commitSha, sourceCommitSha: commitSha } : {}),
+                    ...(mergedEvidence ? { verificationEvidence: mergedEvidence } : {}),
                   },
                 })
                 this.store.commitOp({
@@ -2614,6 +3048,7 @@ export class TeamBuddyEngine {
                     sourceBranch: branch,
                     sourceCommitSha: commitSha,
                     ...(artifacts.length > 0 ? { artifacts } : {}),
+                    ...(mergedEvidence ? { verificationEvidence: mergedEvidence } : {}),
                   },
                 })
               }
@@ -2631,6 +3066,7 @@ export class TeamBuddyEngine {
                   ...(artifacts.length > 0 ? { artifacts } : {}),
                   ...(branch ? { branch, sourceBranch: branch } : {}),
                   ...(commitSha ? { commitSha, sourceCommitSha: commitSha } : {}),
+                  ...(mergedEvidence ? { verificationEvidence: mergedEvidence } : {}),
                 },
               })
             }
@@ -2981,6 +3417,126 @@ export class TeamBuddyEngine {
           this.queueClaimIdempotency.set(dedupKey, resultPayload)
           return okResult({ ...resultPayload, committed: claimedDeliveries.length > 0 })
         }
+        case 'tb_verify_run': {
+          const requestId = String(args.requestId ?? '').trim()
+          const taskId = String(args.taskId ?? '').trim()
+          if (!requestId || !taskId) {
+            return errResult('tool/invalid-args', 'requestId and taskId are required')
+          }
+          const dedupKey = `${member.id}:${requestId}`
+          const cached = this.verifyRunIdempotency.get(dedupKey)
+          if (cached) {
+            return okResult({ ...cached, committed: false })
+          }
+
+          const task = this.store.getTask(taskId)
+          if (!task || task.teamId !== team.id) {
+            return errResult('task/not-found', `Task "${taskId}" not found`)
+          }
+
+          const settings = this.store.getSettings(team.id)
+          const explicitCommands = this.normalizeStringList(args.commands)
+          const commandsToRun = explicitCommands.length > 0 ? explicitCommands : [...settings.verificationCommands]
+          const validatorTestFiles =
+            args.validatorTestFiles !== undefined ? this.normalizeStringList(args.validatorTestFiles) : undefined
+
+          const worktreePath = member.worktree?.path ?? team.workspacePath
+          if (validatorTestFiles && validatorTestFiles.length > 0) {
+            await this.assertValidatorTestFilesExist(worktreePath, team.workspacePath, validatorTestFiles)
+          }
+
+          const commandResults: VerificationCommandResult[] = []
+          for (const cmd of commandsToRun) {
+            const res = await runVerificationCommand(cmd, worktreePath)
+            commandResults.push(res)
+          }
+          const allPassed = commandResults.every(r => r.passed)
+
+          const isGit = await this.worktrees.isGitRepo(worktreePath)
+          const commitSha = isGit ? await this.worktrees.resolveHeadCommitSha(worktreePath) : undefined
+          const branch = isGit ? await this.worktrees.resolveHeadBranch(worktreePath) : member.worktree?.branch
+          const diffTarget = commitSha ?? task.sourceCommitSha ?? task.commitSha ?? 'HEAD'
+          const diffBase =
+            member.worktree?.base && member.worktree.base !== branch ? member.worktree.base : undefined
+          const diffStat = isGit
+            ? await this.worktrees.getCommitDiffStat(worktreePath, diffTarget, diffBase)
+            : undefined
+
+          const evidence: VerificationEvidence = {
+            verifiedAt: new Date().toISOString(),
+            verifiedBy: member.id,
+            verifiedByHandle: member.handle,
+            ...(commitSha ? { commitSha } : {}),
+            allPassed,
+            commands: commandResults,
+            ...(diffStat ? { diffStat } : {}),
+            ...(validatorTestFiles !== undefined ? { validatorTestFiles } : {}),
+          }
+
+          const receipt = await this.enqueueWrite(() =>
+            this.store.commitOp({
+              teamId: team.id,
+              actor: member.id,
+              idempotencyKey: `tool:${member.id}:${requestId}`,
+              opType: 'task/updated',
+              payload: {
+                taskId: task.id,
+                ...(branch ? { branch } : {}),
+                ...(commitSha ? { commitSha } : {}),
+                verificationEvidence: evidence,
+              },
+            }),
+          )
+          this.emitChange(team.id, ['tasks'])
+
+          const payload = {
+            task: this.store.getTask(task.id),
+            evidence,
+            allPassed,
+            passedCount: commandResults.filter(c => c.passed).length,
+            totalCommands: commandResults.length,
+          }
+          this.verifyRunIdempotency.set(dedupKey, payload)
+          return okResult({ ...payload, committed: receipt.committed })
+        }
+        case 'tb_blackboard_post': {
+          const requestId = String(args.requestId ?? '').trim()
+          const topic = String(args.topic ?? '').trim()
+          const summary = String(args.summary ?? '').trim()
+          if (!requestId || !topic || !summary) {
+            return errResult('tool/invalid-args', 'requestId, topic, and summary are required')
+          }
+          const dedupKey = `${member.id}:${requestId}`
+          const cached = this.blackboardPostIdempotency.get(dedupKey)
+          if (cached) {
+            return okResult({ ...cached, committed: false })
+          }
+
+          const breaking = args.breaking === true
+          const artifacts = this.normalizeStringList(args.artifacts)
+          const seq = await this.recordTeamSummary(team, {
+            kind: 'shared_blackboard',
+            actor: member.id,
+            actorHandle: member.handle,
+            title: topic,
+            summary,
+            artifacts,
+            breaking,
+          })
+
+          const steeredHandles = breaking
+            ? await this.steerActiveBlackboardAlert(team, member, topic, summary, seq)
+            : []
+
+          const payload = {
+            seq,
+            topic,
+            breaking,
+            steeredHandles,
+          }
+          this.blackboardPostIdempotency.set(dedupKey, payload)
+          return okResult({ ...payload, committed: true })
+        }
         default:
           return errResult('tool/unknown', `Unknown Team Buddy tool: "${toolName}"`)
       }
@@ -3309,9 +3865,18 @@ export class TeamBuddyEngine {
       const handoverSection = active.needsHandover
         ? await this.buildMemberHandoverSection(team, member, batch)
         : undefined
+      const blackboardPull = this.pullBlackboardUpdatesForMember(teamId, memberId)
       const remainingBuckets = this.planPendingBucketsForMember(teamId, memberId).allBuckets
       const queuedNextSection = formatQueuedNextPromptSection(remainingBuckets)
-      const prompt = await this.buildPromptForBatch(team, member, role, batch, handoverSection, queuedNextSection)
+      const prompt = await this.buildPromptForBatch(
+        team,
+        member,
+        role,
+        batch,
+        handoverSection,
+        queuedNextSection,
+        blackboardPull.section,
+      )
       const outcomePromise = this.awaitRunCompletion(teamId, memberId, runId, active, settings)
 
       await adapter.deliver(
@@ -3326,6 +3891,9 @@ export class TeamBuddyEngine {
         'queue',
       )
       active.needsHandover = false
+      if (blackboardPull.maxSeq > blackboardPull.prevCursor) {
+        this.store.setMemberBlackboardCursor(teamId, memberId, blackboardPull.maxSeq)
+      }
 
       await this.markDeliveriesState(teamId, batch, 'delivered')
       const outcome = await outcomePromise
@@ -3929,6 +4497,79 @@ export class TeamBuddyEngine {
     return sections.join('\n\n')
   }
 
+  private pullBlackboardUpdatesForMember(
+    teamId: string,
+    memberId: string,
+  ): { readonly prevCursor: number; readonly maxSeq: number; readonly section?: string } {
+    const prevCursor = this.store.getMemberBlackboardCursor(memberId)
+    const updates = this.store.listTeamSummariesAfterSeq(teamId, prevCursor, memberId, ACTIVE_BLACKBOARD_KINDS, 8)
+    if (updates.length === 0) {
+      return { prevCursor, maxSeq: prevCursor }
+    }
+    const maxSeq = updates.reduce((acc, item) => Math.max(acc, item.seq ?? 0), prevCursor)
+    const lines = updates.map(u => {
+      const breakingTag = u.breaking ? ' [BREAKING]' : ''
+      const stageTag = u.stage ? ` stage:${u.stage}` : ''
+      const taskTag = u.taskId ? ` task:${u.taskId}` : ''
+      const artTag = u.artifacts && u.artifacts.length > 0 ? ` (${u.artifacts.slice(0, 3).join(', ')})` : ''
+      return `- [#${u.seq ?? 0} | ${u.kind}${breakingTag} | @${u.actorHandle}${stageTag}${taskTag}] ${u.title}: ${summarizeConciseText(u.summary, 240)}${artTag}`
+    })
+    return {
+      prevCursor,
+      maxSeq,
+      section: lines.join('\n'),
+    }
+  }
+
+  private async steerActiveBlackboardAlert(
+    team: Team,
+    sender: Member,
+    topic: string,
+    summary: string,
+    seq: number,
+  ): Promise<string[]> {
+    const steered: string[] = []
+    const members = this.store.listMembers(team.id)
+    const alertPrompt = [
+      '<team-buddy-blackboard-alert>',
+      `[BREAKING Shared Blackboard Update #${seq}] from @${sender.handle}`,
+      `Topic: ${topic}`,
+      `Summary: ${summarizeConciseText(summary, 400)}`,
+      'Take this update into account immediately if it affects your in-progress work.',
+      '</team-buddy-blackboard-alert>',
+    ].join('\n')
+
+    for (const other of members) {
+      if (other.id === sender.id) continue
+      if (other.state === 'archived' || other.state === 'paused' || other.state === 'error') continue
+      if (!this.memberRunLocks.has(other.id) || !other.activeRunId) continue
+      const active = this.activeSessions.get(other.id)
+      if (!active) continue
+      try {
+        const receipt = await active.adapter.deliver(
+          active.session,
+          {
+            deliveryId: `bb-alert-${seq}-${other.id}`,
+            runId: other.activeRunId,
+            prompt: alertPrompt,
+            messageIds: [],
+            threadIds: [],
+          },
+          'steer',
+        )
+        if (receipt.accepted) {
+          steered.push(other.handle)
+          if (seq > 0) {
+            this.store.setMemberBlackboardCursor(team.id, other.id, seq)
+          }
+        }
+      } catch {
+        // Best-effort steer; un-steered members receive the update via cursor on next turn.
+      }
+    }
+    return steered
+  }
+
   private async recordTeamSummary(
     team: Team,
     input: {
@@ -3942,9 +4583,10 @@ export class TeamBuddyEngine {
       readonly artifacts?: readonly string[]
       readonly branch?: string
       readonly commitSha?: string
+      readonly breaking?: boolean
     },
-  ): Promise<void> {
-    if (this.disposed) return
+  ): Promise<number> {
+    if (this.disposed) return 0
     const entry: TeamSummaryEntry = {
       id: `sum-${randomUUID()}`,
       teamId: team.id,
@@ -3958,14 +4600,17 @@ export class TeamBuddyEngine {
       ...(input.artifacts && input.artifacts.length > 0 ? { artifacts: [...input.artifacts] } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
       ...(input.commitSha ? { commitSha: input.commitSha } : {}),
+      ...(input.breaking ? { breaking: true } : {}),
       createdAt: new Date().toISOString(),
     }
+    let seq = 0
     try {
-      this.store.appendTeamSummary(entry)
+      seq = this.store.appendTeamSummary(entry)
     } catch {
-      return
+      return 0
     }
     await this.syncTeamSummaryMarkdown(team)
+    return seq
   }
 
   private async syncTeamSummaryMarkdown(team: Team): Promise<void> {
@@ -4041,6 +4686,7 @@ export class TeamBuddyEngine {
     batch: readonly Delivery[],
     handoverSection?: string,
     queuedNextSection?: string,
+    blackboardSection?: string,
   ): Promise<string> {
     const wantedIds = new Set(batch.flatMap(b => b.messageIds))
     const allMsgs = this.store.listMessages(team.id, undefined, 500)
@@ -4061,6 +4707,7 @@ export class TeamBuddyEngine {
       ...(projectSpecSection ? { projectSpecSection } : {}),
       workflowSection,
       ...(handoverSection ? { handoverSection } : {}),
+      ...(blackboardSection ? { blackboardSection } : {}),
       ...(queuedNextSection ? { queuedNextSection } : {}),
       teammates,
       unreadMessages,

@@ -29,6 +29,7 @@ import {
   type RunEvent,
   type RuntimeKind,
   type Task,
+  type TaskDiffResult,
   type TaskStatus,
   type Team,
   type TeamSettings,
@@ -148,6 +149,9 @@ export class TeamBuddyHostService extends TypertRemoteService {
     humanGateMode?: HumanGateMode
     humanGateDescription?: string
     workflowContent?: string
+    verificationCommands?: readonly string[]
+    requireValidatorTests?: boolean
+    maxDebateRounds?: number
     requestId?: string
   }): Promise<Team> {
     return this.engine.initTeam(req)
@@ -461,6 +465,17 @@ export class TeamBuddyHostService extends TypertRemoteService {
   @Remote('scanProjectSpec')
   async scanProjectSpec(req: { teamId: string; persist?: boolean }) {
     return this.engine.scanProjectSpec(req.teamId, req.persist === true)
+  }
+
+  @Remote('getTaskDiff')
+  async getTaskDiff(req: { teamId: string; taskId: string }): Promise<TaskDiffResult> {
+    return this.engine.getTaskDiff(req.teamId, req.taskId)
+  }
+
+  @Remote('detectProjectVerificationCommands')
+  async detectProjectVerificationCommands(req: { workspacePath: string }): Promise<{ readonly commands: readonly string[] }> {
+    const commands = await this.engine.detectProjectVerificationCommands(req.workspacePath)
+    return { commands }
   }
 
   @Remote('probeHealth')

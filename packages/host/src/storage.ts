@@ -45,6 +45,7 @@ import {
   type Thread,
   type ThreadKind,
   type TokenUsage,
+  type VerificationEvidence,
   type WorktreeRecord,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
@@ -183,6 +184,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   merge_commit_sha TEXT,
   review_note TEXT,
   rejection_count INTEGER NOT NULL DEFAULT 0,
+  verification_evidence_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -284,9 +286,18 @@ CREATE TABLE IF NOT EXISTS team_summaries (
   artifacts_json TEXT NOT NULL DEFAULT '[]',
   branch TEXT,
   commit_sha TEXT,
+  breaking INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_team_summaries_team_created ON team_summaries(team_id, created_at DESC);
+
+-- Per-member cursor for Active Shared Blackboard Push-on-Turn.
+CREATE TABLE IF NOT EXISTS member_blackboard_cursor (
+  member_id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
 `
 
 function todayKey(iso?: string): string {
@@ -346,6 +357,13 @@ export class TeamBuddyStore {
     }
     if (!taskColNames.has('rejection_count')) {
       this.db.exec('ALTER TABLE tasks ADD COLUMN rejection_count INTEGER NOT NULL DEFAULT 0')
+    }
+    if (!taskColNames.has('verification_evidence_json')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN verification_evidence_json TEXT')
+    }
+    const summaryCols = this.db.prepare('PRAGMA table_info(team_summaries)').all() as Array<{ name: string }>
+    if (!summaryCols.some(c => c.name === 'breaking')) {
+      this.db.exec('ALTER TABLE team_summaries ADD COLUMN breaking INTEGER NOT NULL DEFAULT 0')
     }
     const deliveryCols = this.db.prepare('PRAGMA table_info(deliveries)').all() as Array<{ name: string }>
     const deliveryColNames = new Set(deliveryCols.map(c => c.name))
@@ -782,6 +800,7 @@ export class TeamBuddyStore {
         }
         this.db.prepare('DELETE FROM message_reads WHERE member_id = ?').run(memberId)
         this.db.prepare('DELETE FROM deliveries WHERE member_id = ?').run(memberId)
+        this.db.prepare('DELETE FROM member_blackboard_cursor WHERE member_id = ?').run(memberId)
         this.db.prepare('UPDATE tasks SET owner_member_id = NULL, updated_at = ? WHERE owner_member_id = ?').run(op.at, memberId)
         this.db.prepare('UPDATE tasks SET reviewer_member_id = NULL, updated_at = ? WHERE reviewer_member_id = ?').run(op.at, memberId)
         this.db.prepare('DELETE FROM members WHERE id = ?').run(memberId)
@@ -903,8 +922,8 @@ export class TeamBuddyStore {
               id, team_id, title, description, acceptance, kind, stage, status, owner_member_id,
               reviewer_member_id, depends_on_json, artifacts_json, workspace_mode, thread_id,
               branch, commit_sha, source_branch, source_commit_sha, merge_commit_sha, review_note,
-              rejection_count, created_at, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?)`,
+              rejection_count, verification_evidence_json, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?, ?)`,
           )
           .run(
             taskId,
@@ -925,6 +944,7 @@ export class TeamBuddyStore {
             p.commitSha ? String(p.commitSha) : null,
             p.sourceBranch ? String(p.sourceBranch) : null,
             p.sourceCommitSha ? String(p.sourceCommitSha) : null,
+            p.verificationEvidence ? JSON.stringify(p.verificationEvidence) : null,
             op.at,
             op.at,
           )
@@ -965,6 +985,9 @@ export class TeamBuddyStore {
         if (p.mergeCommitSha !== undefined) {
           this.db.prepare('UPDATE tasks SET merge_commit_sha = ?, updated_at = ? WHERE id = ?').run(String(p.mergeCommitSha), op.at, taskId)
         }
+        if (p.verificationEvidence !== undefined) {
+          this.mergeTaskVerificationEvidence(taskId, p.verificationEvidence as VerificationEvidence | null, op.at)
+        }
         break
       }
       case 'task/submitted': {
@@ -991,6 +1014,9 @@ export class TeamBuddyStore {
             op.at,
             taskId,
           )
+        if (p.verificationEvidence !== undefined) {
+          this.mergeTaskVerificationEvidence(taskId, p.verificationEvidence as VerificationEvidence | null, op.at)
+        }
         break
       }
       case 'task/reviewed': {
@@ -1017,6 +1043,9 @@ export class TeamBuddyStore {
             op.at,
             String(p.taskId),
           )
+        if (p.verificationEvidence !== undefined) {
+          this.mergeTaskVerificationEvidence(String(p.taskId), p.verificationEvidence as VerificationEvidence | null, op.at)
+        }
         break
       }
       case 'run/started': {
@@ -1634,10 +1663,43 @@ export class TeamBuddyStore {
     }))
   }
 
+  private mergeTaskVerificationEvidence(taskId: string, patch: VerificationEvidence | null, at: string): void {
+    if (patch === null) {
+      this.db.prepare('UPDATE tasks SET verification_evidence_json = NULL, updated_at = ? WHERE id = ?').run(at, taskId)
+      return
+    }
+    const existingRow = this.db
+      .prepare('SELECT verification_evidence_json FROM tasks WHERE id = ?')
+      .get(taskId) as { verification_evidence_json: string | null } | undefined
+    let prev: VerificationEvidence = {}
+    if (existingRow?.verification_evidence_json) {
+      try {
+        prev = JSON.parse(existingRow.verification_evidence_json) as VerificationEvidence
+      } catch {
+        prev = {}
+      }
+    }
+    const merged: VerificationEvidence = {
+      ...prev,
+      ...patch,
+    }
+    this.db
+      .prepare('UPDATE tasks SET verification_evidence_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(merged), at, taskId)
+  }
+
   private mapTaskRow(r: Record<string, unknown>): Task {
     const dependsOn = JSON.parse(String(r.depends_on_json ?? '[]')) as string[]
     const artifacts = JSON.parse(String(r.artifacts_json ?? '[]')) as string[]
     const rejectionCount = Number(r.rejection_count ?? 0)
+    let verificationEvidence: VerificationEvidence | undefined
+    if (r.verification_evidence_json) {
+      try {
+        verificationEvidence = JSON.parse(String(r.verification_evidence_json)) as VerificationEvidence
+      } catch {
+        verificationEvidence = undefined
+      }
+    }
     return {
       id: String(r.id),
       teamId: String(r.team_id),
@@ -1660,6 +1722,7 @@ export class TeamBuddyStore {
       ...(r.merge_commit_sha ? { mergeCommitSha: String(r.merge_commit_sha) } : {}),
       ...(r.review_note ? { reviewNote: String(r.review_note) } : {}),
       ...(rejectionCount > 0 ? { rejectionCount } : {}),
+      ...(verificationEvidence ? { verificationEvidence } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }
@@ -1785,12 +1848,12 @@ export class TeamBuddyStore {
     }))
   }
 
-  appendTeamSummary(entry: TeamSummaryEntry): void {
-    this.db
+  appendTeamSummary(entry: TeamSummaryEntry): number {
+    const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO team_summaries(
-          id, team_id, kind, actor, actor_handle, stage, task_id, title, summary, artifacts_json, branch, commit_sha, created_at
-        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, team_id, kind, actor, actor_handle, stage, task_id, title, summary, artifacts_json, branch, commit_sha, breaking, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         entry.id,
@@ -1805,8 +1868,31 @@ export class TeamBuddyStore {
         JSON.stringify(entry.artifacts ?? []),
         entry.branch ?? null,
         entry.commitSha ?? null,
+        entry.breaking ? 1 : 0,
         entry.createdAt,
       )
+    return Number(res.lastInsertRowid ?? 0)
+  }
+
+  private mapTeamSummaryRow(r: Record<string, unknown>): TeamSummaryEntry {
+    const artifacts = JSON.parse(String(r.artifacts_json ?? '[]')) as string[]
+    return {
+      id: String(r.id),
+      ...(r.seq !== undefined && r.seq !== null ? { seq: Number(r.seq) } : {}),
+      teamId: String(r.team_id),
+      kind: String(r.kind) as TeamSummaryKind,
+      actor: String(r.actor),
+      actorHandle: String(r.actor_handle),
+      ...(r.stage ? { stage: String(r.stage) } : {}),
+      ...(r.task_id ? { taskId: String(r.task_id) } : {}),
+      title: String(r.title),
+      summary: String(r.summary),
+      ...(artifacts.length > 0 ? { artifacts } : {}),
+      ...(r.branch ? { branch: String(r.branch) } : {}),
+      ...(r.commit_sha ? { commitSha: String(r.commit_sha) } : {}),
+      ...(r.breaking ? { breaking: true } : {}),
+      createdAt: String(r.created_at),
+    }
   }
 
   listTeamSummaries(
@@ -1836,26 +1922,57 @@ export class TeamBuddyStore {
     }
     params.push(limit)
     const rows = this.db
-      .prepare(`SELECT * FROM team_summaries WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .prepare(`SELECT rowid AS seq, * FROM team_summaries WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(...params) as Array<Record<string, unknown>>
-    return rows.map(r => {
-      const artifacts = JSON.parse(String(r.artifacts_json ?? '[]')) as string[]
-      return {
-        id: String(r.id),
-        teamId: String(r.team_id),
-        kind: String(r.kind) as TeamSummaryKind,
-        actor: String(r.actor),
-        actorHandle: String(r.actor_handle),
-        ...(r.stage ? { stage: String(r.stage) } : {}),
-        ...(r.task_id ? { taskId: String(r.task_id) } : {}),
-        title: String(r.title),
-        summary: String(r.summary),
-        ...(artifacts.length > 0 ? { artifacts } : {}),
-        ...(r.branch ? { branch: String(r.branch) } : {}),
-        ...(r.commit_sha ? { commitSha: String(r.commit_sha) } : {}),
-        createdAt: String(r.created_at),
-      }
-    })
+    return rows.map(r => this.mapTeamSummaryRow(r))
+  }
+
+  listTeamSummariesAfterSeq(
+    teamId: string,
+    afterSeq: number,
+    excludeActor: string,
+    kinds?: readonly TeamSummaryKind[],
+    limit = 8,
+  ): TeamSummaryEntry[] {
+    const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)))
+    const clauses: string[] = ['team_id = ?', 'rowid > ?', 'actor != ?']
+    const params: Array<string | number> = [teamId, afterSeq, excludeActor]
+    if (kinds && kinds.length > 0) {
+      clauses.push(`kind IN (${kinds.map(() => '?').join(', ')})`)
+      params.push(...kinds)
+    }
+    params.push(safeLimit)
+    const rows = this.db
+      .prepare(`SELECT rowid AS seq, * FROM team_summaries WHERE ${clauses.join(' AND ')} ORDER BY rowid ASC LIMIT ?`)
+      .all(...params) as Array<Record<string, unknown>>
+    return rows.map(r => this.mapTeamSummaryRow(r))
+  }
+
+  getLatestTeamSummarySeq(teamId: string): number {
+    const row = this.db
+      .prepare('SELECT COALESCE(MAX(rowid), 0) AS max_seq FROM team_summaries WHERE team_id = ?')
+      .get(teamId) as { max_seq?: number } | undefined
+    return Number(row?.max_seq ?? 0)
+  }
+
+  getMemberBlackboardCursor(memberId: string): number {
+    const row = this.db
+      .prepare('SELECT last_seq FROM member_blackboard_cursor WHERE member_id = ?')
+      .get(memberId) as { last_seq?: number } | undefined
+    return Number(row?.last_seq ?? 0)
+  }
+
+  setMemberBlackboardCursor(teamId: string, memberId: string, lastSeq: number): void {
+    const now = new Date().toISOString()
+    this.db
+      .prepare(
+        `INSERT INTO member_blackboard_cursor(member_id, team_id, last_seq, updated_at)
+         VALUES(?, ?, ?, ?)
+         ON CONFLICT(member_id) DO UPDATE SET
+           last_seq = MAX(last_seq, excluded.last_seq),
+           updated_at = excluded.updated_at`,
+      )
+      .run(memberId, teamId, Math.max(0, Math.floor(lastSeq)), now)
   }
 
   close(): void {

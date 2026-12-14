@@ -1,0 +1,40 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: triad-validator
+name: 三元验证者 (Validator)
+description: 以对抗性视角独立检验构建者产出是否满足审核者契约，编写独立验证用例并执行宿主客观校验，输出结构化验收证据
+charter: ./AGENTS.md
+triadTrack: validator
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: full
+  network: false
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: worktree
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 40
+  maxTokensPerDay: 250000

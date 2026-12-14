@@ -15,6 +15,8 @@ import {
   sanitizeBranchSegment,
   TeamBuddyError,
   teamDirName,
+  type GitDiffStatFile,
+  type GitDiffStatSummary,
   type WorkspaceMode,
   type WorktreeRecord,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
@@ -231,6 +233,121 @@ export class WorktreeManager {
       targetBranch,
       sourceRef,
       mergeCommitSha,
+    }
+  }
+
+  private parseNumstat(stdout: string): GitDiffStatSummary {
+    const files: GitDiffStatFile[] = []
+    let insertions = 0
+    let deletions = 0
+    for (const rawLine of stdout.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line) continue
+      const parts = line.split('\t')
+      if (parts.length < 3) continue
+      const ins = parts[0] === '-' ? 0 : Number.parseInt(parts[0] ?? '0', 10) || 0
+      const del = parts[1] === '-' ? 0 : Number.parseInt(parts[1] ?? '0', 10) || 0
+      const filePath = parts.slice(2).join('\t').trim()
+      if (!filePath) continue
+      insertions += ins
+      deletions += del
+      files.push({ path: filePath, insertions: ins, deletions: del })
+    }
+    return {
+      filesChanged: files.length,
+      insertions,
+      deletions,
+      files,
+    }
+  }
+
+  /**
+   * Compute structured `git diff --numstat` for a commit/branch relative to `baseRef` (or its parent commit).
+   * Never throws if directory is not a Git repository; returns undefined instead.
+   */
+  async getCommitDiffStat(
+    workspacePath: string,
+    targetRef: string,
+    baseRef?: string,
+  ): Promise<GitDiffStatSummary | undefined> {
+    const resolvedWs = resolve(workspacePath)
+    if (!(await this.isGitRepo(resolvedWs))) return undefined
+    const target = targetRef.trim() || 'HEAD'
+    const base = baseRef?.trim()
+
+    if (base && base !== target) {
+      try {
+        const { stdout } = await runGit(resolvedWs, ['diff', '--numstat', `${base}...${target}`])
+        const parsed = this.parseNumstat(stdout)
+        if (parsed.filesChanged > 0) return parsed
+      } catch {
+        // Fall through to single-commit show
+      }
+    }
+
+    try {
+      const { stdout } = await runGit(resolvedWs, ['show', '--numstat', '--format=', target])
+      return this.parseNumstat(stdout)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Retrieve a bounded unified git diff for human review in the Evidence Review panel.
+   */
+  async getCommitDiff(
+    workspacePath: string,
+    targetRef: string,
+    baseRef?: string,
+    maxChars = 60_000,
+  ): Promise<{
+    readonly baseRef?: string
+    readonly targetRef: string
+    readonly diffStat?: GitDiffStatSummary
+    readonly diffText: string
+    readonly truncated: boolean
+  }> {
+    const resolvedWs = resolve(workspacePath)
+    const target = targetRef.trim() || 'HEAD'
+    const base = baseRef?.trim()
+    if (!(await this.isGitRepo(resolvedWs))) {
+      return { targetRef: target, diffText: '', truncated: false }
+    }
+
+    const diffStat = await this.getCommitDiffStat(resolvedWs, target, base)
+    let rawDiff = ''
+    let usedBase: string | undefined
+
+    if (base && base !== target) {
+      try {
+        const { stdout } = await runGit(resolvedWs, ['diff', '--no-color', `${base}...${target}`])
+        if (stdout.trim().length > 0) {
+          rawDiff = stdout
+          usedBase = base
+        }
+      } catch {
+        // Fall through to git show
+      }
+    }
+
+    if (!rawDiff) {
+      try {
+        const { stdout } = await runGit(resolvedWs, ['show', '--no-color', '--format=', target])
+        rawDiff = stdout
+      } catch {
+        rawDiff = ''
+      }
+    }
+
+    const truncated = rawDiff.length > maxChars
+    const diffText = truncated ? `${rawDiff.slice(0, maxChars)}\n... (diff truncated at ${maxChars} chars)` : rawDiff
+    return {
+      ...(usedBase ? { baseRef: usedBase } : {}),
+      targetRef: target,
+      ...(diffStat ? { diffStat } : {}),
+      diffText,
+      truncated,
     }
   }
 

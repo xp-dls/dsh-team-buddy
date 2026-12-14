@@ -375,3 +375,56 @@ export function formatProjectSpecPromptSection(content: string): string | undefi
   }
   return `${trimmed.slice(0, MAX_PROJECT_SPEC_PROMPT_CHARS - 64).trimEnd()}\n...(truncated; call tb_context for full .team-buddy/PROJECT.md)`
 }
+
+/**
+ * Inspect a workspace directory (read-only) and return suggested executable verification commands
+ * (build / typecheck / test) suitable for `triad-contract` Host objective verification.
+ * Returns `[]` for non-code or unrecognized workspaces.
+ */
+export async function detectDefaultVerificationCommands(workspacePath: string): Promise<string[]> {
+  const trimmed = workspacePath.trim()
+  if (!trimmed) return []
+  if (!(await pathExists(trimmed))) return []
+
+  const cmds: string[] = []
+  const pkgPath = join(trimmed, 'package.json')
+  try {
+    const raw = await readFile(pkgPath, 'utf8')
+    const pkg = JSON.parse(raw) as { scripts?: Record<string, string> }
+    const scripts = pkg.scripts ?? {}
+    const pm = (await pathExists(join(trimmed, 'pnpm-lock.yaml')))
+      ? 'pnpm'
+      : (await pathExists(join(trimmed, 'yarn.lock')))
+        ? 'yarn'
+        : 'npm'
+    const runPrefix = pm === 'npm' ? 'npm run' : pm
+    for (const key of ['typecheck', 'build', 'test']) {
+      if (typeof scripts[key] === 'string' && scripts[key].trim().length > 0) {
+        const cmd = key === 'test' && pm === 'npm' ? 'npm test' : `${runPrefix} ${key}`
+        cmds.push(cmd)
+      }
+    }
+  } catch {
+    // No package.json
+  }
+
+  if ((await pathExists(join(trimmed, 'pyproject.toml'))) || (await pathExists(join(trimmed, 'requirements.txt')))) {
+    if (!cmds.includes('pytest')) cmds.push('pytest')
+  }
+  if (await pathExists(join(trimmed, 'Cargo.toml'))) {
+    cmds.push('cargo test')
+  }
+  if (await pathExists(join(trimmed, 'go.mod'))) {
+    cmds.push('go test ./...')
+  }
+  if (await pathExists(join(trimmed, 'pom.xml'))) {
+    cmds.push('mvn test')
+  } else if (
+    (await pathExists(join(trimmed, 'build.gradle'))) ||
+    (await pathExists(join(trimmed, 'build.gradle.kts')))
+  ) {
+    cmds.push('./gradlew test')
+  }
+
+  return [...new Set(cmds)]
+}

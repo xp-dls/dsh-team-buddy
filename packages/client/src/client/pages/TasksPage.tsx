@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Task, TaskStatus, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Task, TaskDiffResult, TaskStatus, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi } from '../types.js'
 import { useI18n, type I18nKey } from '../i18n.js'
 import styles from '../styles.module.css'
@@ -33,6 +33,10 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
   const [modalError, setModalError] = useState<string | null>(null)
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [inspectTarget, setInspectTarget] = useState<{ readonly teamId: string; readonly taskId: string } | null>(null)
+  const [taskDiff, setTaskDiff] = useState<TaskDiffResult | null>(null)
+  const [loadingDiff, setLoadingDiff] = useState(false)
+  const [diffError, setDiffError] = useState<string | null>(null)
 
   const visibleSnapshots =
     filterTeamId === '__all__'
@@ -58,6 +62,42 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [createOpen, creating])
+
+  useEffect(() => {
+    if (!inspectTarget) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInspectTarget(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [inspectTarget])
+
+  useEffect(() => {
+    if (!inspectTarget) {
+      setTaskDiff(null)
+      setDiffError(null)
+      setLoadingDiff(false)
+      return
+    }
+    if (typeof api.getTaskDiff !== 'function') return
+    let cancelled = false
+    setLoadingDiff(true)
+    setDiffError(null)
+    void api
+      .getTaskDiff({ teamId: inspectTarget.teamId, taskId: inspectTarget.taskId })
+      .then(res => {
+        if (!cancelled) setTaskDiff(res)
+      })
+      .catch(err => {
+        if (!cancelled) setDiffError(err instanceof Error ? err.message : String(err))
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDiff(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [api, inspectTarget])
 
   const openCreateModal = () => {
     setModalTeamId(defaultCreateTeamId)
@@ -297,6 +337,82 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                           {task.mergeCommitSha && (
                             <div className={styles.mono}>
                               {t('tasksMergeCommitLine', { sha: task.mergeCommitSha.slice(0, 10) })}
+                            </div>
+                          )}
+
+                          {task.verificationEvidence && (
+                            <div className={styles.tbTrustBadgeRow}>
+                              {task.verificationEvidence.commands && task.verificationEvidence.commands.length > 0 && (
+                                <span
+                                  className={`${styles.badge} ${
+                                    task.verificationEvidence.allPassed ? styles.badgeSuccess : styles.badgeDanger
+                                  }`}
+                                >
+                                  {t(
+                                    task.verificationEvidence.allPassed
+                                      ? 'tasksEvidenceBadgePass'
+                                      : 'tasksEvidenceBadgeFail',
+                                    {
+                                      passed: task.verificationEvidence.commands.filter(c => c.passed).length,
+                                      total: task.verificationEvidence.commands.length,
+                                    },
+                                  )}
+                                </span>
+                              )}
+                              {task.verificationEvidence.diffStat && (
+                                <span
+                                  className={`${styles.badge} ${
+                                    task.verificationEvidence.diffStat.insertions +
+                                      task.verificationEvidence.diffStat.deletions >
+                                    500
+                                      ? styles.badgeWarn
+                                      : ''
+                                  }`}
+                                >
+                                  {t('tasksEvidenceBadgeDiff', {
+                                    files: task.verificationEvidence.diffStat.filesChanged,
+                                    ins: task.verificationEvidence.diffStat.insertions,
+                                    del: task.verificationEvidence.diffStat.deletions,
+                                  })}
+                                </span>
+                              )}
+                              {task.verificationEvidence.checklist && task.verificationEvidence.checklist.length > 0 && (
+                                <span
+                                  className={`${styles.badge} ${
+                                    task.verificationEvidence.checklist.some(i => i.status === 'fail')
+                                      ? styles.badgeDanger
+                                      : task.verificationEvidence.checklist.some(i => i.status === 'warn')
+                                        ? styles.badgeWarn
+                                        : styles.badgeSuccess
+                                  }`}
+                                >
+                                  {t('tasksEvidenceBadgeChecklist', {
+                                    passed: task.verificationEvidence.checklist.filter(i => i.status === 'pass').length,
+                                    total: task.verificationEvidence.checklist.length,
+                                  })}
+                                </span>
+                              )}
+                              {task.verificationEvidence.validatorTestFiles &&
+                                task.verificationEvidence.validatorTestFiles.length > 0 && (
+                                  <span className={styles.badge}>
+                                    {t('tasksEvidenceBadgeTests', {
+                                      count: task.verificationEvidence.validatorTestFiles.length,
+                                    })}
+                                  </span>
+                                )}
+                            </div>
+                          )}
+
+                          {(task.verificationEvidence ||
+                            ((task.status === 'review' || task.status === 'done') && hasMergeableGitRef)) && (
+                            <div className={styles.row} style={{ marginTop: 8 }}>
+                              <button
+                                type="button"
+                                className={styles.btn}
+                                onClick={() => setInspectTarget({ teamId: snap.team.id, taskId: task.id })}
+                              >
+                                {t('tasksInspectEvidenceBtn')}
+                              </button>
                             </div>
                           )}
 
@@ -582,6 +698,239 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
           </div>,
           document.body,
         )}
+
+      {inspectTarget &&
+        (() => {
+          const inspectSnap = snapshots.find(s => s.team.id === inspectTarget.teamId)
+          const inspectTask = inspectSnap?.tasks.find(item => item.id === inspectTarget.taskId)
+          if (!inspectSnap || !inspectTask) return null
+          const ev = inspectTask.verificationEvidence
+          const commands = ev?.commands ?? []
+          const passedCmds = commands.filter(c => c.passed).length
+          const checklist = ev?.checklist ?? []
+          const passedChecklist = checklist.filter(c => c.status === 'pass').length
+          const effectiveDiffStat = taskDiff?.diffStat ?? ev?.diffStat
+          const totalDiffLines = effectiveDiffStat
+            ? effectiveDiffStat.insertions + effectiveDiffStat.deletions
+            : 0
+          const hasMergeable = Boolean(
+            inspectTask.sourceCommitSha ||
+              inspectTask.commitSha ||
+              inspectTask.sourceBranch ||
+              inspectTask.branch,
+          )
+          const isInspectBusy = busyTaskId === inspectTask.id
+
+          return createPortal(
+            <div
+              className={styles.modalBackdrop}
+              role="presentation"
+              onClick={e => {
+                if (e.target === e.currentTarget) setInspectTarget(null)
+              }}
+            >
+              <div
+                className={`${styles.modalDialog} ${styles.tbEvidenceModalDialog}`}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="tb-evidence-modal-title"
+              >
+                <div className={styles.modalHeader}>
+                  <div>
+                    <h3 id="tb-evidence-modal-title" style={{ margin: 0, fontSize: 16 }}>
+                      {t('tasksEvidenceModalTitle')}: {inspectTask.title}
+                    </h3>
+                    <div className={styles.muted} style={{ marginTop: 2 }}>
+                      {t('tasksOwnerLine', { owner: formatActor(inspectSnap, inspectTask.ownerMemberId) })} ·{' '}
+                      {t('tasksReviewerLine', { reviewer: formatActor(inspectSnap, inspectTask.reviewerMemberId) })}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.tbIconBtn}
+                    aria-label={t('tasksCloseBtn')}
+                    onClick={() => setInspectTarget(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className={styles.tbEvidenceModalBody}>
+                  {!ev && !hasMergeable && <p className={styles.muted}>{t('tasksEvidenceNoEvidence')}</p>}
+
+                  {ev?.auditSummary && (
+                    <div className={styles.tbEvidenceSection}>
+                      <h4 className={styles.tbEvidenceSectionTitle}>{t('tasksEvidenceSummaryHeading')}</h4>
+                      <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{ev.auditSummary}</div>
+                    </div>
+                  )}
+
+                  {ev?.risks && ev.risks.length > 0 && (
+                    <div className={styles.tbEvidenceSection}>
+                      <h4 className={styles.tbEvidenceSectionTitle}>{t('tasksEvidenceRisksHeading')}</h4>
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
+                        {ev.risks.map((risk, idx) => (
+                          <li key={idx}>{risk}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {checklist.length > 0 && (
+                    <div className={styles.tbEvidenceSection}>
+                      <h4 className={styles.tbEvidenceSectionTitle}>
+                        {t('tasksEvidenceChecklistHeading', { passed: passedChecklist, total: checklist.length })}
+                      </h4>
+                      {checklist.map((entry, idx) => (
+                        <div key={idx} className={styles.tbChecklistRow}>
+                          <span aria-hidden="true">
+                            {entry.status === 'pass' ? '✅' : entry.status === 'warn' ? '⚠️' : '❌'}
+                          </span>
+                          <div style={{ flex: 1 }}>
+                            <div>
+                              <strong>{entry.item}</strong>
+                            </div>
+                            {entry.evidence && <div className={styles.muted}>{entry.evidence}</div>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(commands.length > 0 || (ev?.validatorTestFiles && ev.validatorTestFiles.length > 0)) && (
+                    <div className={styles.tbEvidenceSection}>
+                      <h4 className={styles.tbEvidenceSectionTitle}>
+                        {t('tasksEvidenceCommandsHeading', { passed: passedCmds, total: commands.length })}
+                      </h4>
+                      {ev?.validatorTestFiles && ev.validatorTestFiles.length > 0 && (
+                        <div className={styles.mono} style={{ marginBottom: 8 }}>
+                          {t('tasksEvidenceValidatorTests', { files: ev.validatorTestFiles.join(', ') })}
+                        </div>
+                      )}
+                      {commands.map((cmd, idx) => (
+                        <div key={idx} className={styles.tbVerifyCmdItem}>
+                          <div className={styles.row} style={{ justifyContent: 'space-between' }}>
+                            <code className={styles.mono}>{cmd.command}</code>
+                            <div className={styles.row} style={{ gap: 6 }}>
+                              <span
+                                className={`${styles.badge} ${cmd.passed ? styles.badgeSuccess : styles.badgeDanger}`}
+                              >
+                                exit {cmd.exitCode}
+                              </span>
+                              <span className={styles.muted}>{cmd.durationMs}ms</span>
+                            </div>
+                          </div>
+                          {cmd.outputTail && (
+                            <details style={{ marginTop: 6 }}>
+                              <summary className={styles.muted} style={{ cursor: 'pointer' }}>
+                                output tail
+                              </summary>
+                              <pre className={`${styles.pre} ${styles.mono}`} style={{ marginTop: 4 }}>
+                                {cmd.outputTail}
+                              </pre>
+                            </details>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(hasMergeable || effectiveDiffStat) && (
+                    <div className={styles.tbEvidenceSection}>
+                      <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                        <h4 className={styles.tbEvidenceSectionTitle} style={{ margin: 0 }}>
+                          {effectiveDiffStat
+                            ? t('tasksEvidenceDiffHeading', {
+                                files: effectiveDiffStat.filesChanged,
+                                ins: effectiveDiffStat.insertions,
+                                del: effectiveDiffStat.deletions,
+                              })
+                            : t('tasksEvidenceDiffGenericHeading')}
+                        </h4>
+                        {totalDiffLines > 500 && (
+                          <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                            {t('tasksEvidenceDiffLargeWarn', { lines: totalDiffLines })}
+                          </span>
+                        )}
+                      </div>
+                      {effectiveDiffStat && effectiveDiffStat.files.length > 0 && (
+                        <div className={styles.mono} style={{ marginBottom: 8, fontSize: 11.5 }}>
+                          {effectiveDiffStat.files.slice(0, 15).map(f => (
+                            <div key={f.path}>
+                              {f.path} (+{f.insertions} / -{f.deletions})
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {loadingDiff ? (
+                        <p className={styles.muted}>{t('tasksEvidenceDiffLoading')}</p>
+                      ) : diffError ? (
+                        <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: 0 }}>
+                          {diffError}
+                        </p>
+                      ) : taskDiff?.diffText ? (
+                        <pre className={styles.tbDiffPre}>{taskDiff.diffText}</pre>
+                      ) : (
+                        <p className={styles.muted} style={{ margin: 0 }}>
+                          {t('tasksEvidenceDiffEmpty')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className={styles.modalFooter}>
+                  <button type="button" className={styles.btn} onClick={() => setInspectTarget(null)}>
+                    {t('tasksCloseBtn')}
+                  </button>
+                  {inspectTask.status === 'review' && (
+                    <>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={isInspectBusy}
+                        onClick={() => {
+                          void handleReview(inspectSnap.team.id, inspectTask.id, false, false).then(() =>
+                            setInspectTarget(null),
+                          )
+                        }}
+                      >
+                        {t('tasksRequestChanges')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnPrimary}`}
+                        disabled={isInspectBusy}
+                        onClick={() => {
+                          void handleReview(inspectSnap.team.id, inspectTask.id, true, false).then(() =>
+                            setInspectTarget(null),
+                          )
+                        }}
+                      >
+                        {t('tasksApprove')}
+                      </button>
+                      {hasMergeable && !inspectTask.mergeCommitSha && (
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnPrimary}`}
+                          disabled={isInspectBusy}
+                          onClick={() => {
+                            void handleReview(inspectSnap.team.id, inspectTask.id, true, true).then(() =>
+                              setInspectTarget(null),
+                            )
+                          }}
+                        >
+                          {isInspectBusy ? t('tasksMerging') : t('tasksApproveAndMerge')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        })()}
     </div>
   )
 }

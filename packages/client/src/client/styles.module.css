@@ -278,8 +278,8 @@
   box-sizing: border-box;
   padding: 8px 11px;
   border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l4, #d0d7de);
-  background: var(--dsw-alias-bg-layer-2, #ffffff);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #d0d7de));
+  background-color: var(--dsw-alias-bg-layer-2, #ffffff);
   color: var(--dsw-alias-label-primary, inherit);
   font-family: inherit;
   font-size: 13px;
@@ -287,17 +287,31 @@
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.tbTaskInput:hover,
-.tbTaskSelect:hover,
-.tbTaskTextarea:hover {
+.tbTaskSelect {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%236e7781' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+
+.tbTaskInput:hover:not(:disabled),
+.tbTaskSelect:hover:not(:disabled),
+.tbTaskTextarea:hover:not(:disabled) {
   border-color: var(--dsw-alias-border-l2, #9aa4b2);
 }
 
 .tbTaskInput:focus,
+.tbTaskInput:focus-visible,
 .tbTaskSelect:focus,
-.tbTaskTextarea:focus {
+.tbTaskSelect:focus-visible,
+.tbTaskTextarea:focus,
+.tbTaskTextarea:focus-visible {
   outline: none;
-  border-color: var(--dsw-alias-brand-primary, #0969da);
+  border: 1px solid var(--dsw-alias-button-primary-fill, #0969da);
   box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.18);
 }
 
@@ -326,7 +340,7 @@
   box-sizing: border-box;
   padding: 8px 11px;
   border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l4, #d0d7de);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #d0d7de));
   background: var(--dsw-alias-bg-layer-2, #ffffff);
   color: var(--dsw-alias-label-primary, inherit);
   font-family: inherit;
@@ -341,10 +355,11 @@
   border-color: var(--dsw-alias-border-l2, #9aa4b2);
 }
 
+.tbRoleSelectTrigger:focus,
 .tbRoleSelectTrigger:focus-visible,
 .tbRoleSelectTriggerOpen {
   outline: none;
-  border-color: var(--dsw-alias-brand-primary, #0969da);
+  border: 1px solid var(--dsw-alias-button-primary-fill, #0969da);
   box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.18);
 }
 
@@ -694,12 +709,31 @@
 }
 
 .teamSelect {
-  padding: 5px 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 28px 5px 10px;
   border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l4, #d0d7de);
-  background: var(--dsw-alias-bg-layer-2, #ffffff);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #d0d7de));
+  background-color: var(--dsw-alias-bg-layer-2, #ffffff);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%236e7781' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
   color: var(--dsw-alias-label-primary, inherit);
   font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.teamSelect:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l2, #9aa4b2);
+}
+
+.teamSelect:focus,
+.teamSelect:focus-visible {
+  outline: none;
+  border: 1px solid var(--dsw-alias-button-primary-fill, #0969da);
+  box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.18);
 }
 
 .nav {
@@ -1088,11 +1122,47 @@
   box-sizing: border-box;
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid var(--dsw-alias-border-l4, #d0d7de);
-  background: var(--dsw-alias-bg-layer-2, #ffffff);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #d0d7de));
+  background-color: var(--dsw-alias-bg-layer-2, #ffffff);
   color: var(--dsw-alias-label-primary, inherit);
   font-family: inherit;
   font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%236e7781' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+
+.input:hover:not(:disabled),
+.textarea:hover:not(:disabled),
+.select:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l2, #9aa4b2);
+}
+
+.input:focus,
+.input:focus-visible,
+.textarea:focus,
+.textarea:focus-visible,
+.select:focus,
+.select:focus-visible {
+  outline: none;
+  border: 1px solid var(--dsw-alias-button-primary-fill, #0969da);
+  box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.18);
+}
+
+.select option,
+.teamSelect option,
+.tbTaskSelect option {
+  background-color: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2328);
 }
 
 .mono {
@@ -1241,6 +1311,76 @@
 
 .tbFolderPickerPlaceholder {
   color: var(--dsw-alias-label-tertiary, #57606a);
+}
+
+.tbEvidenceModalDialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: min(86vh, 920px);
+  display: flex;
+  flex-direction: column;
+}
+
+.tbEvidenceModalBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.tbEvidenceSection {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2, #f6f8fa));
+}
+
+.tbEvidenceSectionTitle {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tbChecklistRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--dsw-alias-border-l2, #eaeef2);
+  font-size: 12px;
+}
+
+.tbChecklistRow:last-child {
+  border-bottom: 0;
+}
+
+.tbVerifyCmdItem {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  margin-bottom: 6px;
+}
+
+.tbDiffPre {
+  white-space: pre;
+  overflow: auto;
+  max-height: 320px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.tbTrustBadgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
 }
 
 @media (max-width: 720px) {

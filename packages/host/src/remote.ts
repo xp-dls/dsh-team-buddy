@@ -85,6 +85,8 @@ export const TYPERT_REMOTE = createTypertRemoteInfo(
       'teamBuddy/deleteWorkflowTemplate': directMethod('deleteWorkflowTemplate', 'Delete a globally saved custom workflow template.', true),
       'teamBuddy/saveProjectSpec': directMethod('saveProjectSpec', 'Save project directory & document placement specification (.team-buddy/PROJECT.md).', true),
       'teamBuddy/scanProjectSpec': directMethod('scanProjectSpec', 'Scan current project workspace directories and files to auto-generate PROJECT.md.', true),
+      'teamBuddy/getTaskDiff': directMethod('getTaskDiff', 'Retrieve bounded git diff and diffstat for a task commit or branch.', true),
+      'teamBuddy/detectProjectVerificationCommands': directMethod('detectProjectVerificationCommands', 'Detect suggested verification commands for a workspace directory.', true),
       'teamBuddy/probeHealth': directMethod('probeHealth', 'Probe DSH, Codex, Antigravity, Bridge, and SQLite health.', false),
     },
   },

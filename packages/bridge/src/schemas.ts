@@ -1,4 +1,4 @@
-/** Canonical JSON Schema definitions for all 15 `tb_*` Team Buddy collaboration tools. */
+/** Canonical JSON Schema definitions for all 17 `tb_*` Team Buddy collaboration tools. */
 
 import type { TbToolName } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
@@ -154,6 +154,40 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
         commitSha: { type: 'string' },
         mergeCommitSha: { type: 'string', description: 'Optional merge commit SHA recorded when approving a review_merge task.' },
         note: { type: 'string' },
+        checklist: {
+          type: 'array',
+          description: 'Structured acceptance checklist items verified during validation or final audit.',
+          items: {
+            type: 'object',
+            required: ['item', 'status'],
+            properties: {
+              item: { type: 'string', minLength: 1 },
+              status: { type: 'string', enum: ['pass', 'warn', 'fail'] },
+              evidence: { type: 'string' },
+            },
+            additionalProperties: false,
+          },
+        },
+        validatorTestFiles: {
+          type: 'array',
+          items: { type: 'string', minLength: 1 },
+          description: 'Relative paths of independent test files authored or executed by the Validator.',
+        },
+        auditSummary: {
+          type: 'string',
+          description: 'Concise final audit summary prepared by the Auditor for human acceptance.',
+        },
+        risks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Explicit residual risks or caveats surfaced to the human reviewer.',
+        },
+        debateRound: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'Optional intra-role adversarial debate round counter (Auditor/Validator tracks only).',
+        },
       },
       additionalProperties: false,
     },
@@ -185,6 +219,40 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
           type: 'boolean',
           default: false,
           description: 'When true and `taskId` is provided, transfers task ownership to `toHandle` for the next stage.',
+        },
+        checklist: {
+          type: 'array',
+          description: 'Structured acceptance checklist items attached to the handed-off task.',
+          items: {
+            type: 'object',
+            required: ['item', 'status'],
+            properties: {
+              item: { type: 'string', minLength: 1 },
+              status: { type: 'string', enum: ['pass', 'warn', 'fail'] },
+              evidence: { type: 'string' },
+            },
+            additionalProperties: false,
+          },
+        },
+        validatorTestFiles: {
+          type: 'array',
+          items: { type: 'string', minLength: 1 },
+          description: 'Relative paths of independent test files authored by the Validator.',
+        },
+        auditSummary: {
+          type: 'string',
+          description: 'Concise final audit summary for human acceptance.',
+        },
+        risks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Residual risks or caveats surfaced during final audit.',
+        },
+        debateRound: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'Optional intra-role adversarial debate round counter (Auditor/Validator tracks only).',
         },
         summary: { type: 'string', minLength: 1 },
       },
@@ -260,7 +328,17 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
         memberHandle: { type: 'string', description: 'Optional actor handle filter (e.g. "architect-1" or "human").' },
         kind: {
           type: 'string',
-          enum: ['task_submitted', 'task_reviewed', 'task_merged', 'task_handoff', 'task_completed', 'approval_decided'],
+          enum: [
+            'task_submitted',
+            'task_reviewed',
+            'task_merged',
+            'task_handoff',
+            'task_completed',
+            'approval_decided',
+            'project_spec_updated',
+            'contract_approved',
+            'shared_blackboard',
+          ],
           description: 'Optional summary event kind filter.',
         },
       },
@@ -283,6 +361,57 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
           maxItems: 10,
           items: { type: 'string', minLength: 1 },
           description: 'Queue bucket IDs (e.g. ["q-a1b2c3d4"]) from the `Queued Next` radar.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_verify_run',
+    description:
+      'Execute objective verification commands on the Host in your workspace/worktree, record unforgeable exit codes, duration, output tail, independent validator test files, and real `git diff --stat`, and bind the verification evidence to `taskId`.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['requestId', 'taskId'],
+      properties: {
+        requestId: { type: 'string', minLength: 1, description: 'Idempotency key for safe retries.' },
+        taskId: { type: 'string', minLength: 1, description: 'Task ID to bind the objective verification evidence to.' },
+        commands: {
+          type: 'array',
+          items: { type: 'string', minLength: 1 },
+          description: 'Optional commands to run. Defaults to the team configured `verificationCommands`.',
+        },
+        validatorTestFiles: {
+          type: 'array',
+          items: { type: 'string', minLength: 1 },
+          description: 'Optional relative paths of independent test files created by the Validator; Host verifies they exist on disk.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_blackboard_post',
+    description:
+      'Post a concise shared project knowledge / interface change / environment pitfall note to the team Shared Blackboard. Other teammates receive it automatically on their next turn; set `breaking: true` to live-alert currently running teammates.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['requestId', 'topic', 'summary'],
+      properties: {
+        requestId: { type: 'string', minLength: 1, description: 'Idempotency key for safe retries.' },
+        topic: { type: 'string', minLength: 1, maxLength: 160, description: 'Short topic heading (e.g. "API schema change: /api/orders").' },
+        summary: { type: 'string', minLength: 1, maxLength: 2000, description: 'Concise factual update for teammates.' },
+        breaking: {
+          type: 'boolean',
+          default: false,
+          description: 'When true, also sends a live non-blocking alert to other currently running teammates.',
+        },
+        artifacts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional related file paths or references.',
         },
       },
       additionalProperties: false,

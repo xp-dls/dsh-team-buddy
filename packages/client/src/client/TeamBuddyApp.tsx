@@ -77,6 +77,10 @@ function TeamBuddyAppInner({
   const [initName, setInitName] = useState(t('defaultTeamName'))
   const [initPath, setInitPath] = useState('')
   const [initWorkflowTemplate, setInitWorkflowTemplate] = useState('freeform')
+  const [initVerificationCommandsText, setInitVerificationCommandsText] = useState('')
+  const [initVerificationEdited, setInitVerificationEdited] = useState(false)
+  const [initRequireValidatorTests, setInitRequireValidatorTests] = useState(false)
+  const [detectingInitCommands, setDetectingInitCommands] = useState(false)
   const [pickingFolder, setPickingFolder] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [creatingProject, setCreatingProject] = useState(false)
@@ -94,9 +98,35 @@ function TeamBuddyAppInner({
       setInitNameEdited(false)
       setInitPath('')
       setInitWorkflowTemplate('freeform')
+      setInitVerificationCommandsText('')
+      setInitVerificationEdited(false)
+      setInitRequireValidatorTests(false)
       setFormError(null)
     }
   }, [nav.showNewProjectModal, t])
+
+  useEffect(() => {
+    if (initWorkflowTemplate !== 'triad-contract') return
+    if (!initPath.trim() || initVerificationEdited) return
+    if (typeof api.detectProjectVerificationCommands !== 'function') return
+    let cancelled = false
+    setDetectingInitCommands(true)
+    void api
+      .detectProjectVerificationCommands({ workspacePath: initPath.trim() })
+      .then(res => {
+        if (cancelled) return
+        const cmds = res?.commands ?? []
+        setInitVerificationCommandsText(cmds.join('\n'))
+        setInitRequireValidatorTests(cmds.length > 0)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setDetectingInitCommands(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [api, initPath, initWorkflowTemplate, initVerificationEdited])
 
   useEffect(() => {
     void localStore.refreshAll()
@@ -163,17 +193,43 @@ function TeamBuddyAppInner({
     }
   }
 
+  const handleDetectInitCommands = async () => {
+    if (!initPath.trim() || typeof api.detectProjectVerificationCommands !== 'function') return
+    setDetectingInitCommands(true)
+    try {
+      const res = await api.detectProjectVerificationCommands({ workspacePath: initPath.trim() })
+      const cmds = res?.commands ?? []
+      setInitVerificationCommandsText(cmds.join('\n'))
+      setInitRequireValidatorTests(cmds.length > 0)
+      setInitVerificationEdited(true)
+    } catch {
+      // ignore detection error
+    } finally {
+      setDetectingInitCommands(false)
+    }
+  }
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!initName.trim() || !initPath.trim()) return
     setCreatingProject(true)
     setFormError(null)
     try {
+      const parsedCommands = initVerificationCommandsText
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
       const created = await api.initTeam({
         workspaceId: selectedWsId || `ws-${Date.now()}`,
         name: initName.trim(),
         workspacePath: initPath.trim(),
         workflowTemplate: initWorkflowTemplate || 'freeform',
+        ...(initWorkflowTemplate === 'triad-contract'
+          ? {
+              verificationCommands: parsedCommands,
+              requireValidatorTests: initRequireValidatorTests,
+            }
+          : {}),
       })
       await localStore.refreshAll()
       localNav.setShowNewProjectModal(false)
@@ -181,6 +237,9 @@ function TeamBuddyAppInner({
       setInitNameEdited(false)
       setInitPath('')
       setInitWorkflowTemplate('freeform')
+      setInitVerificationCommandsText('')
+      setInitVerificationEdited(false)
+      setInitRequireValidatorTests(false)
       setSelectedWsId('')
       const createdSnap = localStore.getSnapshot().snapshots[created.id]
       const mainThread = createdSnap?.threads.find(th => th.kind === 'main') ?? createdSnap?.threads[0]
@@ -298,7 +357,12 @@ function TeamBuddyAppInner({
             className={styles.select}
             style={{ marginTop: 4 }}
             value={initWorkflowTemplate}
-            onChange={e => setInitWorkflowTemplate(e.target.value)}
+            onChange={e => {
+              setInitWorkflowTemplate(e.target.value)
+              if (e.target.value === 'triad-contract') {
+                setInitVerificationEdited(false)
+              }
+            }}
           >
             {availableWorkflowTemplates.map(tpl => (
               <option key={tpl.id} value={tpl.id}>
@@ -308,6 +372,56 @@ function TeamBuddyAppInner({
             ))}
           </select>
         </div>
+        {initWorkflowTemplate === 'triad-contract' && (
+          <div
+            className={styles.card}
+            style={{
+              background: 'var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2, #f6f8fa))',
+              marginBottom: 12,
+            }}
+          >
+            <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong style={{ fontSize: 12.5 }}>{t('triadConfigBoxHeading')}</strong>
+              {api.detectProjectVerificationCommands && initPath.trim() && (
+                <button
+                  type="button"
+                  className={styles.btn}
+                  disabled={detectingInitCommands}
+                  onClick={() => void handleDetectInitCommands()}
+                >
+                  {t('triadDetectCmdsBtn')}
+                </button>
+              )}
+            </div>
+            <div style={{ marginBottom: 8 }}>
+              <label className={styles.muted} htmlFor="tb-init-verify-commands">
+                {t('triadVerifyCmdsLabel')}
+              </label>
+              <textarea
+                id="tb-init-verify-commands"
+                aria-label={t('triadVerifyCmdsLabel')}
+                className={`${styles.textarea} ${styles.mono}`}
+                style={{ marginTop: 4 }}
+                rows={3}
+                placeholder={t('triadVerifyCmdsPlaceholder')}
+                value={initVerificationCommandsText}
+                onChange={e => {
+                  setInitVerificationEdited(true)
+                  setInitVerificationCommandsText(e.target.value)
+                }}
+              />
+            </div>
+            <label className={styles.row} style={{ gap: 6, cursor: 'pointer', fontSize: 12 }}>
+              <input
+                id="tb-init-require-validator-tests"
+                type="checkbox"
+                checked={initRequireValidatorTests}
+                onChange={e => setInitRequireValidatorTests(e.target.checked)}
+              />
+              <span>{t('triadRequireValidatorTestsLabel')}</span>
+            </label>
+          </div>
+        )}
 
         <div className={styles.row}>
           <button

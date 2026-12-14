@@ -1,0 +1,40 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: triad-auditor
+name: 三元审核者 (Auditor)
+description: 负责接收人类需求、制定可量化契约与验收标准，并在构建与验证闭环后基于客观证据完成终审并提交人类验收
+charter: ./AGENTS.md
+triadTrack: auditor
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: false
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: worktree
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 30
+  maxTokensPerDay: 250000

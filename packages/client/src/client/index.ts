@@ -264,6 +264,8 @@ function registerUi(ctx: ClientContext): void {
     },
     saveProjectSpec: req => callRemote('saveProjectSpec', req),
     scanProjectSpec: req => callRemote('scanProjectSpec', req),
+    getTaskDiff: req => callRemote('getTaskDiff', req),
+    detectProjectVerificationCommands: req => callRemote('detectProjectVerificationCommands', req),
     probeHealth: () => callRemote('probeHealth'),
     pickDirectory: async () => {
       const desktopPicker = (

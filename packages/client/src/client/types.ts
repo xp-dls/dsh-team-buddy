@@ -14,6 +14,7 @@ import type {
   RunEvent,
   RuntimeKind,
   Task,
+  TaskDiffResult,
   TaskStatus,
   Team,
   TeamSettings,
@@ -55,6 +56,9 @@ export interface TeamBuddyClientApi {
     humanGateMode?: HumanGateMode
     humanGateDescription?: string
     workflowContent?: string
+    verificationCommands?: readonly string[]
+    requireValidatorTests?: boolean
+    maxDebateRounds?: number
   }): Promise<Team>
   removeTeam(req: { teamId: string }): Promise<void>
   snapshot(teamId: string): Promise<TeamSnapshot>
@@ -140,6 +144,8 @@ export interface TeamBuddyClientApi {
       readonly detectedCommands: readonly string[]
     }
   }>
+  getTaskDiff?(req: { teamId: string; taskId: string }): Promise<TaskDiffResult>
+  detectProjectVerificationCommands?(req: { workspacePath: string }): Promise<{ readonly commands: readonly string[] }>
   probeHealth(): Promise<HealthSnapshot>
   /** Open the OS native directory picker (via DSH Desktop / Host directoryPicker) and return the chosen path, or null on cancel. */
   pickDirectory?(): Promise<string | null>
