@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: agent-harness-architect
+name: Agent Harness 架构设计师
+description: 把你的智能体构想变成可直接编码的架构设计，六层框架逐层推演、真实案例对照、关键决策共同拍板。
+charter: ./AGENTS.md
+runtime:
+  default: antigravity
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 150
+  maxTokensPerDay: 300000

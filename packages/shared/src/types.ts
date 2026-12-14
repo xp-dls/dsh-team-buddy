@@ -160,7 +160,10 @@ export interface Member {
   readonly consecutiveFailures: number
   readonly lastError?: string
   readonly activeRunId?: string
+  /** Transient runtime hint when member is queued waiting for a physical directory read/write lock. */
+  readonly waitingDirLockBy?: string
   readonly todayTokens: number
+  readonly totalTokens: number
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -189,21 +192,48 @@ export interface Message {
   readonly createdAt: string
 }
 
+export type TaskKind = 'work' | 'review_merge'
+
+export type BuiltinWorkflowTemplateId = 'freeform' | 'software-delivery' | 'parallel-research' | 'custom'
+
+/** Built-in template id or a globally saved custom template slug. */
+export type WorkflowTemplateId = string
+
+export type HumanGateMode = 'milestones' | 'exceptions_only' | 'custom'
+
+export interface WorkflowTemplateRecord {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly builtin: boolean
+  readonly content: string
+  readonly defaultHumanGateMode?: HumanGateMode
+  readonly defaultHumanGateDescription?: string
+  readonly updatedAt: string
+}
+
 export interface Task {
   readonly id: string
   readonly teamId: string
   readonly title: string
   readonly description: string
   readonly acceptance: string
+  readonly kind?: TaskKind
+  readonly stage?: string
   readonly status: TaskStatus
   readonly ownerMemberId?: string
   readonly reviewerMemberId?: string
+  readonly dependsOn?: readonly string[]
+  readonly artifacts?: readonly string[]
   readonly workspaceMode: WorkspaceMode
   readonly threadId: string
   readonly branch?: string
   readonly commitSha?: string
+  readonly sourceBranch?: string
+  readonly sourceCommitSha?: string
   readonly mergeCommitSha?: string
   readonly reviewNote?: string
+  readonly rejectionCount?: number
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -280,6 +310,32 @@ export interface Approval {
   readonly createdAt: string
 }
 
+export type SessionOrigin = 'resumed' | 'fresh' | 'fallback_fresh'
+
+export type TeamSummaryKind =
+  | 'task_submitted'
+  | 'task_reviewed'
+  | 'task_merged'
+  | 'task_handoff'
+  | 'task_completed'
+  | 'approval_decided'
+
+export interface TeamSummaryEntry {
+  readonly id: string
+  readonly teamId: string
+  readonly kind: TeamSummaryKind
+  readonly actor: string
+  readonly actorHandle: string
+  readonly stage?: string
+  readonly taskId?: string
+  readonly title: string
+  readonly summary: string
+  readonly artifacts?: readonly string[]
+  readonly branch?: string
+  readonly commitSha?: string
+  readonly createdAt: string
+}
+
 export interface TeamSettings {
   readonly maxConcurrentRuns: number
   readonly defaultRuntime: RuntimeKind
@@ -291,6 +347,12 @@ export interface TeamSettings {
   readonly logRetentionDays: number
   readonly worktreeRoot: string
   readonly emergencyStopped: boolean
+  readonly workflowTemplate: WorkflowTemplateId
+  readonly humanGateMode: HumanGateMode
+  readonly humanGateDescription: string
+  readonly maxAutoHandoffHops: number
+  readonly maxTaskRejections: number
+  readonly workflowContent: string
 }
 
 export interface RuntimeProbeResult {
@@ -316,6 +378,8 @@ export interface HealthSnapshot {
 
 export type LedgerOpType =
   | 'team/initialized'
+  | 'team/removed'
+  | 'team/restored'
   | 'role/registered'
   | 'role/updated'
   | 'role/archived'
@@ -397,6 +461,10 @@ export interface TeamSnapshot {
   readonly runs: readonly Run[]
   readonly approvals: readonly Approval[]
   readonly settings: TeamSettings
+  readonly projectSpecContent?: string
+  readonly workflowContent?: string
+  readonly workflowTemplates?: readonly WorkflowTemplateRecord[]
+  readonly tokenUsage?: { readonly todayTokens: number; readonly totalTokens: number }
   readonly health: HealthSnapshot
 }
 

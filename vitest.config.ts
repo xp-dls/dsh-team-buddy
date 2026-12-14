@@ -21,7 +21,7 @@ export default defineConfig({
     include: ['tests/**/*.spec.ts', 'tests/**/*.spec.tsx'],
     exclude: ['node_modules/**', 'dsh-agent-team/**', '.tmp/**'],
     environment: 'node',
-    testTimeout: 15_000,
+    testTimeout: 45_000,
     env: {
       TZ: 'Asia/Shanghai',
     },

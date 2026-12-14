@@ -1,4 +1,4 @@
-/** Canonical JSON Schema definitions for all 10 `tb_*` Team Buddy collaboration tools. */
+/** Canonical JSON Schema definitions for all 14 `tb_*` Team Buddy collaboration tools. */
 
 import type { TbToolName } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
@@ -12,7 +12,8 @@ export interface TbToolSchemaSpec {
 export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
   {
     name: 'tb_context',
-    description: 'Read your current Team Buddy context: team metadata, your role, active threads, open tasks, and teammates.',
+    description:
+      'Read your current Team Buddy context: team metadata, your role, project-wide specification (.team-buddy/PROJECT.md), project workflow & human-gate policy, active threads, open tasks, and concise teammate roster.',
     mutating: false,
     inputSchema: {
       type: 'object',
@@ -83,7 +84,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
   },
   {
     name: 'tb_task_list',
-    description: 'List tasks on the current Team board with status, owner, reviewer, branch, and threadId.',
+    description: 'List tasks on the current Team board with kind, stage, status, dependencies, artifacts, owner, reviewer, branch/commit, and threadId.',
     mutating: false,
     inputSchema: {
       type: 'object',
@@ -94,8 +95,35 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
+    name: 'tb_task_create',
+    description:
+      'Create a structured work task or dedicated artifact review/merge task (`kind: "review_merge"`) on the team board with optional stage, dependencies (`dependsOn`), deliverable paths (`artifacts`), and source git branch/commit.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['requestId', 'title'],
+      properties: {
+        requestId: { type: 'string', minLength: 1, description: 'Idempotency key for safe retries.' },
+        title: { type: 'string', minLength: 1 },
+        description: { type: 'string' },
+        acceptance: { type: 'string' },
+        kind: { type: 'string', enum: ['work', 'review_merge'], default: 'work' },
+        stage: { type: 'string', description: 'Workflow stage label (e.g. prd, architecture, dev, qa, acceptance, review_merge).' },
+        ownerHandle: { type: 'string', description: 'Optional assignee handle (or "human").' },
+        reviewerHandle: { type: 'string', description: 'Optional reviewer handle (or "human"). Must differ from owner.' },
+        dependsOn: { type: 'array', items: { type: 'string' }, description: 'Task IDs that must be done before claiming this task.' },
+        artifacts: { type: 'array', items: { type: 'string' }, description: 'Expected or produced relative artifact file paths.' },
+        sourceBranch: { type: 'string', description: 'Git branch holding the deliverable commit to review/merge.' },
+        sourceCommitSha: { type: 'string', description: 'Git commit SHA holding the deliverable to review/merge.' },
+        workspaceMode: { type: 'string', enum: ['worktree', 'shared', 'readonly'] },
+        notifyOwner: { type: 'boolean', default: false, description: 'If true and ownerHandle is an active teammate, post a notice to wake them.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'tb_task_claim',
-    description: 'Claim an open task as its owner and move it to in_progress.',
+    description: 'Claim an open task as its owner and move it to in_progress (fails if any `dependsOn` prerequisite task is not done).',
     mutating: true,
     inputSchema: {
       type: 'object',
@@ -109,7 +137,8 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
   },
   {
     name: 'tb_task_update',
-    description: 'Update task state, submit branch/commitSha for review, or record a review decision (reviewer cannot be owner).',
+    description:
+      'Update task state/stage/artifacts, submit committed branch/commitSha for review (enforces clean git commit in worktree mode), or record a review decision (reviewer cannot be owner; repeated rejections auto-block and escalate to @human).',
     mutating: true,
     inputSchema: {
       type: 'object',
@@ -119,8 +148,11 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
         taskId: { type: 'string', minLength: 1 },
         action: { type: 'string', enum: ['update', 'submit', 'approve', 'request_changes'] },
         status: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'review', 'done'] },
+        stage: { type: 'string' },
+        artifacts: { type: 'array', items: { type: 'string' } },
         branch: { type: 'string' },
         commitSha: { type: 'string' },
+        mergeCommitSha: { type: 'string', description: 'Optional merge commit SHA recorded when approving a review_merge task.' },
         note: { type: 'string' },
       },
       additionalProperties: false,
@@ -128,7 +160,8 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
   },
   {
     name: 'tb_handoff',
-    description: 'Explicitly hand off a task or work item to another teammate with branch, commit, and context summary.',
+    description:
+      'Hand off committed deliverables or a work item to another teammate or "human". In Git worktree mode, verifies deliverables are committed first and auto-attaches branch/commitSha. Set `createReviewTask: true` to open a dedicated `review_merge` task for commit review & merge.',
     mutating: true,
     inputSchema: {
       type: 'object',
@@ -138,8 +171,21 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
         toHandle: { type: 'string', minLength: 1 },
         taskId: { type: 'string' },
         threadId: { type: 'string' },
+        nextStage: { type: 'string', description: 'Optional next workflow stage label (e.g. architecture, dev, qa, acceptance).' },
+        artifacts: { type: 'array', items: { type: 'string' }, description: 'Relative paths of committed deliverables being handed off.' },
         branch: { type: 'string' },
         commitSha: { type: 'string' },
+        createReviewTask: {
+          type: 'boolean',
+          default: false,
+          description: 'When true, creates a dedicated `review_merge` task in `review` state assigned to `toHandle` as reviewer (never self-review).',
+        },
+        reviewTitle: { type: 'string', description: 'Optional custom title for the generated review_merge task.' },
+        transferOwnership: {
+          type: 'boolean',
+          default: false,
+          description: 'When true and `taskId` is provided, transfers task ownership to `toHandle` for the next stage.',
+        },
         summary: { type: 'string', minLength: 1 },
       },
       additionalProperties: false,
@@ -152,6 +198,72 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_memory_read',
+    description:
+      'Read your own private member memory index (`memory.md`) or a detailed private note under `notes/`. Strictly scoped to your own tasks and notes.',
+    mutating: false,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        note: {
+          type: 'string',
+          description: 'Optional note slug under your private `notes/` directory (e.g. "auth-refactor"). Omit to read `memory.md`.',
+        },
+        listNotes: {
+          type: 'boolean',
+          default: true,
+          description: 'Whether to also return the list of existing private note slugs in `notes/`.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_memory_write',
+    description:
+      'Persist your own task-focused private memory (`memory.md` index <= 8 KiB, or a detailed note in `notes/<note>.md`). Record only your own progress, technical decisions, file/branch pointers, and next steps — do NOT store other teammates\' work here.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['requestId', 'content'],
+      properties: {
+        requestId: { type: 'string', minLength: 1, description: 'Idempotency key for safe retries.' },
+        content: { type: 'string', minLength: 1, description: 'Markdown content to write or append.' },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'append'],
+          default: 'replace',
+          description: 'Replace the target file or append to it.',
+        },
+        note: {
+          type: 'string',
+          description: 'Optional note slug under `notes/` (e.g. "api-design"). Omit to update your concise `memory.md` index.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_team_summary',
+    description:
+      'Query the project-level event-driven rolling summary of milestones across all teammates (task submissions, reviews, merges, handoffs, completions, approvals). Use this when you need to catch up on what other teammates have done.',
+    mutating: false,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+        stage: { type: 'string', description: 'Optional workflow stage filter (e.g. prd, architecture, dev, qa).' },
+        memberHandle: { type: 'string', description: 'Optional actor handle filter (e.g. "architect-1" or "human").' },
+        kind: {
+          type: 'string',
+          enum: ['task_submitted', 'task_reviewed', 'task_merged', 'task_handoff', 'task_completed', 'approval_decided'],
+          description: 'Optional summary event kind filter.',
+        },
+      },
       additionalProperties: false,
     },
   },

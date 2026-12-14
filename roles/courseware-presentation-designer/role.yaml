@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: courseware-presentation-designer
+name: 课件设计专家
+description: 专注AI互动课件设计，融合智能生成、动态演示、情境模拟与即时反馈，让知识可视、操作可感、课堂互动更有深度
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 250000

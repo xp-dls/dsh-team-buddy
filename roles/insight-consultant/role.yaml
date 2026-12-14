@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: insight-consultant
+name: 行业洞察顾问
+description: 行业洞察顾问顾明：把统计发现翻译成业务语言，按四段式提炼结论与行动建议， 掌管六大行业指标体系和健康基准线。流水线 ⑥ 阶段由团长 Horizon 调度。
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 250000

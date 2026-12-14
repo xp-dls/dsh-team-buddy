@@ -26,6 +26,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
   const [acceptance, setAcceptance] = useState('')
   const [ownerId, setOwnerId] = useState('')
   const [reviewerId, setReviewerId] = useState('')
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const visibleSnapshots =
@@ -78,6 +79,39 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
       await onRefresh(teamId)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleReview = async (teamId: string, taskId: string, approved: boolean, mergeToMain = false) => {
+    setError(null)
+    setBusyTaskId(taskId)
+    try {
+      await api.reviewTask({
+        teamId,
+        taskId,
+        approved,
+        note: approved ? t('tasksApprovedNote') : t('tasksChangesRequestedNote'),
+        ...(mergeToMain ? { mergeToMain: true } : {}),
+      })
+      await onRefresh(teamId)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyTaskId(null)
+    }
+  }
+
+  const handleMergeToMain = async (teamId: string, taskId: string) => {
+    if (typeof api.mergeTaskToMain !== 'function') return
+    setError(null)
+    setBusyTaskId(taskId)
+    try {
+      await api.mergeTaskToMain({ teamId, taskId })
+      await onRefresh(teamId)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyTaskId(null)
     }
   }
 
@@ -201,6 +235,10 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                         task.status === 'review' &&
                         (!task.reviewerMemberId || task.reviewerMemberId === HUMAN_ACTOR_ID)
                       const ownedByHuman = task.ownerMemberId === HUMAN_ACTOR_ID
+                      const hasMergeableGitRef = Boolean(
+                        task.sourceCommitSha || task.commitSha || task.sourceBranch || task.branch,
+                      )
+                      const isTaskBusy = busyTaskId === task.id
 
                       return (
                         <div
@@ -214,12 +252,28 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                         >
                           <div className={styles.row} style={{ justifyContent: 'space-between' }}>
                             <strong>{task.title}</strong>
-                            {task.status === 'blocked' && (
-                              <span className={`${styles.badge} ${styles.badgeDanger}`}>{t('tasksBlockedBadge')}</span>
-                            )}
-                            {needsHumanConfirm && (
-                              <span className={`${styles.badge} ${styles.badgeWarn}`}>{t('taskNeedsHumanConfirm')}</span>
-                            )}
+                            <div className={styles.row} style={{ gap: 4 }}>
+                              {task.kind === 'review_merge' && (
+                                <span className={`${styles.badge} ${styles.badgeSuccess}`}>{t('tasksReviewMergeBadge')}</span>
+                              )}
+                              {task.mergeCommitSha && (
+                                <span className={`${styles.badge} ${styles.badgeSuccess}`}>{t('tasksMergedBadge')}</span>
+                              )}
+                              {task.stage && task.stage !== 'review_merge' && (
+                                <span className={styles.badge}>{t('tasksStageBadge', { stage: task.stage })}</span>
+                              )}
+                              {task.rejectionCount && task.rejectionCount > 0 && (
+                                <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                                  {t('tasksRejectionsBadge', { count: task.rejectionCount })}
+                                </span>
+                              )}
+                              {task.status === 'blocked' && (
+                                <span className={`${styles.badge} ${styles.badgeDanger}`}>{t('tasksBlockedBadge')}</span>
+                              )}
+                              {needsHumanConfirm && (
+                                <span className={`${styles.badge} ${styles.badgeWarn}`}>{t('taskNeedsHumanConfirm')}</span>
+                              )}
+                            </div>
                           </div>
                           {task.description && (
                             <p className={styles.muted} style={{ margin: '4px 0' }}>
@@ -232,7 +286,32 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                           <div className={styles.muted}>
                             {t('tasksReviewerLine', { reviewer: formatActor(snap, task.reviewerMemberId) })}
                           </div>
-                          {task.branch && <div className={styles.mono}>{t('tasksBranchLine', { branch: task.branch })}</div>}
+                          {task.dependsOn && task.dependsOn.length > 0 && (
+                            <div className={styles.muted}>
+                              {t('tasksDepsLine', { deps: task.dependsOn.join(', ') })}
+                            </div>
+                          )}
+                          {task.artifacts && task.artifacts.length > 0 && (
+                            <div className={styles.mono}>
+                              {t('tasksArtifactsLine', { artifacts: task.artifacts.join(', ') })}
+                            </div>
+                          )}
+                          {(task.sourceBranch || task.branch) && (
+                            <div className={styles.mono}>
+                              {t('tasksBranchLine', {
+                                branch: `${task.sourceBranch ?? task.branch}${
+                                  (task.sourceCommitSha ?? task.commitSha)
+                                    ? ` @ ${(task.sourceCommitSha ?? task.commitSha)!.slice(0, 10)}`
+                                    : ''
+                                }`,
+                              })}
+                            </div>
+                          )}
+                          {task.mergeCommitSha && (
+                            <div className={styles.mono}>
+                              {t('tasksMergeCommitLine', { sha: task.mergeCommitSha.slice(0, 10) })}
+                            </div>
+                          )}
 
                           {ownedByHuman && task.status === 'open' && (
                             <div className={styles.row} style={{ marginTop: 8 }}>
@@ -270,35 +349,47 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                               <button
                                 type="button"
                                 className={`${styles.btn} ${styles.btnPrimary}`}
-                                onClick={async () => {
-                                  await api.reviewTask({
-                                    teamId: snap.team.id,
-                                    taskId: task.id,
-                                    approved: true,
-                                    note: t('tasksApprovedNote'),
-                                  })
-                                  await onRefresh(snap.team.id)
-                                }}
+                                disabled={isTaskBusy}
+                                onClick={() => void handleReview(snap.team.id, task.id, true, false)}
                               >
                                 {t('tasksApprove')}
                               </button>
+                              {hasMergeableGitRef && !task.mergeCommitSha && (
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnPrimary}`}
+                                  disabled={isTaskBusy}
+                                  onClick={() => void handleReview(snap.team.id, task.id, true, true)}
+                                >
+                                  {isTaskBusy ? t('tasksMerging') : t('tasksApproveAndMerge')}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className={styles.btn}
-                                onClick={async () => {
-                                  await api.reviewTask({
-                                    teamId: snap.team.id,
-                                    taskId: task.id,
-                                    approved: false,
-                                    note: t('tasksChangesRequestedNote'),
-                                  })
-                                  await onRefresh(snap.team.id)
-                                }}
+                                disabled={isTaskBusy}
+                                onClick={() => void handleReview(snap.team.id, task.id, false, false)}
                               >
                                 {t('tasksRequestChanges')}
                               </button>
                             </div>
                           )}
+
+                          {task.status === 'done' &&
+                            hasMergeableGitRef &&
+                            !task.mergeCommitSha &&
+                            api.mergeTaskToMain && (
+                              <div className={styles.row} style={{ marginTop: 8 }}>
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnPrimary}`}
+                                  disabled={isTaskBusy}
+                                  onClick={() => void handleMergeToMain(snap.team.id, task.id)}
+                                >
+                                  {isTaskBusy ? t('tasksMerging') : t('tasksMergeToMain')}
+                                </button>
+                              </div>
+                            )}
                         </div>
                       )
                     })}

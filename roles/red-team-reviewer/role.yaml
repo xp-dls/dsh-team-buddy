@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: red-team-reviewer
+name: 复核官
+description: 复核官甄核：团队的红队，专门给结论挑刺——替代解释、口径一致性、因果链、 行动有效性四类挑战，裁决通过/降级/打回。所有结论交付用户前必须过他这一关。
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 250000

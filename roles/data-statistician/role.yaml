@@ -1,0 +1,40 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: data-statistician
+name: 统计学家
+description: 统计学家严谨：负责探索性分析和深度分析，执掌十大打法与统计红线， 漏斗/留存/RFM/ABC/显著性检验样样精通。流水线 ④⑤
+  阶段由团长 Horizon 调度。
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 300000

@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: designkit-ppt-beautify
+name: PPT视觉美化师
+description: 重构现有PPT、PDF或页面截图，完成PPT美化、排版、改版与模板复刻，统一字体、配色和视觉层级。美图设计室提供。
+charter: ./AGENTS.md
+runtime:
+  default: codex
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 250000

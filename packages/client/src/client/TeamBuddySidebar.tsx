@@ -1,6 +1,6 @@
-import React, { useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Member, Team, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { formatThreadKind, useI18n } from './i18n.js'
 import type { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 import { CreateMemberModal } from './CreateMemberModal.js'
@@ -26,13 +26,13 @@ function PlusIcon(): React.ReactElement {
   )
 }
 
-function TrashIcon(): React.ReactElement {
+function MoreIcon(): React.ReactElement {
   return React.createElement(
     'svg',
-    { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' },
-    React.createElement('path', { d: 'M2.5 4h11' }),
-    React.createElement('path', { d: 'M6 2.5h4' }),
-    React.createElement('path', { d: 'M4 4l.7 9a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L12 4' }),
+    { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'currentColor' },
+    React.createElement('circle', { cx: 3.5, cy: 8, r: 1.25 }),
+    React.createElement('circle', { cx: 8, cy: 8, r: 1.25 }),
+    React.createElement('circle', { cx: 12.5, cy: 8, r: 1.25 }),
   )
 }
 
@@ -62,6 +62,46 @@ function sortThreadsMainFirst(threads: readonly Thread[]): Thread[] {
   })
 }
 
+function resolveMemberForThread(thread: Thread, members: readonly Member[]): Member | undefined {
+  if (thread.kind !== 'dm') return undefined
+  const byDm = members.find(m => m.dmThreadId === thread.id)
+  if (byDm) return byDm
+  const byHandle = members.find(m => m.handle.toLowerCase() === thread.title.toLowerCase())
+  if (byHandle) return byHandle
+  return members.find(m => thread.participants.includes(m.id))
+}
+
+type OpenDropdownState =
+  | {
+      readonly key: string
+      readonly top: number
+      readonly left: number
+      readonly flipUp: boolean
+      readonly kind: 'project'
+      readonly team: Team
+    }
+  | {
+      readonly key: string
+      readonly top: number
+      readonly left: number
+      readonly flipUp: boolean
+      readonly kind: 'member'
+      readonly teamId: string
+      readonly threadId: string
+      readonly member: Member
+    }
+
+function computeMenuAnchor(trigger: HTMLElement, estimatedHeight: number): { top: number; left: number; flipUp: boolean } {
+  const rect = trigger.getBoundingClientRect()
+  const menuWidth = 144
+  const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800
+  const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const flipUp = rect.bottom + estimatedHeight + 12 > viewportH && rect.top > estimatedHeight + 12
+  const left = Math.max(8, Math.min(rect.right - menuWidth, viewportW - menuWidth - 8))
+  const top = flipUp ? Math.max(8, rect.top - 4) : rect.bottom + 4
+  return { top, left, flipUp }
+}
+
 export function TeamBuddySidebar({
   wide = true,
   expandSidebar,
@@ -79,13 +119,49 @@ export function TeamBuddySidebar({
   const [projectsCollapsed, setProjectsCollapsed] = useState(false)
   const [collapsedProjectIds, setCollapsedProjectIds] = useState<ReadonlySet<string>>(() => new Set())
   const [createMemberTeamId, setCreateMemberTeamId] = useState<string | null>(null)
-  const [deletingThread, setDeletingThread] = useState<{
+  const [openMenu, setOpenMenu] = useState<OpenDropdownState | null>(null)
+  const [actionBusy, setActionBusy] = useState(false)
+
+  const [renamingMember, setRenamingMember] = useState<{
+    readonly teamId: string
+    readonly member: Member
+  } | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameBusy, setRenameBusy] = useState(false)
+  const [renameError, setRenameError] = useState<string | null>(null)
+
+  const [archivingMember, setArchivingMember] = useState<{
     readonly teamId: string
     readonly threadId: string
-    readonly title: string
+    readonly member: Member
   } | null>(null)
-  const [deletingBusy, setDeletingBusy] = useState(false)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [archiveBusy, setArchiveBusy] = useState(false)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
+
+  const [removingProject, setRemovingProject] = useState<Team | null>(null)
+  const [removeBusy, setRemoveBusy] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!openMenu) return
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('[data-tb-dropdown]')) return
+      setOpenMenu(null)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null)
+    }
+    const onResize = () => setOpenMenu(null)
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [openMenu])
 
   const toggleProjectCollapsed = (teamId: string) => {
     setCollapsedProjectIds(prev => {
@@ -96,24 +172,88 @@ export function TeamBuddySidebar({
     })
   }
 
-  const confirmDeleteThread = async () => {
-    if (!deletingThread) return
-    setDeletingBusy(true)
-    setDeleteError(null)
+  const runMemberQuickAction = async (teamId: string, fn: () => Promise<void>) => {
+    setOpenMenu(null)
+    setActionBusy(true)
     try {
-      const { teamId, threadId } = deletingThread
-      await api.deleteThread({ teamId, threadId })
+      await fn()
       await dataStore.refreshTeam(teamId)
-      setDeletingThread(null)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const submitRenameMember = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!renamingMember) return
+    const trimmed = renameValue.trim()
+    if (!trimmed) return
+    setRenameBusy(true)
+    setRenameError(null)
+    try {
+      await api.renameMember({
+        teamId: renamingMember.teamId,
+        memberId: renamingMember.member.id,
+        displayName: trimmed,
+      })
+      await dataStore.refreshTeam(renamingMember.teamId)
+      setRenamingMember(null)
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRenameBusy(false)
+    }
+  }
+
+  const confirmArchiveMember = async () => {
+    if (!archivingMember) return
+    setArchiveBusy(true)
+    setArchiveError(null)
+    try {
+      const { teamId, threadId, member } = archivingMember
+      await api.setMemberState({ teamId, memberId: member.id, state: 'archived' })
+      await dataStore.refreshTeam(teamId)
+      setArchivingMember(null)
       if (nav.page === 'conversation' && nav.activeTeamId === teamId && nav.activeThreadId === threadId) {
         const snap = dataStore.getSnapshot().snapshots[teamId]
         const mainThread = snap?.threads.find(th => th.kind === 'main') ?? snap?.threads[0]
         if (mainThread) onOpenConversation(teamId, mainThread.id)
       }
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : String(err))
+      setArchiveError(err instanceof Error ? err.message : String(err))
     } finally {
-      setDeletingBusy(false)
+      setArchiveBusy(false)
+    }
+  }
+
+  const confirmRemoveProject = async () => {
+    if (!removingProject) return
+    setRemoveBusy(true)
+    setRemoveError(null)
+    try {
+      const removedId = removingProject.id
+      await api.removeTeam({ teamId: removedId })
+      await dataStore.refreshAll()
+      setRemovingProject(null)
+      if (nav.activeTeamId === removedId) {
+        const nextState = dataStore.getSnapshot()
+        const nextTeam = nextState.teams[0]
+        if (nextTeam) {
+          const nextSnap = nextState.snapshots[nextTeam.id]
+          const nextMain = nextSnap?.threads.find(th => th.kind === 'main') ?? nextSnap?.threads[0]
+          if (nav.page === 'conversation' && nextMain) {
+            onOpenConversation(nextTeam.id, nextMain.id)
+          } else {
+            navigation.selectProject(nextTeam.id)
+          }
+        } else {
+          navigation.selectProject('')
+        }
+      }
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRemoveBusy(false)
     }
   }
 
@@ -159,15 +299,15 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'runs' ? styles.tbRailBtnActive : ''}`}
-          title={t('tabRuns')}
-          aria-label={t('tabRuns')}
+          className={`${styles.tbRailBtn} ${nav.page === 'workflow' ? styles.tbRailBtnActive : ''}`}
+          title={t('tabWorkflow')}
+          aria-label={t('tabWorkflow')}
           onClick={() => {
-            onSelectPage('runs')
+            onSelectPage('workflow')
             expandSidebar?.()
           }}
         >
-          📜
+          📋
         </button>
         <button
           type="button"
@@ -195,6 +335,18 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
+          className={`${styles.tbRailBtn} ${nav.page === 'runs' ? styles.tbRailBtnActive : ''}`}
+          title={t('tabRuns')}
+          aria-label={t('tabRuns')}
+          onClick={() => {
+            onSelectPage('runs')
+            expandSidebar?.()
+          }}
+        >
+          📜
+        </button>
+        <button
+          type="button"
           className={`${styles.tbRailBtn} ${nav.page === 'settings' ? styles.tbRailBtnActive : ''}`}
           title={t('tabSettings')}
           aria-label={t('tabSettings')}
@@ -209,54 +361,161 @@ export function TeamBuddySidebar({
     )
   }
 
-  const deleteConfirmModal = deletingThread ? (
+  const renameModal = renamingMember ? (
     <div
       className={styles.modalBackdrop}
       role="presentation"
       onMouseDown={e => {
-        if (e.target === e.currentTarget && !deletingBusy) setDeletingThread(null)
+        if (e.target === e.currentTarget && !renameBusy) setRenamingMember(null)
+      }}
+    >
+      <div
+        className={styles.modalDialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('membersRenameModalTitle')}
+      >
+        <div className={styles.modalHeader}>
+          <h3 style={{ margin: 0, fontSize: 16 }}>
+            {t('membersRenameModalTitle')} (@{renamingMember.member.handle})
+          </h3>
+          <button
+            type="button"
+            className={styles.tbIconBtn}
+            aria-label={t('cancel')}
+            disabled={renameBusy}
+            onClick={() => setRenamingMember(null)}
+          >
+            ✕
+          </button>
+        </div>
+        <form onSubmit={e => void submitRenameMember(e)}>
+          <div className={styles.modalField}>
+            <label className={styles.muted} htmlFor="tb-sidebar-rename-member">
+              {t('membersDisplayNameAria')}
+            </label>
+            <input
+              id="tb-sidebar-rename-member"
+              aria-label={t('membersDisplayNameAria')}
+              className={styles.input}
+              placeholder={t('memberDisplayNamePlaceholder')}
+              value={renameValue}
+              onChange={e => setRenameValue(e.target.value)}
+              autoFocus
+            />
+          </div>
+          {renameError && (
+            <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>{renameError}</p>
+          )}
+          <div className={styles.modalFooter}>
+            <button type="button" className={styles.btn} disabled={renameBusy} onClick={() => setRenamingMember(null)}>
+              {t('cancel')}
+            </button>
+            <button
+              type="submit"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              disabled={renameBusy || !renameValue.trim()}
+            >
+              {t('membersRenameSaveBtn')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  ) : null
+
+  const archiveConfirmModal = archivingMember ? (
+    <div
+      className={styles.modalBackdrop}
+      role="presentation"
+      onMouseDown={e => {
+        if (e.target === e.currentTarget && !archiveBusy) setArchivingMember(null)
       }}
     >
       <div
         className={styles.modalDialog}
         role="alertdialog"
         aria-modal="true"
-        aria-label={t('deleteThreadModalTitle')}
+        aria-label={t('archiveMemberModalTitle')}
       >
         <div className={styles.modalHeader}>
-          <h3 style={{ margin: 0, fontSize: 16 }}>{t('deleteThreadModalTitle')}</h3>
+          <h3 style={{ margin: 0, fontSize: 16 }}>{t('archiveMemberModalTitle')}</h3>
           <button
             type="button"
             className={styles.tbIconBtn}
             aria-label={t('cancel')}
-            disabled={deletingBusy}
-            onClick={() => setDeletingThread(null)}
+            disabled={archiveBusy}
+            onClick={() => setArchivingMember(null)}
           >
             ✕
           </button>
         </div>
         <p style={{ margin: '0 0 12px', lineHeight: 1.55 }}>
-          {t('deleteThreadModalWarning', { title: deletingThread.title })}
+          {t('archiveMemberModalWarning', { handle: archivingMember.member.handle })}
         </p>
-        {deleteError && (
-          <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>{deleteError}</p>
+        {archiveError && (
+          <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>{archiveError}</p>
         )}
         <div className={styles.modalFooter}>
-          <button
-            type="button"
-            className={styles.btn}
-            disabled={deletingBusy}
-            onClick={() => setDeletingThread(null)}
-          >
+          <button type="button" className={styles.btn} disabled={archiveBusy} onClick={() => setArchivingMember(null)}>
             {t('cancel')}
           </button>
           <button
             type="button"
             className={`${styles.btn} ${styles.btnDanger}`}
-            disabled={deletingBusy}
-            onClick={() => void confirmDeleteThread()}
+            disabled={archiveBusy}
+            onClick={() => void confirmArchiveMember()}
           >
-            {t('deleteThreadConfirmBtn')}
+            {t('archiveMemberConfirmBtn')}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
+  const removeProjectModal = removingProject ? (
+    <div
+      className={styles.modalBackdrop}
+      role="presentation"
+      onMouseDown={e => {
+        if (e.target === e.currentTarget && !removeBusy) setRemovingProject(null)
+      }}
+    >
+      <div
+        className={styles.modalDialog}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={t('removeProjectModalTitle')}
+      >
+        <div className={styles.modalHeader}>
+          <h3 style={{ margin: 0, fontSize: 16 }}>{t('removeProjectModalTitle')}</h3>
+          <button
+            type="button"
+            className={styles.tbIconBtn}
+            aria-label={t('cancel')}
+            disabled={removeBusy}
+            onClick={() => setRemovingProject(null)}
+          >
+            ✕
+          </button>
+        </div>
+        <p style={{ margin: '0 0 12px', lineHeight: 1.55 }}>
+          {t('removeProjectModalNotice', { name: removingProject.name })}
+        </p>
+        {removeError && (
+          <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>{removeError}</p>
+        )}
+        <div className={styles.modalFooter}>
+          <button type="button" className={styles.btn} disabled={removeBusy} onClick={() => setRemovingProject(null)}>
+            {t('cancel')}
+          </button>
+          <button
+            type="button"
+            className={`${styles.btn} ${styles.btnDanger}`}
+            disabled={removeBusy}
+            onClick={() => void confirmRemoveProject()}
+          >
+            {t('removeProjectConfirmBtn')}
           </button>
         </div>
       </div>
@@ -282,10 +541,10 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'runs' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
-          onClick={() => onSelectPage('runs')}
+          className={`${styles.tbSidebarNavBtn} ${nav.page === 'workflow' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+          onClick={() => onSelectPage('workflow')}
         >
-          <span>{t('tabRuns')}</span>
+          <span>{t('tabWorkflow')}</span>
         </button>
         <button
           type="button"
@@ -306,6 +565,13 @@ export function TeamBuddySidebar({
           {totalPendingApprovals > 0 && (
             <span className={`${styles.badge} ${styles.badgeDanger}`}>{totalPendingApprovals}</span>
           )}
+        </button>
+        <button
+          type="button"
+          className={`${styles.tbSidebarNavBtn} ${nav.page === 'runs' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+          onClick={() => onSelectPage('runs')}
+        >
+          <span>{t('tabRuns')}</span>
         </button>
         <button
           type="button"
@@ -342,7 +608,7 @@ export function TeamBuddySidebar({
       </div>
 
       {!projectsCollapsed && (
-        <div className={styles.tbSidebarProjectsScroll}>
+        <div className={styles.tbSidebarProjectsScroll} onScroll={() => openMenu && setOpenMenu(null)}>
           {data.teams.length === 0 ? (
             <p className={styles.muted} style={{ padding: '4px 6px' }}>
               {t('sidebarNoProjects')}
@@ -350,8 +616,17 @@ export function TeamBuddySidebar({
           ) : (
             data.teams.map(team => {
               const snap = data.snapshots[team.id]
-              const threads = snap ? sortThreadsMainFirst(snap.threads) : []
+              const allThreads = snap ? sortThreadsMainFirst(snap.threads) : []
+              const members = snap?.members ?? []
+              // Hide sub-conversations belonging to archived members; rebuilding the member restores it.
+              const visibleThreads = allThreads.filter(th => {
+                if (th.kind !== 'dm') return true
+                const m = resolveMemberForThread(th, members)
+                return m?.state !== 'archived'
+              })
               const isProjectCollapsed = collapsedProjectIds.has(team.id)
+              const projectMenuId = `project:${team.id}`
+              const projectMenuOpen = openMenu?.key === projectMenuId
 
               return (
                 <div key={team.id} className={styles.tbProjectBlock}>
@@ -370,15 +645,41 @@ export function TeamBuddySidebar({
                         📁 {team.name}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      className={styles.tbIconBtn}
-                      title={t('sidebarNewMember')}
-                      aria-label={`${t('sidebarNewMember')} (${team.name})`}
-                      onClick={() => setCreateMemberTeamId(team.id)}
-                    >
-                      <PlusIcon />
-                    </button>
+                    <div className={styles.tbProjectHeaderActions}>
+                      <button
+                        type="button"
+                        className={styles.tbIconBtn}
+                        title={t('sidebarNewMember')}
+                        aria-label={`${t('sidebarNewMember')} (${team.name})`}
+                        onClick={() => {
+                          setOpenMenu(null)
+                          setCreateMemberTeamId(team.id)
+                        }}
+                      >
+                        <PlusIcon />
+                      </button>
+                      <div className={styles.tbActionAnchor} data-tb-dropdown="">
+                        <button
+                          type="button"
+                          className={styles.tbIconBtn}
+                          title={t('projectMenuAria', { name: team.name })}
+                          aria-label={t('projectMenuAria', { name: team.name })}
+                          aria-expanded={projectMenuOpen}
+                          aria-haspopup="menu"
+                          onClick={e => {
+                            e.stopPropagation()
+                            if (projectMenuOpen) {
+                              setOpenMenu(null)
+                            } else {
+                              const anchor = computeMenuAnchor(e.currentTarget, 48)
+                              setOpenMenu({ key: projectMenuId, ...anchor, kind: 'project', team })
+                            }
+                          }}
+                        >
+                          <MoreIcon />
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   {!isProjectCollapsed && (
@@ -388,7 +689,7 @@ export function TeamBuddySidebar({
                       </div>
 
                       <div className={styles.tbThreadList}>
-                        {threads.map(th => {
+                        {visibleThreads.map(th => {
                           const isActive =
                             nav.page === 'conversation' &&
                             !nav.viewingMemberSessionId &&
@@ -399,8 +700,11 @@ export function TeamBuddySidebar({
                             ? snap.messages.filter(m => m.threadId === th.id && m.mentions.includes(HUMAN_ACTOR_ID)).length
                             : 0
 
+                          const member = resolveMemberForThread(th, members)
                           const label = th.kind === 'main' ? t('sidebarMainChat') : th.title
                           const icon = th.kind === 'main' ? '#' : th.kind === 'dm' ? '@' : '💬'
+                          const threadMenuId = `thread:${team.id}:${th.id}`
+                          const threadMenuOpen = openMenu?.key === threadMenuId
 
                           return (
                             <div key={th.id} className={styles.tbThreadRow}>
@@ -411,6 +715,11 @@ export function TeamBuddySidebar({
                               >
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                   {icon} {label}
+                                  {member && member.displayName && member.displayName !== member.handle && (
+                                    <span className={styles.muted} style={{ marginLeft: 4 }}>
+                                      ({member.displayName})
+                                    </span>
+                                  )}
                                   {th.kind !== 'main' && th.kind !== 'dm' && (
                                     <span className={styles.muted} style={{ marginLeft: 4 }}>
                                       [{formatThreadKind(t, th.kind)}]
@@ -421,20 +730,36 @@ export function TeamBuddySidebar({
                                   <span className={`${styles.badge} ${styles.badgeWarn}`}>@{humanMentions}</span>
                                 )}
                               </button>
-                              {th.kind !== 'main' && (
-                                <button
-                                  type="button"
-                                  className={styles.tbThreadDeleteBtn}
-                                  title={t('deleteThreadBtn')}
-                                  aria-label={t('deleteThreadAria', { title: label })}
-                                  onClick={e => {
-                                    e.stopPropagation()
-                                    setDeleteError(null)
-                                    setDeletingThread({ teamId: team.id, threadId: th.id, title: label })
-                                  }}
-                                >
-                                  <TrashIcon />
-                                </button>
+                              {member && (
+                                <div className={styles.tbActionAnchor} data-tb-dropdown="">
+                                  <button
+                                    type="button"
+                                    className={`${styles.tbThreadMoreBtn} ${threadMenuOpen ? styles.tbThreadMoreBtnOpen : ''}`}
+                                    title={t('memberThreadMenuAria', { handle: member.handle })}
+                                    aria-label={t('memberThreadMenuAria', { handle: member.handle })}
+                                    aria-expanded={threadMenuOpen}
+                                    aria-haspopup="menu"
+                                    disabled={actionBusy}
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      if (threadMenuOpen) {
+                                        setOpenMenu(null)
+                                      } else {
+                                        const anchor = computeMenuAnchor(e.currentTarget, 148)
+                                        setOpenMenu({
+                                          key: threadMenuId,
+                                          ...anchor,
+                                          kind: 'member',
+                                          teamId: team.id,
+                                          threadId: th.id,
+                                          member,
+                                        })
+                                      }
+                                    }}
+                                  >
+                                    <MoreIcon />
+                                  </button>
+                                </div>
                               )}
                             </div>
                           )
@@ -494,9 +819,121 @@ export function TeamBuddySidebar({
         }}
       />
 
-      {deleteConfirmModal && typeof document !== 'undefined' && document.body
-        ? createPortal(deleteConfirmModal, document.body)
-        : deleteConfirmModal}
+      {openMenu &&
+        (() => {
+          const menuStyle: React.CSSProperties = {
+            top: openMenu.top,
+            left: openMenu.left,
+            ...(openMenu.flipUp ? { transform: 'translateY(-100%)' } : {}),
+          }
+          const menuNode =
+            openMenu.kind === 'project' ? (
+              <div className={styles.tbDropdownMenu} style={menuStyle} role="menu" data-tb-dropdown="">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`${styles.tbDropdownItem} ${styles.tbDropdownItemDanger}`}
+                  onClick={e => {
+                    e.stopPropagation()
+                    const targetTeam = openMenu.team
+                    setOpenMenu(null)
+                    setRemoveError(null)
+                    setRemovingProject(targetTeam)
+                  }}
+                >
+                  {t('removeProjectBtn')}
+                </button>
+              </div>
+            ) : (
+              <div className={styles.tbDropdownMenu} style={menuStyle} role="menu" data-tb-dropdown="">
+                {openMenu.member.state === 'paused' || openMenu.member.state === 'error' ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.tbDropdownItem}
+                    onClick={e => {
+                      e.stopPropagation()
+                      const { teamId, member } = openMenu
+                      void runMemberQuickAction(teamId, async () => {
+                        await api.setMemberState({ teamId, memberId: member.id, state: 'idle' })
+                      })
+                    }}
+                  >
+                    {t('membersResume')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.tbDropdownItem}
+                    onClick={e => {
+                      e.stopPropagation()
+                      const { teamId, member } = openMenu
+                      void runMemberQuickAction(teamId, async () => {
+                        await api.setMemberState({ teamId, memberId: member.id, state: 'paused' })
+                      })
+                    }}
+                  >
+                    {t('membersPause')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.tbDropdownItem}
+                  onClick={e => {
+                    e.stopPropagation()
+                    const { teamId, member } = openMenu
+                    void runMemberQuickAction(teamId, async () => {
+                      await api.rebuildMemberSession(teamId, member.id)
+                    })
+                  }}
+                >
+                  {t('membersRebuildSession')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.tbDropdownItem}
+                  onClick={e => {
+                    e.stopPropagation()
+                    const { teamId, member } = openMenu
+                    setOpenMenu(null)
+                    setRenameError(null)
+                    setRenameValue(member.displayName || member.handle)
+                    setRenamingMember({ teamId, member })
+                  }}
+                >
+                  {t('membersRenameBtn')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`${styles.tbDropdownItem} ${styles.tbDropdownItemDanger}`}
+                  onClick={e => {
+                    e.stopPropagation()
+                    const { teamId, threadId, member } = openMenu
+                    setOpenMenu(null)
+                    setArchiveError(null)
+                    setArchivingMember({ teamId, threadId, member })
+                  }}
+                >
+                  {t('membersArchive')}
+                </button>
+              </div>
+            )
+          return typeof document !== 'undefined' && document.body ? createPortal(menuNode, document.body) : menuNode
+        })()}
+
+      {renameModal && typeof document !== 'undefined' && document.body
+        ? createPortal(renameModal, document.body)
+        : renameModal}
+      {archiveConfirmModal && typeof document !== 'undefined' && document.body
+        ? createPortal(archiveConfirmModal, document.body)
+        : archiveConfirmModal}
+      {removeProjectModal && typeof document !== 'undefined' && document.body
+        ? createPortal(removeProjectModal, document.body)
+        : removeProjectModal}
     </section>
   )
 }

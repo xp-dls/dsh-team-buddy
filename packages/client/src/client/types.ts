@@ -3,6 +3,7 @@
 import type {
   Approval,
   HealthSnapshot,
+  HumanGateMode,
   LoadedRolePack,
   MaterializationPreview,
   Member,
@@ -19,6 +20,7 @@ import type {
   TeamSnapshot,
   Thread,
   ThreadKind,
+  WorkflowTemplateRecord,
   WorkspaceMode,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
@@ -33,8 +35,9 @@ export type TeamBuddyTab =
   | 'approvals'
   | 'settings'
 
-export type TeamBuddyPage = 'conversation' | 'management' | 'runs' | 'tasks' | 'approvals' | 'settings'
+export type TeamBuddyPage = 'conversation' | 'management' | 'workflow' | 'runs' | 'tasks' | 'approvals' | 'settings'
 export type TeamManagementSubTab = 'roles' | 'members'
+export type ProjectSpecSubTab = 'project' | 'collaboration'
 
 export interface DshWorkspaceChoice {
   readonly id: string
@@ -44,7 +47,16 @@ export interface DshWorkspaceChoice {
 
 export interface TeamBuddyClientApi {
   listTeams(): Promise<Team[]>
-  initTeam(req: { workspaceId: string; name: string; workspacePath: string }): Promise<Team>
+  initTeam(req: {
+    workspaceId: string
+    name: string
+    workspacePath: string
+    workflowTemplate?: string
+    humanGateMode?: HumanGateMode
+    humanGateDescription?: string
+    workflowContent?: string
+  }): Promise<Team>
+  removeTeam(req: { teamId: string }): Promise<void>
   snapshot(teamId: string): Promise<TeamSnapshot>
   addMember(req: {
     teamId: string
@@ -79,7 +91,14 @@ export interface TeamBuddyClientApi {
     ownerMemberId?: string
     reviewerMemberId?: string
   }): Promise<Task>
-  reviewTask(req: { teamId: string; taskId: string; approved: boolean; note?: string }): Promise<Task>
+  reviewTask(req: {
+    teamId: string
+    taskId: string
+    approved: boolean
+    note?: string
+    mergeToMain?: boolean
+  }): Promise<Task>
+  mergeTaskToMain?(req: { teamId: string; taskId: string }): Promise<Task>
   saveRolePack(req: {
     teamId: string
     roleId: string
@@ -100,7 +119,30 @@ export interface TeamBuddyClientApi {
   emergencyStop(teamId: string): Promise<void>
   resumeScheduling(teamId: string): Promise<void>
   updateSettings(teamId: string, settings: Partial<TeamSettings>): Promise<TeamSettings>
+  listWorkflowTemplates?(): Promise<WorkflowTemplateRecord[]>
+  saveWorkflowTemplate?(req: {
+    id?: string
+    name: string
+    description?: string
+    content: string
+    defaultHumanGateMode?: HumanGateMode
+    defaultHumanGateDescription?: string
+  }): Promise<WorkflowTemplateRecord>
+  deleteWorkflowTemplate?(req: { templateId: string }): Promise<void>
+  saveProjectSpec?(req: { teamId: string; content: string }): Promise<{ readonly content: string }>
+  scanProjectSpec?(req: { teamId: string; persist?: boolean }): Promise<{
+    readonly content: string
+    readonly summary: {
+      readonly dirCount: number
+      readonly fileCount: number
+      readonly isGitRepo: boolean
+      readonly detectedStack: readonly string[]
+      readonly detectedCommands: readonly string[]
+    }
+  }>
   probeHealth(): Promise<HealthSnapshot>
+  /** Open the OS native directory picker (via DSH Desktop / Host directoryPicker) and return the chosen path, or null on cancel. */
+  pickDirectory?(): Promise<string | null>
   /** Ensure a lightweight DSH Session anchored at the project's working directory (for native Right Sidebar). */
   ensureProjectSession?(teamId: string): Promise<{ sessionId: string | null }>
   /** Open a DSH native member's Session directly inside the Harness conversation view. */

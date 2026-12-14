@@ -41,6 +41,7 @@ import {
   type RuntimeEvent,
   type RuntimeProbeResult,
   type RuntimeRef,
+  type SessionOrigin,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import {
   AsyncEventQueue,
@@ -229,6 +230,7 @@ interface DshLiveSession extends RuntimeSession {
   readonly cleanupListeners: Array<() => void>
   state: MemberState
   binding: RuntimeRef
+  sessionOrigin: SessionOrigin
   activeRunId?: string
   readonly startedAt: string
   lastActivityAt: string
@@ -269,9 +271,12 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     const preset = buildDshMemberPreset(req)
     const allowedTools = computeDshAllowedTools(req.role)
     const skillDirs = [
-      ...(req.role.config.skills.inheritWorkspaceSkills ? [join(req.team.workspacePath, '.agents', 'skills')] : []),
-      ...req.role.config.skills.roots.map(r => join(req.role.packPath, r)),
-      join(req.memberRootDir, '.agents', 'skills'),
+      ...new Set([
+        ...(req.role.config.skills.inheritWorkspaceSkills ? [join(req.team.workspacePath, '.agents', 'skills')] : []),
+        ...req.role.config.skills.roots.map(r => join(req.role.packPath, r)),
+        join(req.role.packPath, 'skills'),
+        join(req.memberRootDir, '.agents', 'skills'),
+      ]),
     ]
 
     const preview = YAML.stringify({
@@ -356,13 +361,30 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       }
     }
 
-    const handle = req.resumeBinding?.sessionId
-      ? await ctx.agents.resume({ resumeSessionId: sessionId, setup })
-      : await ctx.agents.create({
-          sessionId,
+    let handle: AgentHandle
+    let sessionOrigin: SessionOrigin
+    if (req.resumeBinding?.sessionId) {
+      try {
+        handle = await ctx.agents.resume({ resumeSessionId: sessionId, setup })
+        sessionOrigin = 'resumed'
+      } catch {
+        // Fallback to a fresh DSH native session if the prior session cannot be resumed.
+        const fallbackSessionId = `tb-session-${randomUUID()}` as SessionId
+        handle = await ctx.agents.create({
+          sessionId: fallbackSessionId,
           meta: { cwd: worktreePath, agentPreset: preset.id },
           setup,
         })
+        sessionOrigin = 'fallback_fresh'
+      }
+    } else {
+      handle = await ctx.agents.create({
+        sessionId,
+        meta: { cwd: worktreePath, agentPreset: preset.id },
+        setup,
+      })
+      sessionOrigin = 'fresh'
+    }
 
     const skillMount = mountMemberSkillRoots(handle.agent.ctx, ctx.agentPresets, { skillDirs })
     const now = new Date().toISOString()
@@ -379,6 +401,7 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       cleanupListeners,
       state: 'idle',
       binding,
+      sessionOrigin,
       startedAt: now,
       lastActivityAt: now,
     }

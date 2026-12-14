@@ -9,6 +9,7 @@ import type {
   RuntimeKind,
   RuntimeProbeResult,
   RuntimeRef,
+  SessionOrigin,
   Team,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
@@ -90,6 +91,8 @@ export interface RuntimeSession {
   readonly runtime: RuntimeKind
   readonly memberId: string
   readonly binding?: RuntimeRef
+  /** Indicates whether start() resumed an existing native session or created a fresh/fallback one. */
+  readonly sessionOrigin?: SessionOrigin
   /** Optional hook to respond to a pending permission request from the runtime (e.g. Antigravity ACP). */
   respondPermission?(requestId: string, decision: PermissionDecision): Promise<void>
 }

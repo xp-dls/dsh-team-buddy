@@ -46,7 +46,10 @@ export function TeamManagementPage({
 
   const runningCount = snapshot.members.filter(m => m.state === 'running' || m.state === 'waiting_approval').length
   const onlineCount = snapshot.members.filter(m => m.state !== 'archived').length
-  const todayTokens = snapshot.members.reduce((acc, m) => acc + m.todayTokens, 0)
+  const todayTokens =
+    snapshot.tokenUsage?.todayTokens ?? snapshot.members.reduce((acc, m) => acc + m.todayTokens, 0)
+  const totalTokens =
+    snapshot.tokenUsage?.totalTokens ?? snapshot.members.reduce((acc, m) => acc + (m.totalTokens ?? m.todayTokens), 0)
 
   return (
     <div className={styles.shell}>
@@ -72,6 +75,7 @@ export function TeamManagementPage({
             {t('badgeRunning', { running: runningCount, max: snapshot.settings.maxConcurrentRuns })}
           </span>
           <span className={styles.badge}>{t('badgeTodayTokens', { tokens: todayTokens })}</span>
+          <span className={styles.badge}>{t('badgeTotalTokens', { tokens: totalTokens })}</span>
         </div>
       </header>
 

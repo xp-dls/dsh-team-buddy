@@ -144,4 +144,101 @@ describe('TeamBuddyStore (Single SQLite WAL ledger + projections)', () => {
       store.close()
     }
   })
+
+  it('tracks both todayTokens and cumulative totalTokens per member and per project across days', () => {
+    const store = new TeamBuddyStore(':memory:')
+    try {
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'human',
+        idempotencyKey: 'init',
+        opType: 'team/initialized',
+        payload: { workspaceId: 'ws-1', name: 'Token Team', workspacePath: 'F:\\repo' },
+      })
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'human',
+        idempotencyKey: 'm1',
+        opType: 'member/added',
+        payload: { memberId: 'member-1', roleId: 'implementer', roleScope: 'global', runtime: 'codex', handle: 'coder', state: 'idle', configHash: 'h1' },
+      })
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'human',
+        idempotencyKey: 'm2',
+        opType: 'member/added',
+        payload: { memberId: 'member-2', roleId: 'reviewer', roleScope: 'global', runtime: 'dsh', handle: 'rev', state: 'idle', configHash: 'h2' },
+      })
+
+      // Historical run from an earlier day
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'system',
+        idempotencyKey: 'r-old-start',
+        opType: 'run/started',
+        at: '2026-01-01T10:00:00.000Z',
+        payload: { runId: 'run-old', memberId: 'member-1', trigger: 'delivery:d0' },
+      })
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'system',
+        idempotencyKey: 'r-old-end',
+        opType: 'run/ended',
+        at: '2026-01-01T10:01:00.000Z',
+        payload: { runId: 'run-old', memberId: 'member-1', status: 'completed', usage: { inputTokens: 600, outputTokens: 400 } },
+      })
+
+      // Today's run for member-1 and member-2
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'system',
+        idempotencyKey: 'r-now1-start',
+        opType: 'run/started',
+        payload: { runId: 'run-now1', memberId: 'member-1', trigger: 'delivery:d1' },
+      })
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'system',
+        idempotencyKey: 'r-now1-end',
+        opType: 'run/ended',
+        payload: { runId: 'run-now1', memberId: 'member-1', status: 'completed', usage: { inputTokens: 150, outputTokens: 50 } },
+      })
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'system',
+        idempotencyKey: 'r-now2-start',
+        opType: 'run/started',
+        payload: { runId: 'run-now2', memberId: 'member-2', trigger: 'delivery:d2' },
+      })
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'system',
+        idempotencyKey: 'r-now2-end',
+        opType: 'run/ended',
+        payload: { runId: 'run-now2', memberId: 'member-2', status: 'completed', usage: { inputTokens: 200, outputTokens: 100 } },
+      })
+
+      const m1 = store.getMember('member-1')!
+      expect(m1.todayTokens).toBe(200)
+      expect(m1.totalTokens).toBe(1200)
+
+      const m2 = store.getMember('member-2')!
+      expect(m2.todayTokens).toBe(300)
+      expect(m2.totalTokens).toBe(300)
+
+      expect(store.getTeamTokenUsage('team-1')).toEqual({ todayTokens: 500, totalTokens: 1500 })
+
+      // Project token totals remain preserved even if a member is later deleted
+      store.commitOp({
+        teamId: 'team-1',
+        actor: 'human',
+        idempotencyKey: 'del-m2',
+        opType: 'member/deleted',
+        payload: { memberId: 'member-2', handle: 'rev' },
+      })
+      expect(store.getTeamTokenUsage('team-1')).toEqual({ todayTokens: 500, totalTokens: 1500 })
+    } finally {
+      store.close()
+    }
+  })
 })

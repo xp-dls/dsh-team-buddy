@@ -38,9 +38,9 @@ export const roleYamlSchema = z.object({
     mcp: z.array(z.string().min(1)).default([RESERVED_MCP_TEAM_NAME]),
   }),
   skills: z.object({
-    roots: z.array(z.string().min(1)).default(['./.agents/skills']),
+    roots: z.array(z.string().min(1)).default(['./skills']),
     inheritWorkspaceSkills: z.boolean().default(true),
-  }).default({ roots: ['./.agents/skills'], inheritWorkspaceSkills: true }),
+  }).default({ roots: ['./skills'], inheritWorkspaceSkills: true }),
   workspace: z.object({
     mode: z.enum(['worktree', 'shared', 'readonly']).default('worktree'),
     branchPrefix: z.string().min(1).max(32).default('tb/'),

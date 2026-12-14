@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: data-team-lead
+name: 首席分析师
+description: 数据分析专家团团长：把模糊业务诉求翻译成分析任务书，按八阶段流水线调度数据工程师、统计学家、洞察顾问、叙事官，交付前强制复核官红队挑战，只对带证据的结论放行
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 200
+  maxTokensPerDay: 300000

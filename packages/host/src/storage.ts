@@ -34,9 +34,12 @@ import {
   type RuntimeKind,
   type RuntimeRef,
   type Task,
+  type TaskKind,
   type TaskStatus,
   type Team,
   type TeamSettings,
+  type TeamSummaryEntry,
+  type TeamSummaryKind,
   type Thread,
   type ThreadKind,
   type TokenUsage,
@@ -82,6 +85,7 @@ CREATE TABLE IF NOT EXISTS teams (
   workspace_id TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   workspace_path TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 
@@ -161,15 +165,22 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL,
   description TEXT NOT NULL,
   acceptance TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'work',
+  stage TEXT,
   status TEXT NOT NULL,
   owner_member_id TEXT,
   reviewer_member_id TEXT,
+  depends_on_json TEXT NOT NULL DEFAULT '[]',
+  artifacts_json TEXT NOT NULL DEFAULT '[]',
   workspace_mode TEXT NOT NULL,
   thread_id TEXT NOT NULL,
   branch TEXT,
   commit_sha TEXT,
+  source_branch TEXT,
+  source_commit_sha TEXT,
   merge_commit_sha TEXT,
   review_note TEXT,
+  rejection_count INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -251,6 +262,24 @@ CREATE TABLE IF NOT EXISTS run_events (
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_run_events_run_seq ON run_events(run_id, seq);
+
+-- Project-level event-driven rolling summary table (independent of per-member private memory).
+CREATE TABLE IF NOT EXISTS team_summaries (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  actor_handle TEXT NOT NULL,
+  stage TEXT,
+  task_id TEXT,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  artifacts_json TEXT NOT NULL DEFAULT '[]',
+  branch TEXT,
+  commit_sha TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_team_summaries_team_created ON team_summaries(team_id, created_at DESC);
 `
 
 function todayKey(iso?: string): string {
@@ -277,12 +306,39 @@ export class TeamBuddyStore {
   }
 
   private ensureSchemaMigrations(): void {
+    const teamCols = this.db.prepare('PRAGMA table_info(teams)').all() as Array<{ name: string }>
+    if (!teamCols.some(c => c.name === 'removed')) {
+      this.db.exec('ALTER TABLE teams ADD COLUMN removed INTEGER NOT NULL DEFAULT 0')
+    }
     const memberCols = this.db.prepare('PRAGMA table_info(members)').all() as Array<{ name: string }>
     if (!memberCols.some(c => c.name === 'member_scope')) {
       this.db.exec("ALTER TABLE members ADD COLUMN member_scope TEXT NOT NULL DEFAULT 'project'")
     }
     if (!memberCols.some(c => c.name === 'dm_thread_id')) {
       this.db.exec('ALTER TABLE members ADD COLUMN dm_thread_id TEXT')
+    }
+    const taskCols = this.db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>
+    const taskColNames = new Set(taskCols.map(c => c.name))
+    if (!taskColNames.has('kind')) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'work'")
+    }
+    if (!taskColNames.has('stage')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN stage TEXT')
+    }
+    if (!taskColNames.has('depends_on_json')) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'")
+    }
+    if (!taskColNames.has('artifacts_json')) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN artifacts_json TEXT NOT NULL DEFAULT '[]'")
+    }
+    if (!taskColNames.has('source_branch')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN source_branch TEXT')
+    }
+    if (!taskColNames.has('source_commit_sha')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN source_commit_sha TEXT')
+    }
+    if (!taskColNames.has('rejection_count')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN rejection_count INTEGER NOT NULL DEFAULT 0')
     }
   }
 
@@ -411,6 +467,12 @@ export class TeamBuddyStore {
   private validateInvariants(input: CommitOpInput): void {
     const p = input.payload
     switch (input.opType) {
+      case 'team/removed':
+      case 'team/restored': {
+        const existing = this.db.prepare('SELECT id FROM teams WHERE id = ?').get(input.teamId) as { id: string } | undefined
+        if (!existing) throw new TeamBuddyError('team/not-found', `Team "${input.teamId}" does not exist`)
+        break
+      }
       case 'member/added': {
         const handle = String(p.handle ?? '').trim()
         if (!handle) {
@@ -532,7 +594,7 @@ export class TeamBuddyStore {
     switch (op.opType) {
       case 'team/initialized': {
         this.db
-          .prepare('INSERT OR REPLACE INTO teams(id, workspace_id, name, workspace_path, created_at) VALUES(?, ?, ?, ?, ?)')
+          .prepare('INSERT OR REPLACE INTO teams(id, workspace_id, name, workspace_path, removed, created_at) VALUES(?, ?, ?, ?, 0, ?)')
           .run(op.teamId, String(p.workspaceId), String(p.name), String(p.workspacePath), op.at)
         const mainThreadId = String(p.mainThreadId ?? `thread-main-${op.teamId}`)
         this.db
@@ -543,6 +605,16 @@ export class TeamBuddyStore {
         this.db
           .prepare('INSERT OR IGNORE INTO settings(team_id, settings_json, updated_at) VALUES(?, ?, ?)')
           .run(op.teamId, JSON.stringify(DEFAULT_TEAM_SETTINGS), op.at)
+        break
+      }
+      case 'team/removed': {
+        this.db.prepare('UPDATE teams SET removed = 1 WHERE id = ?').run(op.teamId)
+        break
+      }
+      case 'team/restored': {
+        this.db
+          .prepare('UPDATE teams SET removed = 0, name = COALESCE(?, name), workspace_id = COALESCE(?, workspace_id) WHERE id = ?')
+          .run(p.name ? String(p.name) : null, p.workspaceId ? String(p.workspaceId) : null, op.teamId)
         break
       }
       case 'role/registered':
@@ -686,7 +758,6 @@ export class TeamBuddyStore {
         }
         this.db.prepare('DELETE FROM message_reads WHERE member_id = ?').run(memberId)
         this.db.prepare('DELETE FROM deliveries WHERE member_id = ?').run(memberId)
-        this.db.prepare('DELETE FROM usage_daily WHERE member_id = ?').run(memberId)
         this.db.prepare('UPDATE tasks SET owner_member_id = NULL, updated_at = ? WHERE owner_member_id = ?').run(op.at, memberId)
         this.db.prepare('UPDATE tasks SET reviewer_member_id = NULL, updated_at = ? WHERE reviewer_member_id = ?').run(op.at, memberId)
         this.db.prepare('DELETE FROM members WHERE id = ?').run(memberId)
@@ -805,10 +876,11 @@ export class TeamBuddyStore {
         this.db
           .prepare(
             `INSERT INTO tasks(
-              id, team_id, title, description, acceptance, status, owner_member_id,
-              reviewer_member_id, workspace_mode, thread_id, branch, commit_sha,
-              merge_commit_sha, review_note, created_at, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)`,
+              id, team_id, title, description, acceptance, kind, stage, status, owner_member_id,
+              reviewer_member_id, depends_on_json, artifacts_json, workspace_mode, thread_id,
+              branch, commit_sha, source_branch, source_commit_sha, merge_commit_sha, review_note,
+              rejection_count, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?)`,
           )
           .run(
             taskId,
@@ -816,11 +888,19 @@ export class TeamBuddyStore {
             String(p.title),
             String(p.description ?? ''),
             String(p.acceptance ?? ''),
+            String(p.kind ?? 'work'),
+            p.stage ? String(p.stage) : null,
             String(p.status ?? 'open'),
             p.ownerMemberId ? String(p.ownerMemberId) : null,
             p.reviewerMemberId ? String(p.reviewerMemberId) : null,
+            JSON.stringify(Array.isArray(p.dependsOn) ? p.dependsOn : []),
+            JSON.stringify(Array.isArray(p.artifacts) ? p.artifacts : []),
             String(p.workspaceMode ?? 'worktree'),
             threadId,
+            p.branch ? String(p.branch) : null,
+            p.commitSha ? String(p.commitSha) : null,
+            p.sourceBranch ? String(p.sourceBranch) : null,
+            p.sourceCommitSha ? String(p.sourceCommitSha) : null,
             op.at,
             op.at,
           )
@@ -831,6 +911,8 @@ export class TeamBuddyStore {
         if (p.title !== undefined) this.db.prepare('UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?').run(String(p.title), op.at, taskId)
         if (p.description !== undefined) this.db.prepare('UPDATE tasks SET description = ?, updated_at = ? WHERE id = ?').run(String(p.description), op.at, taskId)
         if (p.acceptance !== undefined) this.db.prepare('UPDATE tasks SET acceptance = ?, updated_at = ? WHERE id = ?').run(String(p.acceptance), op.at, taskId)
+        if (p.kind !== undefined) this.db.prepare('UPDATE tasks SET kind = ?, updated_at = ? WHERE id = ?').run(String(p.kind), op.at, taskId)
+        if (p.stage !== undefined) this.db.prepare('UPDATE tasks SET stage = ?, updated_at = ? WHERE id = ?').run(p.stage ? String(p.stage) : null, op.at, taskId)
         if (p.status !== undefined) this.db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run(String(p.status), op.at, taskId)
         if (p.ownerMemberId !== undefined) {
           this.db.prepare('UPDATE tasks SET owner_member_id = ?, updated_at = ? WHERE id = ?').run(p.ownerMemberId ? String(p.ownerMemberId) : null, op.at, taskId)
@@ -838,22 +920,79 @@ export class TeamBuddyStore {
         if (p.reviewerMemberId !== undefined) {
           this.db.prepare('UPDATE tasks SET reviewer_member_id = ?, updated_at = ? WHERE id = ?').run(p.reviewerMemberId ? String(p.reviewerMemberId) : null, op.at, taskId)
         }
+        if (p.dependsOn !== undefined) {
+          this.db.prepare('UPDATE tasks SET depends_on_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(Array.isArray(p.dependsOn) ? p.dependsOn : []), op.at, taskId)
+        }
+        if (p.artifacts !== undefined) {
+          this.db.prepare('UPDATE tasks SET artifacts_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(Array.isArray(p.artifacts) ? p.artifacts : []), op.at, taskId)
+        }
+        if (p.branch !== undefined) {
+          this.db.prepare('UPDATE tasks SET branch = ?, updated_at = ? WHERE id = ?').run(p.branch ? String(p.branch) : null, op.at, taskId)
+        }
+        if (p.commitSha !== undefined) {
+          this.db.prepare('UPDATE tasks SET commit_sha = ?, updated_at = ? WHERE id = ?').run(p.commitSha ? String(p.commitSha) : null, op.at, taskId)
+        }
+        if (p.sourceBranch !== undefined) {
+          this.db.prepare('UPDATE tasks SET source_branch = ?, updated_at = ? WHERE id = ?').run(p.sourceBranch ? String(p.sourceBranch) : null, op.at, taskId)
+        }
+        if (p.sourceCommitSha !== undefined) {
+          this.db.prepare('UPDATE tasks SET source_commit_sha = ?, updated_at = ? WHERE id = ?').run(p.sourceCommitSha ? String(p.sourceCommitSha) : null, op.at, taskId)
+        }
         if (p.mergeCommitSha !== undefined) {
           this.db.prepare('UPDATE tasks SET merge_commit_sha = ?, updated_at = ? WHERE id = ?').run(String(p.mergeCommitSha), op.at, taskId)
         }
         break
       }
       case 'task/submitted': {
+        const taskId = String(p.taskId)
         this.db
-          .prepare('UPDATE tasks SET status = ?, branch = ?, commit_sha = ?, updated_at = ? WHERE id = ?')
-          .run('review', p.branch ? String(p.branch) : null, p.commitSha ? String(p.commitSha) : null, op.at, String(p.taskId))
+          .prepare(
+            `UPDATE tasks SET
+              status = ?,
+              branch = COALESCE(?, branch),
+              commit_sha = COALESCE(?, commit_sha),
+              source_branch = COALESCE(?, source_branch),
+              source_commit_sha = COALESCE(?, source_commit_sha),
+              artifacts_json = COALESCE(?, artifacts_json),
+              updated_at = ?
+            WHERE id = ?`,
+          )
+          .run(
+            'review',
+            p.branch ? String(p.branch) : null,
+            p.commitSha ? String(p.commitSha) : null,
+            p.sourceBranch ? String(p.sourceBranch) : p.branch ? String(p.branch) : null,
+            p.sourceCommitSha ? String(p.sourceCommitSha) : p.commitSha ? String(p.commitSha) : null,
+            Array.isArray(p.artifacts) ? JSON.stringify(p.artifacts) : null,
+            op.at,
+            taskId,
+          )
         break
       }
       case 'task/reviewed': {
         const approved = Boolean(p.approved)
+        const nextStatus = approved ? 'done' : p.blocked ? 'blocked' : 'in_progress'
+        const rejectionDelta = approved ? 0 : 1
         this.db
-          .prepare('UPDATE tasks SET status = ?, review_note = ?, reviewer_member_id = COALESCE(?, reviewer_member_id), updated_at = ? WHERE id = ?')
-          .run(approved ? 'done' : 'in_progress', p.note ? String(p.note) : null, p.reviewerMemberId ? String(p.reviewerMemberId) : null, op.at, String(p.taskId))
+          .prepare(
+            `UPDATE tasks SET
+              status = ?,
+              review_note = ?,
+              reviewer_member_id = COALESCE(?, reviewer_member_id),
+              merge_commit_sha = COALESCE(?, merge_commit_sha),
+              rejection_count = rejection_count + ?,
+              updated_at = ?
+            WHERE id = ?`,
+          )
+          .run(
+            nextStatus,
+            p.note ? String(p.note) : null,
+            p.reviewerMemberId ? String(p.reviewerMemberId) : null,
+            p.mergeCommitSha ? String(p.mergeCommitSha) : null,
+            rejectionDelta,
+            op.at,
+            String(p.taskId),
+          )
         break
       }
       case 'run/started': {
@@ -1169,7 +1308,9 @@ export class TeamBuddyStore {
   // ---- Query projections ----
 
   listTeams(): Team[] {
-    const rows = this.db.prepare('SELECT id, workspace_id, name, workspace_path, created_at FROM teams ORDER BY created_at ASC').all() as Array<{
+    const rows = this.db
+      .prepare('SELECT id, workspace_id, name, workspace_path, created_at FROM teams WHERE removed = 0 ORDER BY created_at ASC')
+      .all() as Array<{
       id: string
       workspace_id: string
       name: string
@@ -1194,11 +1335,46 @@ export class TeamBuddyStore {
   }
 
   getTeamByWorkspaceId(workspaceId: string): Team | undefined {
-    const r = this.db.prepare('SELECT id, workspace_id, name, workspace_path, created_at FROM teams WHERE workspace_id = ?').get(workspaceId) as
+    const r = this.db
+      .prepare('SELECT id, workspace_id, name, workspace_path, created_at FROM teams WHERE workspace_id = ? AND removed = 0')
+      .get(workspaceId) as
       | { id: string; workspace_id: string; name: string; workspace_path: string; created_at: string }
       | undefined
     if (!r) return undefined
     return { id: r.id, workspaceId: r.workspace_id, name: r.name, workspacePath: r.workspace_path, createdAt: r.created_at }
+  }
+
+  findTeamRecordByWorkspace(
+    workspaceId: string,
+    workspacePath: string,
+  ): { readonly team: Team; readonly removed: boolean } | undefined {
+    const normPath = workspacePath.trim().replace(/[\\/]+$/, '').toLowerCase()
+    const rows = this.db
+      .prepare('SELECT id, workspace_id, name, workspace_path, removed, created_at FROM teams ORDER BY created_at ASC')
+      .all() as Array<{
+      id: string
+      workspace_id: string
+      name: string
+      workspace_path: string
+      removed: number
+      created_at: string
+    }>
+    const hit = rows.find(
+      r =>
+        r.workspace_id === workspaceId ||
+        r.workspace_path.trim().replace(/[\\/]+$/, '').toLowerCase() === normPath,
+    )
+    if (!hit) return undefined
+    return {
+      team: {
+        id: hit.id,
+        workspaceId: hit.workspace_id,
+        name: hit.name,
+        workspacePath: hit.workspace_path,
+        createdAt: hit.created_at,
+      },
+      removed: hit.removed === 1,
+    }
   }
 
   getArchivedRoleKeys(teamId: string): Set<string> {
@@ -1215,11 +1391,35 @@ export class TeamBuddyStore {
     return Boolean(row?.archived)
   }
 
+  getTeamTokenUsage(teamId: string): { readonly todayTokens: number; readonly totalTokens: number } {
+    const day = todayKey()
+    const row = this.db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN day = ? THEN input_tokens + output_tokens ELSE 0 END), 0) AS today_tokens,
+           COALESCE(SUM(input_tokens + output_tokens), 0) AS total_tokens
+         FROM usage_daily
+         WHERE team_id = ?`,
+      )
+      .get(day, teamId) as { today_tokens?: number; total_tokens?: number } | undefined
+    return {
+      todayTokens: Number(row?.today_tokens ?? 0),
+      totalTokens: Number(row?.total_tokens ?? 0),
+    }
+  }
+
   listMembers(teamId: string): Member[] {
     const day = todayKey()
     const rows = this.db
       .prepare(
-        `SELECT m.*, COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) AS today_tokens
+        `SELECT m.*,
+                COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) AS today_tokens,
+                COALESCE(
+                  (SELECT SUM(ua.input_tokens + ua.output_tokens)
+                   FROM usage_daily ua
+                   WHERE ua.team_id = m.team_id AND ua.member_id = m.id),
+                  0
+                ) AS total_tokens
          FROM members m
          LEFT JOIN usage_daily u ON u.team_id = m.team_id AND u.member_id = m.id AND u.day = ?
          WHERE m.team_id = ?
@@ -1233,7 +1433,14 @@ export class TeamBuddyStore {
     const day = todayKey()
     const row = this.db
       .prepare(
-        `SELECT m.*, COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) AS today_tokens
+        `SELECT m.*,
+                COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) AS today_tokens,
+                COALESCE(
+                  (SELECT SUM(ua.input_tokens + ua.output_tokens)
+                   FROM usage_daily ua
+                   WHERE ua.team_id = m.team_id AND ua.member_id = m.id),
+                  0
+                ) AS total_tokens
          FROM members m
          LEFT JOIN usage_daily u ON u.team_id = m.team_id AND u.member_id = m.id AND u.day = ?
          WHERE m.id = ?`,
@@ -1246,7 +1453,14 @@ export class TeamBuddyStore {
     const day = todayKey()
     const row = this.db
       .prepare(
-        `SELECT m.*, COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) AS today_tokens
+        `SELECT m.*,
+                COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) AS today_tokens,
+                COALESCE(
+                  (SELECT SUM(ua.input_tokens + ua.output_tokens)
+                   FROM usage_daily ua
+                   WHERE ua.team_id = m.team_id AND ua.member_id = m.id),
+                  0
+                ) AS total_tokens
          FROM members m
          LEFT JOIN usage_daily u ON u.team_id = m.team_id AND u.member_id = m.id AND u.day = ?
          WHERE m.team_id = ? AND lower(m.handle) = lower(?)`,
@@ -1290,6 +1504,7 @@ export class TeamBuddyStore {
       ...(r.last_error ? { lastError: String(r.last_error) } : {}),
       ...(r.active_run_id ? { activeRunId: String(r.active_run_id) } : {}),
       todayTokens: Number(r.today_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }
@@ -1387,49 +1602,46 @@ export class TeamBuddyStore {
     }))
   }
 
-  listTasks(teamId: string): Task[] {
-    const rows = this.db.prepare('SELECT * FROM tasks WHERE team_id = ? ORDER BY updated_at DESC').all(teamId) as Array<Record<string, unknown>>
-    return rows.map(r => ({
-      id: String(r.id),
-      teamId: String(r.team_id),
-      title: String(r.title),
-      description: String(r.description),
-      acceptance: String(r.acceptance),
-      status: String(r.status) as TaskStatus,
-      ...(r.owner_member_id ? { ownerMemberId: String(r.owner_member_id) } : {}),
-      ...(r.reviewer_member_id ? { reviewerMemberId: String(r.reviewer_member_id) } : {}),
-      workspaceMode: String(r.workspace_mode) as Task['workspaceMode'],
-      threadId: String(r.thread_id),
-      ...(r.branch ? { branch: String(r.branch) } : {}),
-      ...(r.commit_sha ? { commitSha: String(r.commit_sha) } : {}),
-      ...(r.merge_commit_sha ? { mergeCommitSha: String(r.merge_commit_sha) } : {}),
-      ...(r.review_note ? { reviewNote: String(r.review_note) } : {}),
-      createdAt: String(r.created_at),
-      updatedAt: String(r.updated_at),
-    }))
-  }
-
-  getTask(taskId: string): Task | undefined {
-    const r = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) as Record<string, unknown> | undefined
-    if (!r) return undefined
+  private mapTaskRow(r: Record<string, unknown>): Task {
+    const dependsOn = JSON.parse(String(r.depends_on_json ?? '[]')) as string[]
+    const artifacts = JSON.parse(String(r.artifacts_json ?? '[]')) as string[]
+    const rejectionCount = Number(r.rejection_count ?? 0)
     return {
       id: String(r.id),
       teamId: String(r.team_id),
       title: String(r.title),
       description: String(r.description),
       acceptance: String(r.acceptance),
+      kind: (r.kind ? String(r.kind) : 'work') as TaskKind,
+      ...(r.stage ? { stage: String(r.stage) } : {}),
       status: String(r.status) as TaskStatus,
       ...(r.owner_member_id ? { ownerMemberId: String(r.owner_member_id) } : {}),
       ...(r.reviewer_member_id ? { reviewerMemberId: String(r.reviewer_member_id) } : {}),
+      ...(dependsOn.length > 0 ? { dependsOn } : {}),
+      ...(artifacts.length > 0 ? { artifacts } : {}),
       workspaceMode: String(r.workspace_mode) as Task['workspaceMode'],
       threadId: String(r.thread_id),
       ...(r.branch ? { branch: String(r.branch) } : {}),
       ...(r.commit_sha ? { commitSha: String(r.commit_sha) } : {}),
+      ...(r.source_branch ? { sourceBranch: String(r.source_branch) } : {}),
+      ...(r.source_commit_sha ? { sourceCommitSha: String(r.source_commit_sha) } : {}),
       ...(r.merge_commit_sha ? { mergeCommitSha: String(r.merge_commit_sha) } : {}),
       ...(r.review_note ? { reviewNote: String(r.review_note) } : {}),
+      ...(rejectionCount > 0 ? { rejectionCount } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }
+  }
+
+  listTasks(teamId: string): Task[] {
+    const rows = this.db.prepare('SELECT * FROM tasks WHERE team_id = ? ORDER BY updated_at DESC').all(teamId) as Array<Record<string, unknown>>
+    return rows.map(r => this.mapTaskRow(r))
+  }
+
+  getTask(taskId: string): Task | undefined {
+    const r = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) as Record<string, unknown> | undefined
+    if (!r) return undefined
+    return this.mapTaskRow(r)
   }
 
   listRuns(teamId: string, memberId?: string, limit = 100): Run[] {
@@ -1534,6 +1746,79 @@ export class TeamBuddyStore {
       payload: JSON.parse(String(r.payload_json)) as Record<string, unknown>,
       schemaVersion: Number(r.schema_version),
     }))
+  }
+
+  appendTeamSummary(entry: TeamSummaryEntry): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO team_summaries(
+          id, team_id, kind, actor, actor_handle, stage, task_id, title, summary, artifacts_json, branch, commit_sha, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.id,
+        entry.teamId,
+        entry.kind,
+        entry.actor,
+        entry.actorHandle,
+        entry.stage ?? null,
+        entry.taskId ?? null,
+        entry.title,
+        entry.summary,
+        JSON.stringify(entry.artifacts ?? []),
+        entry.branch ?? null,
+        entry.commitSha ?? null,
+        entry.createdAt,
+      )
+  }
+
+  listTeamSummaries(
+    teamId: string,
+    filter: {
+      readonly limit?: number
+      readonly stage?: string
+      readonly memberHandle?: string
+      readonly kind?: TeamSummaryKind
+    } = {},
+  ): TeamSummaryEntry[] {
+    const limit = Math.max(1, Math.min(50, Math.floor(filter.limit ?? 20)))
+    const clauses: string[] = ['team_id = ?']
+    const params: Array<string | number> = [teamId]
+    if (filter.stage && filter.stage.trim()) {
+      clauses.push('LOWER(stage) = LOWER(?)')
+      params.push(filter.stage.trim())
+    }
+    if (filter.memberHandle && filter.memberHandle.trim()) {
+      const normalizedHandle = filter.memberHandle.trim().replace(/^@/, '')
+      clauses.push('LOWER(actor_handle) = LOWER(?)')
+      params.push(normalizedHandle)
+    }
+    if (filter.kind) {
+      clauses.push('kind = ?')
+      params.push(filter.kind)
+    }
+    params.push(limit)
+    const rows = this.db
+      .prepare(`SELECT * FROM team_summaries WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(...params) as Array<Record<string, unknown>>
+    return rows.map(r => {
+      const artifacts = JSON.parse(String(r.artifacts_json ?? '[]')) as string[]
+      return {
+        id: String(r.id),
+        teamId: String(r.team_id),
+        kind: String(r.kind) as TeamSummaryKind,
+        actor: String(r.actor),
+        actorHandle: String(r.actor_handle),
+        ...(r.stage ? { stage: String(r.stage) } : {}),
+        ...(r.task_id ? { taskId: String(r.task_id) } : {}),
+        title: String(r.title),
+        summary: String(r.summary),
+        ...(artifacts.length > 0 ? { artifacts } : {}),
+        ...(r.branch ? { branch: String(r.branch) } : {}),
+        ...(r.commit_sha ? { commitSha: String(r.commit_sha) } : {}),
+        createdAt: String(r.created_at),
+      }
+    })
   }
 
   close(): void {

@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: teaching-design-expert
+name: 教学设计总顾问
+description: 全能型教学设计专业顾问，贯通课标、教材、学情与评价，覆盖单课、单元及跨学科设计，助你打造专业、精彩、可落地的教学方案
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 80
+  maxTokensPerDay: 250000

@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: ui-designer
+name: UI设计师
+description: 精通设计系统和组件库，追求像素级完美，打造无障碍用户界面
+charter: ./AGENTS.md
+runtime:
+  default: codex
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: false
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: worktree
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 300000
