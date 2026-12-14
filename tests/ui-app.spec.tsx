@@ -210,6 +210,8 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
     emergencyStop: async () => {},
     resumeScheduling: async () => {},
     updateSettings: async () => snap.settings,
+    getTaskDiff: async req => ({ taskId: req.taskId, diffText: '', truncated: false }),
+    detectProjectVerificationCommands: async () => ({ commands: [] }),
     probeHealth: async () => snap.health,
     pickDirectory: async () => null,
     ensureProjectSession: async () => ({ sessionId: null }),
@@ -828,5 +830,141 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         }),
       ),
     )
+  })
+
+  it('supports Triad Contract verification settings in WorkflowPage and Evidence Review modal in TasksPage', async () => {
+    const base = buildFixtureSnapshot()
+    const now = new Date().toISOString()
+    const updateSettings = vi.fn(async (_teamId: string, patch: Partial<TeamSnapshot['settings']>) => ({
+      ...base.settings,
+      ...patch,
+    }))
+    const getTaskDiff = vi.fn(async (req: { teamId: string; taskId: string }) => ({
+      taskId: req.taskId,
+      baseRef: 'main',
+      targetRef: 'abc123456789',
+      diffStat: {
+        filesChanged: 2,
+        insertions: 42,
+        deletions: 5,
+        files: [
+          { path: 'src/auth.ts', insertions: 30, deletions: 5 },
+          { path: 'tests/validator-auth.spec.ts', insertions: 12, deletions: 0 },
+        ],
+      },
+      diffText: 'diff --git a/src/auth.ts b/src/auth.ts\n+export const verifyToken = () => true\n',
+      truncated: false,
+    }))
+    const detectProjectVerificationCommands = vi.fn(async () => ({
+      commands: ['npm run build', 'npm test'],
+    }))
+
+    const snapWithEvidence: TeamSnapshot = {
+      ...base,
+      tasks: [
+        {
+          id: 'task-triad-final',
+          teamId: 'team-1',
+          title: 'Final Audit: Auth Token Helper',
+          description: 'Submit auth helper for human acceptance',
+          acceptance: '1. verifyToken works\n2. Independent tests pass',
+          kind: 'review_merge',
+          stage: 'final_audit',
+          status: 'review',
+          ownerMemberId: 'member-1',
+          reviewerMemberId: 'human',
+          sourceBranch: 'tb/team-1/validator-1',
+          sourceCommitSha: 'abc1234567890',
+          workspaceMode: 'worktree',
+          threadId: 'th-task-triad',
+          verificationEvidence: {
+            verifiedAt: now,
+            verifiedBy: 'member-1',
+            verifiedByHandle: 'validator-1',
+            commitSha: 'abc1234567890',
+            allPassed: true,
+            commands: [
+              { command: 'npm run build', exitCode: 0, passed: true, durationMs: 320, outputTail: 'build ok' },
+              { command: 'npm test', exitCode: 0, passed: true, durationMs: 840, outputTail: '42 tests passed' },
+            ],
+            diffStat: {
+              filesChanged: 2,
+              insertions: 42,
+              deletions: 5,
+              files: [
+                { path: 'src/auth.ts', insertions: 30, deletions: 5 },
+                { path: 'tests/validator-auth.spec.ts', insertions: 12, deletions: 0 },
+              ],
+            },
+            validatorTestFiles: ['tests/validator-auth.spec.ts'],
+            checklist: [
+              { item: 'verifyToken handles valid JWT', status: 'pass', evidence: 'tested in validator-auth.spec.ts' },
+              { item: 'rejects expired token', status: 'pass', evidence: 'returns false on exp < now' },
+            ],
+            auditSummary: 'Implementation matches contract with zero scope drift; all Host verification checks passed.',
+            risks: ['Clock skew tolerance currently fixed at 30s'],
+          },
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    }
+
+    const api = makeMockApi(snapWithEvidence, {
+      updateSettings,
+      getTaskDiff,
+      detectProjectVerificationCommands,
+    })
+
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1' }))
+    await waitFor(() => expect(screen.getByText('Hello @rev')).toBeTruthy())
+
+    // 1. Open Project Specs -> Collaboration Spec, switch to Triad Contract, configure commands + checkbox + debate rounds
+    fireEvent.click(screen.getByRole('button', { name: 'Project Specs' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Collaboration Spec' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Collaboration Spec' }))
+
+    const tplSelect = screen.getByLabelText('Workflow Playbook Template') as HTMLSelectElement
+    fireEvent.change(tplSelect, { target: { value: 'triad-contract' } })
+
+    await waitFor(() => expect(screen.getByLabelText(/Objective Verification Commands/)).toBeTruthy())
+    const cmdsArea = screen.getByLabelText(/Objective Verification Commands/) as HTMLTextAreaElement
+    await waitFor(() => expect(cmdsArea.value).toContain('npm run build'))
+    fireEvent.change(cmdsArea, { target: { value: 'npm run typecheck\nnpm test' } })
+    const reqTestsCheckbox = screen.getByLabelText(/Require independent Validator test files/) as HTMLInputElement
+    expect(reqTestsCheckbox.checked).toBe(true)
+    const maxDebateInput = screen.getByLabelText(/Max Intra-Role Debate Rounds/) as HTMLInputElement
+    fireEvent.change(maxDebateInput, { target: { value: '3' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Collaboration Spec' }))
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(
+        'team-1',
+        expect.objectContaining({
+          workflowTemplate: 'triad-contract',
+          verificationCommands: ['npm run typecheck', 'npm test'],
+          requireValidatorTests: true,
+          maxDebateRounds: 3,
+        }),
+      ),
+    )
+
+    // 2. Open Tasks Board -> verify trust badges and Evidence Review modal
+    fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }))
+    await waitFor(() => expect(screen.getByText('Final Audit: Auth Token Helper')).toBeTruthy())
+    expect(screen.getByText('Verify PASS (2/2)')).toBeTruthy()
+    expect(screen.getByText('2 files +42/-5')).toBeTruthy()
+    expect(screen.getByText('Checklist 2/2')).toBeTruthy()
+    expect(screen.getByText('1 validator test(s)')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect Evidence / Diff' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/Implementation matches contract/)).toBeTruthy()
+    expect(within(dialog).getByText(/Clock skew tolerance currently fixed at 30s/)).toBeTruthy()
+    expect(within(dialog).getByText('verifyToken handles valid JWT')).toBeTruthy()
+    expect(within(dialog).getByText('npm run build')).toBeTruthy()
+    expect(within(dialog).getByText('Independent Validator Tests: tests/validator-auth.spec.ts')).toBeTruthy()
+    await waitFor(() => expect(getTaskDiff).toHaveBeenCalledWith({ teamId: 'team-1', taskId: 'task-triad-final' }))
+    await waitFor(() => expect(within(dialog).getByText(/verifyToken = \(\) => true/)).toBeTruthy())
   })
 })

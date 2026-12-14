@@ -27,6 +27,7 @@ export function formatWorkflowTemplateLabel(t: TranslateFn, tpl: WorkflowTemplat
   if (tpl.id === 'freeform') return t('settingsWorkflowTemplateFreeform')
   if (tpl.id === 'software-delivery') return t('settingsWorkflowTemplateSoftware')
   if (tpl.id === 'parallel-research') return t('settingsWorkflowTemplateResearch')
+  if (tpl.id === 'triad-contract') return t('settingsWorkflowTemplateTriad')
   return tpl.name
 }
 
@@ -63,6 +64,14 @@ export function WorkflowPage({
   const [humanGateDescription, setHumanGateDescription] = useState(snapshot?.settings.humanGateDescription ?? '')
   const [maxAutoHandoffHops, setMaxAutoHandoffHops] = useState(snapshot?.settings.maxAutoHandoffHops ?? 8)
   const [maxTaskRejections, setMaxTaskRejections] = useState(snapshot?.settings.maxTaskRejections ?? 3)
+  const [verificationCommandsText, setVerificationCommandsText] = useState(
+    (snapshot?.settings.verificationCommands ?? []).join('\n'),
+  )
+  const [requireValidatorTests, setRequireValidatorTests] = useState(
+    Boolean(snapshot?.settings.requireValidatorTests),
+  )
+  const [maxDebateRounds, setMaxDebateRounds] = useState(snapshot?.settings.maxDebateRounds ?? 2)
+  const [detectingCommands, setDetectingCommands] = useState(false)
   const [workflowContent, setWorkflowContent] = useState(
     snapshot?.workflowContent ?? snapshot?.settings.workflowContent ?? CLIENT_WORKFLOW_PRESETS.freeform,
   )
@@ -92,6 +101,9 @@ export function WorkflowPage({
     setHumanGateDescription(snapshot.settings.humanGateDescription ?? '')
     setMaxAutoHandoffHops(snapshot.settings.maxAutoHandoffHops ?? 8)
     setMaxTaskRejections(snapshot.settings.maxTaskRejections ?? 3)
+    setVerificationCommandsText((snapshot.settings.verificationCommands ?? []).join('\n'))
+    setRequireValidatorTests(Boolean(snapshot.settings.requireValidatorTests))
+    setMaxDebateRounds(snapshot.settings.maxDebateRounds ?? 2)
     const matched = templates.find(item => item.id === tplId)
     setWorkflowContent(
       snapshot.workflowContent ??
@@ -163,9 +175,46 @@ export function WorkflowPage({
     const matched = templates.find(item => item.id === nextId)
     if (matched) {
       applyTemplateToEditor(matched)
-    } else if (nextId === 'freeform' || nextId === 'software-delivery' || nextId === 'parallel-research') {
+    } else if (
+      nextId === 'freeform' ||
+      nextId === 'software-delivery' ||
+      nextId === 'parallel-research' ||
+      nextId === 'triad-contract'
+    ) {
       setWorkflowContent(CLIENT_WORKFLOW_PRESETS[nextId])
       setWorkflowSavedMsg(null)
+    }
+    if (
+      nextId === 'triad-contract' &&
+      !verificationCommandsText.trim() &&
+      snapshot?.team.workspacePath &&
+      typeof api.detectProjectVerificationCommands === 'function'
+    ) {
+      void api
+        .detectProjectVerificationCommands({ workspacePath: snapshot.team.workspacePath })
+        .then(res => {
+          const cmds = res?.commands ?? []
+          if (cmds.length > 0) {
+            setVerificationCommandsText(cmds.join('\n'))
+            setRequireValidatorTests(true)
+          }
+        })
+        .catch(() => undefined)
+    }
+  }
+
+  const handleDetectCommands = async () => {
+    if (!snapshot || typeof api.detectProjectVerificationCommands !== 'function') return
+    setDetectingCommands(true)
+    try {
+      const res = await api.detectProjectVerificationCommands({ workspacePath: snapshot.team.workspacePath })
+      const cmds = res?.commands ?? []
+      setVerificationCommandsText(cmds.join('\n'))
+      if (cmds.length > 0) setRequireValidatorTests(true)
+    } catch {
+      // ignore detection error
+    } finally {
+      setDetectingCommands(false)
     }
   }
 
@@ -176,6 +225,10 @@ export function WorkflowPage({
     setWorkflowSavedMsg(null)
     setWorkflowError(null)
     try {
+      const parsedCommands = verificationCommandsText
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
       await api.updateSettings(snapshot.team.id, {
         workflowTemplate,
         humanGateMode,
@@ -183,6 +236,9 @@ export function WorkflowPage({
         maxAutoHandoffHops: Math.max(1, maxAutoHandoffHops),
         maxTaskRejections: Math.max(1, maxTaskRejections),
         workflowContent,
+        verificationCommands: parsedCommands,
+        requireValidatorTests,
+        maxDebateRounds: Math.max(1, Math.min(10, maxDebateRounds)),
       })
       setWorkflowSavedMsg(t('workflowPageSavedMsg'))
       await onRefresh(snapshot.team.id)
@@ -355,6 +411,74 @@ export function WorkflowPage({
                   onChange={e => setWorkflowContent(e.target.value)}
                 />
               </div>
+
+              {workflowTemplate === 'triad-contract' && (
+                <div
+                  className={styles.card}
+                  style={{
+                    background: 'var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2, #f6f8fa))',
+                    marginBottom: 12,
+                  }}
+                >
+                  <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                    <h5 style={{ margin: 0, fontSize: 13 }}>{t('triadConfigBoxHeading')}</h5>
+                    {api.detectProjectVerificationCommands && (
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={detectingCommands}
+                        onClick={() => void handleDetectCommands()}
+                      >
+                        {t('triadDetectCmdsBtn')}
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ marginBottom: 8 }}>
+                    <label htmlFor="tb-workflow-verify-commands" className={styles.muted}>
+                      {t('triadVerifyCmdsLabel')}
+                    </label>
+                    <textarea
+                      id="tb-workflow-verify-commands"
+                      aria-label={t('triadVerifyCmdsLabel')}
+                      className={`${styles.textarea} ${styles.mono}`}
+                      style={{ marginTop: 4 }}
+                      rows={3}
+                      value={verificationCommandsText}
+                      onChange={e => setVerificationCommandsText(e.target.value)}
+                      placeholder={t('triadVerifyCmdsPlaceholder')}
+                    />
+                  </div>
+
+                  <div style={{ marginBottom: 8 }}>
+                    <label className={styles.row} style={{ gap: 6, cursor: 'pointer', fontSize: 12.5 }}>
+                      <input
+                        id="tb-workflow-require-validator-tests"
+                        type="checkbox"
+                        checked={requireValidatorTests}
+                        onChange={e => setRequireValidatorTests(e.target.checked)}
+                      />
+                      <span>{t('triadRequireValidatorTestsLabel')}</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <label htmlFor="tb-workflow-max-debate-rounds" className={styles.muted}>
+                      {t('triadMaxDebateRoundsLabel')}
+                    </label>
+                    <input
+                      id="tb-workflow-max-debate-rounds"
+                      type="number"
+                      min={1}
+                      max={10}
+                      className={styles.input}
+                      style={{ marginTop: 4, maxWidth: 160 }}
+                      value={maxDebateRounds}
+                      onChange={e => setMaxDebateRounds(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              )}
 
               <div
                 className={styles.card}

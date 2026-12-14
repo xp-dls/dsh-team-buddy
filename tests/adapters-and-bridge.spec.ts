@@ -2250,4 +2250,381 @@ workspace:
       await engine2.stop()
     }
   })
+
+  it('enforces Triad Contract gates (tb_verify_run, independent validator tests, checklist, auditor final summary, debate guardrails) and propagates evidence + git diff', async () => {
+    const dataDir = await makeTempDir('tb-triad-data-')
+    const wsDir = await makeTempDir('tb-triad-ws-')
+    await writeFile(join(wsDir, 'README.md'), '# Triad Repo\n', 'utf8')
+    await writeFile(
+      join(wsDir, 'package.json'),
+      JSON.stringify({ name: 'triad-demo', scripts: { build: 'node -e "console.log(\'build ok\')"', test: 'node -e "console.log(\'test ok\')"' } }),
+      'utf8',
+    )
+    execFileSync('git', ['init'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['add', '.'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: wsDir, windowsHide: true })
+
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
+      queue.push({ type: 'message.final', text: 'Done.' })
+    })
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      adapters: { dsh: fakeCodex, codex: fakeCodex, antigravity: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      // 1. Auto-detect verification commands from package.json
+      const detected = await engine.detectProjectVerificationCommands(wsDir)
+      expect(detected).toContain('npm run build')
+      expect(detected).toContain('npm test')
+
+      // 2. Init team in `triad-contract` mode with explicit commands & requireValidatorTests
+      const team = await engine.initTeam({
+        workspaceId: 'ws-triad',
+        name: 'Triad Team',
+        workspacePath: wsDir,
+        workflowTemplate: 'triad-contract',
+        verificationCommands: ['node -e "process.stdout.write(\'verify-ok\')"'],
+        requireValidatorTests: true,
+        maxDebateRounds: 2,
+      })
+
+      const snap = await engine.getSnapshot(team.id)
+      expect(snap.settings.workflowTemplate).toBe('triad-contract')
+      expect(snap.settings.verificationCommands).toEqual(['node -e "process.stdout.write(\'verify-ok\')"'])
+      expect(snap.settings.requireValidatorTests).toBe(true)
+
+      // 3. Bundled triad roles exist with triadTrack metadata
+      const auditorRole = snap.roles.find(r => r.id === 'triad-auditor')
+      const builderRole = snap.roles.find(r => r.id === 'triad-builder')
+      const validatorRole = snap.roles.find(r => r.id === 'triad-validator')
+      expect(auditorRole?.config.triadTrack).toBe('auditor')
+      expect(builderRole?.config.triadTrack).toBe('builder')
+      expect(validatorRole?.config.triadTrack).toBe('validator')
+
+      const auditor = await engine.addMember({ teamId: team.id, roleId: 'triad-auditor', runtime: 'codex', handle: 'auditor-1' })
+      const auditor2 = await engine.addMember({ teamId: team.id, roleId: 'triad-auditor', runtime: 'codex', handle: 'auditor-2' })
+      const builder1 = await engine.addMember({ teamId: team.id, roleId: 'triad-builder', runtime: 'codex', handle: 'builder-1' })
+      const builder2 = await engine.addMember({ teamId: team.id, roleId: 'triad-builder', runtime: 'codex', handle: 'builder-2' })
+      const validator = await engine.addMember({ teamId: team.id, roleId: 'triad-validator', runtime: 'codex', handle: 'validator-1' })
+
+      // 4. Upfront contract handoff to @human is ALLOWED without final verification evidence
+      const contractHandoff = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+        requestId: 'triad-contract-1',
+        toHandle: 'human',
+        nextStage: 'contract',
+        createReviewTask: true,
+        summary: 'Upfront contract: add greet() helper with unit tests.',
+      })
+      expect(contractHandoff.ok).toBe(true)
+      const contractTaskId = (contractHandoff.value as { reviewTaskId: string }).reviewTaskId
+      const contractTask = engine.store.getTask(contractTaskId)
+      expect(contractTask?.stage).toBe('contract')
+
+      // Human approves contract -> records `contract_approved` on Shared Blackboard
+      await engine.reviewTask({ teamId: team.id, taskId: contractTaskId, approved: true, reviewerActor: 'human', note: 'Contract LGTM' })
+      const contractSummaries = engine.store.listTeamSummaries(team.id, { kind: 'contract_approved' })
+      expect(contractSummaries.length).toBe(1)
+
+      // 5. Intra-role debate guardrails: Builder -> Builder debate forbidden; Auditor debate > maxDebateRounds forbidden
+      const builderDebate = await engine.executeToolCall(builder1.id, 'tb_handoff', {
+        requestId: 'triad-builder-debate',
+        toHandle: 'builder-2',
+        debateRound: 1,
+        summary: 'Let us debate implementation architecture',
+      })
+      expect(builderDebate.ok).toBe(false)
+      if (!builderDebate.ok) expect(builderDebate.error.code).toBe('triad/builder-debate-forbidden')
+
+      const auditorDebateOk = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+        requestId: 'triad-auditor-debate-1',
+        toHandle: 'auditor-2',
+        debateRound: 2,
+        summary: 'Challenge edge cases in contract',
+      })
+      expect(auditorDebateOk.ok).toBe(true)
+
+      const auditorDebateExceeded = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+        requestId: 'triad-auditor-debate-3',
+        toHandle: 'auditor-2',
+        debateRound: 3,
+        summary: 'One more round',
+      })
+      expect(auditorDebateExceeded.ok).toBe(false)
+      if (!auditorDebateExceeded.ok) expect(auditorDebateExceeded.error.code).toBe('triad/debate-limit-exceeded')
+
+      // 6. Builder commits code in own worktree & hands off to Validator
+      const builderWt = builder1.worktree!.path
+      await writeFile(join(builderWt, 'greet.js'), 'export const greet = name => `Hello, ${name}!`\n', 'utf8')
+      execFileSync('git', ['add', 'greet.js'], { cwd: builderWt, windowsHide: true })
+      execFileSync('git', ['commit', '-m', 'feat: add greet helper'], { cwd: builderWt, windowsHide: true })
+
+      const buildToVal = await engine.executeToolCall(builder1.id, 'tb_handoff', {
+        requestId: 'triad-build-to-val',
+        toHandle: 'validator-1',
+        nextStage: 'validate',
+        createReviewTask: true,
+        artifacts: ['greet.js'],
+        summary: 'Implemented greet helper',
+      })
+      expect(buildToVal.ok).toBe(true)
+      const valTaskId = (buildToVal.value as { reviewTaskId: string }).reviewTaskId
+
+      // 7. Validator CANNOT approve without Host tb_verify_run
+      const valNoVerify = await engine.executeToolCall(validator.id, 'tb_task_update', {
+        requestId: 'triad-val-no-verify',
+        taskId: valTaskId,
+        action: 'approve',
+        checklist: [{ item: 'greet works', status: 'pass' }],
+      })
+      expect(valNoVerify.ok).toBe(false)
+      if (!valNoVerify.ok) expect(valNoVerify.error.code).toBe('triad/verification-required')
+
+      // 8. Validator runs tb_verify_run with nonexistent test file -> rejected
+      const valMissingTest = await engine.executeToolCall(validator.id, 'tb_verify_run', {
+        requestId: 'triad-val-missing-test',
+        taskId: valTaskId,
+        validatorTestFiles: ['tests/nonexistent.spec.js'],
+      })
+      expect(valMissingTest.ok).toBe(false)
+      if (!valMissingTest.ok) expect(valMissingTest.error.code).toBe('verify/missing-test-file')
+
+      // 9. Validator merges Builder's commit, writes real independent test, commits, and runs tb_verify_run
+      const valWt = validator.worktree!.path
+      const valTask = engine.store.getTask(valTaskId)!
+      execFileSync('git', ['merge', '--no-edit', valTask.sourceCommitSha!], { cwd: valWt, windowsHide: true })
+      await mkdir(join(valWt, 'tests'), { recursive: true })
+      await writeFile(join(valWt, 'tests', 'validator-greet.spec.js'), 'console.log("validator test ok")\n', 'utf8')
+      execFileSync('git', ['add', '.'], { cwd: valWt, windowsHide: true })
+      execFileSync('git', ['commit', '-m', 'test: independent validator tests'], { cwd: valWt, windowsHide: true })
+
+      const verifyRes = await engine.executeToolCall(validator.id, 'tb_verify_run', {
+        requestId: 'triad-val-verify-ok',
+        taskId: valTaskId,
+        validatorTestFiles: ['tests/validator-greet.spec.js'],
+      })
+      expect(verifyRes.ok).toBe(true)
+      const verifiedTask = engine.store.getTask(valTaskId)!
+      expect(verifiedTask.verificationEvidence?.allPassed).toBe(true)
+      expect(verifiedTask.verificationEvidence?.commands?.[0]?.exitCode).toBe(0)
+      expect(verifiedTask.verificationEvidence?.commands?.[0]?.outputTail).toContain('verify-ok')
+      expect(verifiedTask.verificationEvidence?.validatorTestFiles).toEqual(['tests/validator-greet.spec.js'])
+      expect(verifiedTask.verificationEvidence?.diffStat?.filesChanged).toBeGreaterThanOrEqual(2)
+
+      // 10. Validator CANNOT approve with a `fail` checklist item
+      const valFailChecklist = await engine.executeToolCall(validator.id, 'tb_task_update', {
+        requestId: 'triad-val-fail-item',
+        taskId: valTaskId,
+        action: 'approve',
+        checklist: [{ item: 'handles empty string', status: 'fail', evidence: 'returned Hello, !' }],
+      })
+      expect(valFailChecklist.ok).toBe(false)
+      if (!valFailChecklist.ok) expect(valFailChecklist.error.code).toBe('triad/checklist-has-failures')
+
+      // 11. Validator approves with passing checklist and hands off to Auditor for final_audit
+      const valApproveOk = await engine.executeToolCall(validator.id, 'tb_task_update', {
+        requestId: 'triad-val-approve-ok',
+        taskId: valTaskId,
+        action: 'approve',
+        checklist: [
+          { item: 'greet(name) returns expected string', status: 'pass', evidence: 'verified via validator-greet.spec.js' },
+          { item: 'host verification commands pass', status: 'pass', evidence: 'exit 0' },
+        ],
+      })
+      expect(valApproveOk.ok).toBe(true)
+
+      const valToAud = await engine.executeToolCall(validator.id, 'tb_handoff', {
+        requestId: 'triad-val-to-aud',
+        toHandle: 'auditor-1',
+        taskId: valTaskId,
+        nextStage: 'final_audit',
+        createReviewTask: true,
+        summary: 'Adversarial validation passed with independent tests.',
+      })
+      expect(valToAud.ok).toBe(true)
+      const finalAuditTaskId = (valToAud.value as { reviewTaskId: string }).reviewTaskId
+      // Evidence was automatically carried forward onto the final_audit task
+      expect(engine.store.getTask(finalAuditTaskId)?.verificationEvidence?.allPassed).toBe(true)
+
+      // 12. Auditor CANNOT submit final_audit to @human without `auditSummary`
+      const audNoSummary = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+        requestId: 'triad-aud-no-summary',
+        toHandle: 'human',
+        taskId: finalAuditTaskId,
+        nextStage: 'final_audit',
+        createReviewTask: true,
+        summary: 'Please accept',
+      })
+      expect(audNoSummary.ok).toBe(false)
+      if (!audNoSummary.ok) expect(audNoSummary.error.code).toBe('triad/audit-summary-required')
+
+      // 13. Auditor submits final_audit to @human with auditSummary + risks -> full evidence propagated + getTaskDiff works
+      const audToHuman = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+        requestId: 'triad-aud-to-human',
+        toHandle: 'human',
+        taskId: finalAuditTaskId,
+        nextStage: 'final_audit',
+        createReviewTask: true,
+        auditSummary: 'Added greet() helper and independent validator regression tests; all Host checks green.',
+        risks: ['No i18n formatting for non-Latin names yet'],
+        summary: 'Final audit passed; ready for human acceptance and merge.',
+      })
+      expect(audToHuman.ok).toBe(true)
+      const humanTaskId = (audToHuman.value as { reviewTaskId: string }).reviewTaskId
+      const humanTask = engine.store.getTask(humanTaskId)!
+      expect(humanTask.verificationEvidence?.allPassed).toBe(true)
+      expect(humanTask.verificationEvidence?.auditSummary).toContain('Added greet() helper')
+      expect(humanTask.verificationEvidence?.risks).toEqual(['No i18n formatting for non-Latin names yet'])
+      expect(humanTask.verificationEvidence?.checklist?.length).toBe(2)
+
+      const diffResult = await engine.getTaskDiff(team.id, humanTaskId)
+      expect(diffResult.diffText).toContain('greet.js')
+      expect(diffResult.diffStat?.filesChanged).toBeGreaterThanOrEqual(2)
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('pushes Shared Blackboard updates automatically on next turn via per-member cursor and live-steers running teammates on breaking posts', async () => {
+    const dataDir = await makeTempDir('tb-bb-data-')
+    const wsDir = await makeTempDir('tb-bb-ws-')
+    await writeFile(join(wsDir, 'README.md'), '# Blackboard Repo\n', 'utf8')
+    execFileSync('git', ['init'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['add', '.'], { cwd: wsDir, windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: wsDir, windowsHide: true })
+
+    const queuePrompts = new Map<string, string[]>()
+    const steerPrompts = new Map<string, string[]>()
+    const memberGates = new Map<string, Array<() => void>>()
+    const sessionQueues = new Map<string, AsyncEventQueue<RuntimeEvent>>()
+
+    const adapter: RuntimeAdapter = {
+      kind: 'codex',
+      async probe() {
+        return { runtime: 'codex', available: true, version: 'fake', authenticated: true, capabilities: [], checkedAt: new Date().toISOString() }
+      },
+      async materialize(req) {
+        return { runtime: 'codex', packHash: req.role.packHash, runtimeDir: req.runtimeDir, configPreview: 'ok', managedWorktreePaths: [], metadata: {} }
+      },
+      async start(req) {
+        const q = new AsyncEventQueue<RuntimeEvent>()
+        sessionQueues.set(req.member.id, q)
+        return { id: `bb-${req.member.id}`, runtime: 'codex', memberId: req.member.id, binding: { runtime: 'codex', threadId: `t-${req.member.id}` }, sessionOrigin: 'fresh' }
+      },
+      async deliver(session, batch, mode) {
+        if (mode === 'steer') {
+          const list = steerPrompts.get(session.memberId) ?? []
+          list.push(batch.prompt)
+          steerPrompts.set(session.memberId, list)
+          return { accepted: true, mode: 'steer' }
+        }
+        const list = queuePrompts.get(session.memberId) ?? []
+        list.push(batch.prompt)
+        queuePrompts.set(session.memberId, list)
+        const gate = new Promise<void>(res => {
+          const arr = memberGates.get(session.memberId) ?? []
+          arr.push(res)
+          memberGates.set(session.memberId, arr)
+        })
+        void gate.then(() => {
+          sessionQueues.get(session.memberId)?.push({ type: 'message.final', text: 'Done.' })
+        })
+        return { accepted: true, mode: 'queue' }
+      },
+      events(session) {
+        return sessionQueues.get(session.memberId)!
+      },
+      async cancel() {},
+      async dispose(session) {
+        sessionQueues.get(session.memberId)?.close()
+      },
+      snapshot(session) {
+        return { state: 'idle', binding: session.binding }
+      },
+    }
+
+    const waitCount = async (map: Map<string, string[]>, memberId: string, expected: number) => {
+      for (let i = 0; i < 80; i++) {
+        if ((map.get(memberId)?.length ?? 0) >= expected) return
+        await new Promise(r => setTimeout(r, 25))
+      }
+      throw new Error(`Timed out waiting for ${expected} prompts for ${memberId}`)
+    }
+
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      adapters: { dsh: adapter, codex: adapter, antigravity: adapter },
+    })
+
+    await engine.start()
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-bb', name: 'Blackboard Team', workspacePath: wsDir })
+      const mA = await engine.addMember({ teamId: team.id, roleId: 'triad-builder', runtime: 'codex', handle: 'builder-a' })
+      const mB = await engine.addMember({ teamId: team.id, roleId: 'triad-validator', runtime: 'codex', handle: 'validator-b' })
+      const mC = await engine.addMember({ teamId: team.id, roleId: 'triad-auditor', runtime: 'codex', handle: 'auditor-c' })
+
+      // 1. Human updates PROJECT.md -> auto-recorded into Shared Blackboard
+      await engine.saveProjectSpec(team.id, '# Updated Project Spec\n- All APIs must return JSON\n')
+
+      // 2. Wake mB (validator-b) -> receives project_spec_updated in SharedBlackboardUpdates
+      await engine.postHumanMessage({ teamId: team.id, body: '@validator-b start validation' })
+      await waitCount(queuePrompts, mB.id, 1)
+      expect(queuePrompts.get(mB.id)![0]!).toContain('SharedBlackboardUpdates')
+      expect(queuePrompts.get(mB.id)![0]!).toContain('project_spec_updated')
+
+      // 3. While mB is STILL running (mC is idle), mA posts a BREAKING blackboard update
+      const bbRes = await engine.executeToolCall(mA.id, 'tb_blackboard_post', {
+        requestId: 'bb-breaking-1',
+        topic: 'API /orders payload changed',
+        summary: 'Renamed totalAmount -> totalCents (integer)',
+        breaking: true,
+        artifacts: ['src/orders.ts'],
+      })
+      expect(bbRes.ok).toBe(true)
+      if (!bbRes.ok) throw new Error('expected ok')
+      expect((bbRes.value as { steeredHandles: string[] }).steeredHandles).toEqual(['validator-b'])
+
+      // Running member mB received immediate live steer alert!
+      expect(steerPrompts.get(mB.id)?.length).toBe(1)
+      expect(steerPrompts.get(mB.id)![0]!).toContain('BREAKING Shared Blackboard Update')
+      expect(steerPrompts.get(mB.id)![0]!).toContain('totalCents')
+
+      // Finish mB's run
+      memberGates.get(mB.id)![0]!()
+      await new Promise(r => setTimeout(r, 60))
+
+      // 4. Wake idle member mC -> receives BOTH project_spec_updated AND the breaking note on its turn
+      await engine.postHumanMessage({ teamId: team.id, body: '@auditor-c check updates' })
+      await waitCount(queuePrompts, mC.id, 1)
+      expect(queuePrompts.get(mC.id)![0]!).toContain('SharedBlackboardUpdates')
+      expect(queuePrompts.get(mC.id)![0]!).toContain('API /orders payload changed')
+      memberGates.get(mC.id)![0]!()
+      await new Promise(r => setTimeout(r, 60))
+
+      // 5. Wake mC a second time with NO new blackboard events -> cursor prevents duplicate injection!
+      await engine.postHumanMessage({ teamId: team.id, body: '@auditor-c second turn' })
+      await waitCount(queuePrompts, mC.id, 2)
+      expect(queuePrompts.get(mC.id)![1]!).not.toContain('SharedBlackboardUpdates')
+      memberGates.get(mC.id)![1]!()
+
+      // 6. Wake author mA -> NEVER receives its own blackboard post (only human's project_spec_updated)
+      await engine.postHumanMessage({ teamId: team.id, body: '@builder-a check turn' })
+      await waitCount(queuePrompts, mA.id, 1)
+      expect(queuePrompts.get(mA.id)![0]!).toContain('project_spec_updated')
+      expect(queuePrompts.get(mA.id)![0]!).not.toContain('API /orders payload changed')
+      memberGates.get(mA.id)![0]!()
+      await new Promise(r => setTimeout(r, 60))
+    } finally {
+      await engine.stop()
+    }
+  })
 })

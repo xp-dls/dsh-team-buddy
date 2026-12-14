@@ -13,6 +13,7 @@ export const roleYamlSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().min(1).max(1000),
   charter: z.string().min(1).default('./AGENTS.md'),
+  triadTrack: z.enum(['auditor', 'builder', 'validator']).optional(),
   runtime: z.object({
     default: runtimeKindSchema.default('dsh'),
     allowed: z.array(runtimeKindSchema).min(1).default(['dsh', 'codex', 'antigravity']),

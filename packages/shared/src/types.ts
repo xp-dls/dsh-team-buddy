@@ -5,6 +5,7 @@ import type { RuntimeError } from './errors.js'
 export type RuntimeKind = 'dsh' | 'codex' | 'antigravity'
 export type RoleScope = 'global' | 'project'
 export type MemberScope = 'global' | 'project'
+export type TriadTrack = 'auditor' | 'builder' | 'validator'
 export type WorkspaceMode = 'worktree' | 'shared' | 'readonly'
 export type FsCapability = 'none' | 'read' | 'write'
 export type ShellCapability = 'none' | 'readonly' | 'full'
@@ -61,6 +62,7 @@ export interface RoleYamlConfig {
   readonly name: string
   readonly description: string
   readonly charter: string
+  readonly triadTrack?: TriadTrack
   readonly runtime: {
     readonly default: RuntimeKind
     readonly allowed: readonly RuntimeKind[]
@@ -196,7 +198,7 @@ export interface Message {
 
 export type TaskKind = 'work' | 'review_merge'
 
-export type BuiltinWorkflowTemplateId = 'freeform' | 'software-delivery' | 'parallel-research' | 'custom'
+export type BuiltinWorkflowTemplateId = 'freeform' | 'software-delivery' | 'parallel-research' | 'triad-contract' | 'custom'
 
 /** Built-in template id or a globally saved custom template slug. */
 export type WorkflowTemplateId = string
@@ -212,6 +214,56 @@ export interface WorkflowTemplateRecord {
   readonly defaultHumanGateMode?: HumanGateMode
   readonly defaultHumanGateDescription?: string
   readonly updatedAt: string
+}
+
+export interface VerificationCommandResult {
+  readonly command: string
+  readonly exitCode: number
+  readonly passed: boolean
+  readonly durationMs: number
+  readonly outputTail: string
+}
+
+export interface GitDiffStatFile {
+  readonly path: string
+  readonly insertions: number
+  readonly deletions: number
+}
+
+export interface GitDiffStatSummary {
+  readonly filesChanged: number
+  readonly insertions: number
+  readonly deletions: number
+  readonly files: readonly GitDiffStatFile[]
+}
+
+export interface AcceptanceChecklistItem {
+  readonly item: string
+  readonly status: 'pass' | 'warn' | 'fail'
+  readonly evidence?: string
+}
+
+export interface VerificationEvidence {
+  readonly verifiedAt?: string
+  readonly verifiedBy?: string
+  readonly verifiedByHandle?: string
+  readonly commitSha?: string
+  readonly allPassed?: boolean
+  readonly commands?: readonly VerificationCommandResult[]
+  readonly diffStat?: GitDiffStatSummary
+  readonly validatorTestFiles?: readonly string[]
+  readonly checklist?: readonly AcceptanceChecklistItem[]
+  readonly auditSummary?: string
+  readonly risks?: readonly string[]
+}
+
+export interface TaskDiffResult {
+  readonly taskId: string
+  readonly baseRef?: string
+  readonly targetRef?: string
+  readonly diffStat?: GitDiffStatSummary
+  readonly diffText: string
+  readonly truncated: boolean
 }
 
 export interface Task {
@@ -236,6 +288,7 @@ export interface Task {
   readonly mergeCommitSha?: string
   readonly reviewNote?: string
   readonly rejectionCount?: number
+  readonly verificationEvidence?: VerificationEvidence
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -354,9 +407,13 @@ export type TeamSummaryKind =
   | 'task_handoff'
   | 'task_completed'
   | 'approval_decided'
+  | 'project_spec_updated'
+  | 'contract_approved'
+  | 'shared_blackboard'
 
 export interface TeamSummaryEntry {
   readonly id: string
+  readonly seq?: number
   readonly teamId: string
   readonly kind: TeamSummaryKind
   readonly actor: string
@@ -368,6 +425,7 @@ export interface TeamSummaryEntry {
   readonly artifacts?: readonly string[]
   readonly branch?: string
   readonly commitSha?: string
+  readonly breaking?: boolean
   readonly createdAt: string
 }
 
@@ -388,6 +446,9 @@ export interface TeamSettings {
   readonly maxAutoHandoffHops: number
   readonly maxTaskRejections: number
   readonly workflowContent: string
+  readonly verificationCommands: readonly string[]
+  readonly requireValidatorTests: boolean
+  readonly maxDebateRounds: number
 }
 
 export interface RuntimeProbeResult {

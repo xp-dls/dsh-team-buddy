@@ -24,6 +24,8 @@ export const TB_TOOL_NAMES = Object.freeze([
   'tb_memory_write',
   'tb_team_summary',
   'tb_queue_claim',
+  'tb_verify_run',
+  'tb_blackboard_post',
 ] as const)
 
 export type TbToolName = (typeof TB_TOOL_NAMES)[number]
@@ -83,6 +85,9 @@ export const DEFAULT_TEAM_SETTINGS = Object.freeze({
   maxAutoHandoffHops: 8,
   maxTaskRejections: 3,
   workflowContent: '',
+  verificationCommands: [] as readonly string[],
+  requireValidatorTests: false,
+  maxDebateRounds: 2,
 })
 
 export const VALID_MEMBER_TRANSITIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({
