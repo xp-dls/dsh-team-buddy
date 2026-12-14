@@ -6,10 +6,12 @@ import { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 import { TeamBuddySidebar } from './TeamBuddySidebar.js'
 import { StreamPage } from './pages/StreamPage.js'
 import { TeamManagementPage } from './pages/TeamManagementPage.js'
+import { WorkflowPage, formatWorkflowTemplateLabel } from './pages/WorkflowPage.js'
 import { RunsPage } from './pages/RunsPage.js'
 import { TasksPage } from './pages/TasksPage.js'
 import { ApprovalsPage } from './pages/ApprovalsPage.js'
 import { SettingsPage } from './pages/SettingsPage.js'
+import { CLIENT_BUILTIN_WORKFLOW_RECORDS } from './workflow-presets.js'
 import styles from './styles.module.css'
 
 export interface TeamBuddyAppProps {
@@ -43,7 +45,6 @@ export function TeamBuddyApp(props: TeamBuddyAppProps): React.ReactElement {
 function TeamBuddyAppInner({
   api,
   initialTeamId,
-  activeWorkspace,
   availableWorkspaces,
   navigation: providedNav,
   dataStore: providedStore,
@@ -73,16 +74,29 @@ function TeamBuddyAppInner({
 
   const [selectedWsId, setSelectedWsId] = useState<string>('')
   const [initNameEdited, setInitNameEdited] = useState(false)
-  const [initName, setInitName] = useState(activeWorkspace?.name || t('defaultTeamName'))
-  const [initPath, setInitPath] = useState(activeWorkspace?.path ?? '')
+  const [initName, setInitName] = useState(t('defaultTeamName'))
+  const [initPath, setInitPath] = useState('')
+  const [initWorkflowTemplate, setInitWorkflowTemplate] = useState('freeform')
+  const [pickingFolder, setPickingFolder] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [creatingProject, setCreatingProject] = useState(false)
 
   useEffect(() => {
-    if (!initNameEdited && !activeWorkspace?.name && !selectedWsId) {
+    if (!initNameEdited && !selectedWsId && !initPath) {
       setInitName(t('defaultTeamName'))
     }
-  }, [activeWorkspace?.name, initNameEdited, selectedWsId, t])
+  }, [initNameEdited, initPath, selectedWsId, t])
+
+  useEffect(() => {
+    if (nav.showNewProjectModal) {
+      setSelectedWsId('')
+      setInitName(t('defaultTeamName'))
+      setInitNameEdited(false)
+      setInitPath('')
+      setInitWorkflowTemplate('freeform')
+      setFormError(null)
+    }
+  }, [nav.showNewProjectModal, t])
 
   useEffect(() => {
     void localStore.refreshAll()
@@ -94,6 +108,12 @@ function TeamBuddyAppInner({
 
   const activeTeamId = nav.activeTeamId || initialTeamId || data.teams[0]?.id || ''
   const activeSnapshot = data.snapshots[activeTeamId] ?? allSnapshots[0]
+  const availableWorkflowTemplates =
+    data.workflowTemplates.length > 0
+      ? data.workflowTemplates
+      : activeSnapshot?.workflowTemplates && activeSnapshot.workflowTemplates.length > 0
+        ? activeSnapshot.workflowTemplates
+        : CLIENT_BUILTIN_WORKFLOW_RECORDS
 
   useEffect(() => {
     if (!nav.activeTeamId && activeSnapshot) {
@@ -118,6 +138,31 @@ function TeamBuddyAppInner({
     }
   }
 
+  const handlePickDirectory = async () => {
+    if (pickingFolder) return
+    if (typeof api.pickDirectory !== 'function') {
+      setFormError(t('workspacePathPickerUnsupported'))
+      return
+    }
+    setPickingFolder(true)
+    setFormError(null)
+    try {
+      const chosen = await api.pickDirectory()
+      if (chosen && chosen.trim()) {
+        const trimmed = chosen.trim()
+        setInitPath(trimmed)
+        if (!initNameEdited) {
+          const folderName = trimmed.split(/[\\/]/).filter(Boolean).pop()
+          if (folderName) setInitName(folderName)
+        }
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPickingFolder(false)
+    }
+  }
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!initName.trim() || !initPath.trim()) return
@@ -128,12 +173,14 @@ function TeamBuddyAppInner({
         workspaceId: selectedWsId || `ws-${Date.now()}`,
         name: initName.trim(),
         workspacePath: initPath.trim(),
+        workflowTemplate: initWorkflowTemplate || 'freeform',
       })
       await localStore.refreshAll()
       localNav.setShowNewProjectModal(false)
       setInitName(t('defaultTeamName'))
       setInitNameEdited(false)
       setInitPath('')
+      setInitWorkflowTemplate('freeform')
       setSelectedWsId('')
       const createdSnap = localStore.getSnapshot().snapshots[created.id]
       const mainThread = createdSnap?.threads.find(th => th.kind === 'main') ?? createdSnap?.threads[0]
@@ -164,18 +211,27 @@ function TeamBuddyAppInner({
 
         {availableWorkspaces && availableWorkspaces.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            <label className={styles.muted}>{t('newProjectPickWorkspace')}</label>
+            <label className={styles.muted} htmlFor="tb-init-workspace-select">
+              {t('newProjectPickWorkspace')}
+            </label>
             <select
+              id="tb-init-workspace-select"
+              aria-label={t('newProjectPickWorkspace')}
               className={styles.select}
               value={selectedWsId}
               onChange={e => {
                 const wsId = e.target.value
                 setSelectedWsId(wsId)
+                setFormError(null)
                 const ws = availableWorkspaces.find(w => w.id === wsId)
                 if (ws) {
                   setInitName(ws.name)
                   setInitNameEdited(true)
                   setInitPath(ws.path)
+                } else {
+                  setInitPath('')
+                  setInitName(t('defaultTeamName'))
+                  setInitNameEdited(false)
                 }
               }}
             >
@@ -190,8 +246,11 @@ function TeamBuddyAppInner({
         )}
 
         <div style={{ marginBottom: 10 }}>
-          <label className={styles.muted}>{t('teamNameLabel')}</label>
+          <label className={styles.muted} htmlFor="tb-init-team-name">
+            {t('teamNameLabel')}
+          </label>
           <input
+            id="tb-init-team-name"
             className={styles.input}
             value={initName}
             onChange={e => {
@@ -201,14 +260,55 @@ function TeamBuddyAppInner({
           />
         </div>
         <div style={{ marginBottom: 12 }}>
-          <label className={styles.muted}>{t('workspacePathLabel')}</label>
-          <input
-            className={styles.input}
-            value={initPath}
-            onChange={e => setInitPath(e.target.value)}
-            placeholder={t('workspacePathPlaceholder')}
-          />
+          <label className={styles.muted} htmlFor="tb-init-workspace-path">
+            {t('workspacePathLabel')}
+          </label>
+          {selectedWsId === '' ? (
+            <button
+              id="tb-init-workspace-path"
+              type="button"
+              aria-label={t('workspacePathLabel')}
+              className={styles.tbFolderPickerBtn}
+              disabled={pickingFolder || creatingProject}
+              onClick={() => void handlePickDirectory()}
+            >
+              <span aria-hidden="true">📁</span>
+              <span
+                className={`${styles.tbFolderPickerText} ${!initPath ? styles.tbFolderPickerPlaceholder : styles.mono}`}
+              >
+                {pickingFolder ? t('workspacePathPickingBtn') : initPath || t('workspacePathPickBtn')}
+              </span>
+            </button>
+          ) : (
+            <input
+              id="tb-init-workspace-path"
+              className={`${styles.input} ${styles.mono}`}
+              value={initPath}
+              readOnly
+            />
+          )}
         </div>
+        <div style={{ marginBottom: 12 }}>
+          <label className={styles.muted} htmlFor="tb-init-workflow-template">
+            {t('newProjectWorkflowLabel')}
+          </label>
+          <select
+            id="tb-init-workflow-template"
+            aria-label={t('newProjectWorkflowLabel')}
+            className={styles.select}
+            style={{ marginTop: 4 }}
+            value={initWorkflowTemplate}
+            onChange={e => setInitWorkflowTemplate(e.target.value)}
+          >
+            {availableWorkflowTemplates.map(tpl => (
+              <option key={tpl.id} value={tpl.id}>
+                {formatWorkflowTemplateLabel(t, tpl)}
+                {!tpl.builtin ? ` (${t('workflowCustomGlobalBadge')})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className={styles.row}>
           <button
             type="submit"
@@ -281,6 +381,20 @@ function TeamBuddyAppInner({
             onSelectSubTab={subTab => localNav.selectManagementTab(subTab)}
             onOpenNewProject={() => localNav.setShowNewProjectModal(true)}
             onRefresh={teamId => localStore.refreshTeam(teamId)}
+          />
+        )}
+
+        {nav.page === 'workflow' && (
+          <WorkflowPage
+            teams={data.teams}
+            snapshot={activeSnapshot}
+            subTab={nav.specTab}
+            globalTemplates={availableWorkflowTemplates}
+            api={api}
+            onSelectTeam={teamId => localNav.selectProject(teamId)}
+            onSelectSubTab={subTab => localNav.selectSpecTab(subTab)}
+            onRefresh={teamId => localStore.refreshTeam(teamId)}
+            onRefreshAll={() => localStore.refreshAll()}
           />
         )}
 

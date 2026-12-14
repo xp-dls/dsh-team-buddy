@@ -18,6 +18,7 @@ import {
   type Approval,
   type ChangeNotification,
   type HealthSnapshot,
+  type HumanGateMode,
   type LoadedRolePack,
   type MaterializationPreview,
   type Member,
@@ -34,6 +35,7 @@ import {
   type TeamSnapshot,
   type Thread,
   type ThreadKind,
+  type WorkflowTemplateRecord,
   type WorkspaceMode,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { DshRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
@@ -52,6 +54,8 @@ export * from './storage.js'
 export * from './rolepack-store.js'
 export * from './worktree-manager.js'
 export * from './prompt-assembler.js'
+export * from './project-spec.js'
+export * from './workflow-templates.js'
 export * from './bridge-server.js'
 export * from './service.js'
 
@@ -135,8 +139,23 @@ export class TeamBuddyHostService extends TypertRemoteService {
   }
 
   @Remote('initTeam')
-  async initTeam(req: { workspaceId: string; name: string; workspacePath: string; requestId?: string }): Promise<Team> {
+  async initTeam(req: {
+    workspaceId: string
+    name: string
+    workspacePath: string
+    workflowTemplate?: string
+    humanGateMode?: HumanGateMode
+    humanGateDescription?: string
+    workflowContent?: string
+    requestId?: string
+  }): Promise<Team> {
     return this.engine.initTeam(req)
+  }
+
+  @Remote('removeTeam')
+  async removeTeam(req: { teamId: string; requestId?: string }): Promise<{ ok: true }> {
+    await this.engine.removeTeam(req)
+    return { ok: true }
   }
 
   @Remote('snapshot')
@@ -324,9 +343,15 @@ export class TeamBuddyHostService extends TypertRemoteService {
     taskId: string
     approved: boolean
     note?: string
+    mergeToMain?: boolean
     requestId?: string
   }): Promise<Task> {
     return this.engine.reviewTask({ ...req, reviewerActor: 'human' })
+  }
+
+  @Remote('mergeTaskToMain')
+  async mergeTaskToMain(req: { teamId: string; taskId: string; requestId?: string }): Promise<Task> {
+    return this.engine.mergeTaskToMain(req)
   }
 
   @Remote('saveRolePack')
@@ -402,6 +427,39 @@ export class TeamBuddyHostService extends TypertRemoteService {
   @Remote('updateSettings')
   async updateSettings(req: { teamId: string; settings: Partial<TeamSettings> }): Promise<TeamSettings> {
     return this.engine.updateSettings(req.teamId, req.settings)
+  }
+
+  @Remote('listWorkflowTemplates')
+  async listWorkflowTemplates(): Promise<WorkflowTemplateRecord[]> {
+    return this.engine.listWorkflowTemplates()
+  }
+
+  @Remote('saveWorkflowTemplate')
+  async saveWorkflowTemplate(req: {
+    id?: string
+    name: string
+    description?: string
+    content: string
+    defaultHumanGateMode?: HumanGateMode
+    defaultHumanGateDescription?: string
+  }): Promise<WorkflowTemplateRecord> {
+    return this.engine.saveWorkflowTemplate(req)
+  }
+
+  @Remote('deleteWorkflowTemplate')
+  async deleteWorkflowTemplate(req: { templateId: string }): Promise<{ ok: true }> {
+    await this.engine.deleteWorkflowTemplate(req.templateId)
+    return { ok: true }
+  }
+
+  @Remote('saveProjectSpec')
+  async saveProjectSpec(req: { teamId: string; content: string }): Promise<{ readonly content: string }> {
+    return this.engine.saveProjectSpec(req.teamId, req.content)
+  }
+
+  @Remote('scanProjectSpec')
+  async scanProjectSpec(req: { teamId: string; persist?: boolean }) {
+    return this.engine.scanProjectSpec(req.teamId, req.persist === true)
   }
 
   @Remote('probeHealth')

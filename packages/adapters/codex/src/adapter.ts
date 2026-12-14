@@ -5,16 +5,21 @@
  */
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   classifyRuntimeError,
+  memberDirName,
+  sanitizePathSegment,
+  type DiscoveredSkill,
   type MemberState,
   type RuntimeEvent,
   type RuntimeProbeResult,
   type RuntimeRef,
+  type SessionOrigin,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import {
   AsyncEventQueue,
@@ -37,12 +42,188 @@ import type {
 } from './protocol.js'
 
 const execFileAsync = promisify(execFile)
+const CODEX_PROBE_TIMEOUT_MS = 20_000
+
+export interface CodexResolvedExecutable {
+  readonly command: string
+  readonly useShell: boolean
+  readonly resolvedNative: boolean
+}
+
+export interface ResolveCodexExecutableOptions {
+  readonly platform?: NodeJS.Platform
+  readonly arch?: string
+  readonly env?: NodeJS.ProcessEnv
+  readonly fileExists?: (filePath: string) => boolean
+}
+
+function getEnvInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (env[key] !== undefined) return env[key]
+  const lower = key.toLowerCase()
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower) return v
+  }
+  return undefined
+}
+
+/**
+ * On Windows, npm installs `@openai/codex` as `codex.cmd` -> `node` -> `codex.js` -> `codex.exe`.
+ * Inside Electron hosts (such as DSH Desktop), `PATH` may prepend a `node.cmd` wrapper that
+ * re-launches the Electron executable with `ELECTRON_RUN_AS_NODE=1`, creating a 5-process chain
+ * that frequently exceeds probe timeouts on cold start.
+ *
+ * When possible, resolve the underlying native `codex.exe` directly and spawn it without a shell.
+ */
+export function resolveCodexExecutable(
+  executable: string,
+  options: ResolveCodexExecutableOptions = {},
+): CodexResolvedExecutable {
+  const platform = options.platform ?? process.platform
+  if (platform !== 'win32') {
+    return { command: executable, useShell: false, resolvedNative: false }
+  }
+
+  const fileExists = options.fileExists ?? existsSync
+  const trimmed = executable.trim()
+  const lower = trimmed.toLowerCase()
+
+  if (lower.endsWith('.exe')) {
+    return { command: trimmed, useShell: false, resolvedNative: true }
+  }
+
+  const arch = options.arch ?? process.arch
+  const env = options.env ?? process.env
+  const pkg = arch === 'arm64' ? '@openai/codex-win32-arm64' : '@openai/codex-win32-x64'
+  const triple = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+
+  const hasSeparator = trimmed.includes('\\') || trimmed.includes('/')
+  const isDefaultOrCmd =
+    lower === 'codex' || lower === 'codex.cmd' || (hasSeparator && basename(lower) === 'codex.cmd')
+
+  if (isDefaultOrCmd) {
+    const candidateDirs: string[] = []
+    const seenDirs = new Set<string>()
+    const addDir = (dir: string | undefined): void => {
+      if (!dir) return
+      const clean = dir.trim().replace(/^"+|"+$/g, '')
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (seenDirs.has(key)) return
+      seenDirs.add(key)
+      candidateDirs.push(clean)
+    }
+
+    if (hasSeparator) {
+      addDir(dirname(trimmed))
+    } else {
+      const pathValue = getEnvInsensitive(env, 'PATH') ?? ''
+      for (const entry of pathValue.split(';')) {
+        addDir(entry)
+      }
+      const appData = getEnvInsensitive(env, 'APPDATA')
+      if (appData) {
+        addDir(join(appData, 'npm'))
+      }
+    }
+
+    // 1. Direct native `codex.exe` on PATH (e.g. winget / scoop / cargo install)
+    if (!hasSeparator) {
+      for (const dir of candidateDirs) {
+        const directExe = join(dir, 'codex.exe')
+        if (fileExists(directExe)) {
+          return { command: directExe, useShell: false, resolvedNative: true }
+        }
+      }
+    }
+
+    // 2. Native `codex.exe` bundled inside `@openai/codex` optional platform package next to `codex.cmd`
+    const relativeBinaryPaths = [
+      ['node_modules', '@openai', 'codex', 'node_modules', ...pkg.split('/'), 'vendor', triple, 'bin', 'codex.exe'],
+      ['node_modules', ...pkg.split('/'), 'vendor', triple, 'bin', 'codex.exe'],
+      ['node_modules', '@openai', 'codex', 'vendor', triple, 'bin', 'codex.exe'],
+      ['node_modules', '@openai', 'codex', 'node_modules', ...pkg.split('/'), 'vendor', triple, 'codex', 'codex.exe'],
+      ['node_modules', ...pkg.split('/'), 'vendor', triple, 'codex', 'codex.exe'],
+    ]
+
+    for (const dir of candidateDirs) {
+      if (!hasSeparator && !fileExists(join(dir, 'codex.cmd'))) {
+        continue
+      }
+      for (const rel of relativeBinaryPaths) {
+        const candidate = join(dir, ...rel)
+        if (fileExists(candidate)) {
+          return { command: candidate, useShell: false, resolvedNative: true }
+        }
+      }
+    }
+  }
+
+  return { command: trimmed, useShell: true, resolvedNative: false }
+}
+
+export function formatCodexProbeError(error: unknown, timeoutMs: number): string {
+  if (!(error instanceof Error)) return String(error)
+  const err = error as Error & {
+    killed?: boolean
+    signal?: string | null
+    code?: string | number | null
+    stderr?: string
+  }
+  const parts: string[] = []
+  if (err.killed && (err.signal === 'SIGTERM' || err.signal === 'SIGKILL')) {
+    parts.push(`timed out after ${timeoutMs}ms (${err.signal})`)
+  }
+  const msg = err.message.trim()
+  if (msg) {
+    parts.push(msg)
+  }
+  const stderr = typeof err.stderr === 'string' ? err.stderr.trim() : ''
+  if (stderr && !msg.includes(stderr)) {
+    parts.push(stderr)
+  }
+  if (err.code !== undefined && err.code !== null && !msg.includes(String(err.code))) {
+    parts.push(`code=${String(err.code)}`)
+  }
+  return parts.join('; ') || 'unknown error'
+}
 
 export interface CodexAdapterOptions {
   readonly executable?: string
   readonly backend?: 'app-server' | 'oar'
   readonly useCliOverrides?: boolean
+  readonly materializeRoleSkillsIntoWorktree?: boolean
   readonly graceShutdownMs?: number
+}
+
+function safeCodexSkillSlug(skill: DiscoveredSkill): string {
+  const dirBase = basename(skill.skillDir)
+  try {
+    return sanitizePathSegment(dirBase)
+  } catch {
+    try {
+      return sanitizePathSegment(skill.name)
+    } catch {
+      return `skill-${createHash('sha256').update(skill.skillDir).digest('hex').slice(0, 10)}`
+    }
+  }
+}
+
+function buildCodexSkillInstructions(
+  stableInstructions: string,
+  roleSkills: readonly { readonly skill: DiscoveredSkill; readonly materializedSkillFile: string }[],
+): string {
+  if (roleSkills.length === 0) return stableInstructions
+  const lines = [
+    stableInstructions.trim(),
+    '',
+    '# Role-Specific Skills',
+    'The following role-specific skills are installed for this member. Read their `SKILL.md` instructions when relevant:',
+    ...roleSkills.map(
+      ({ skill, materializedSkillFile }) =>
+        `- \`${skill.name}\`${skill.description ? `: ${skill.description}` : ''} (${materializedSkillFile})`,
+    ),
+  ]
+  return lines.join('\n')
 }
 
 interface PendingRpc {
@@ -57,6 +238,7 @@ interface CodexLiveSession extends RuntimeSession {
   nextRpcId: number
   state: MemberState
   binding?: RuntimeRef
+  sessionOrigin: SessionOrigin
   activeRunId?: string
   activeTurnId?: string
   finalAnswerCandidate?: string
@@ -68,8 +250,11 @@ interface CodexLiveSession extends RuntimeSession {
 }
 
 function spawnCodexProcess(executable: string, args: readonly string[], cwd: string): ChildProcess {
-  if (process.platform === 'win32') {
-    const quoted = [executable, ...args].map(a => (/\s|"/.test(a) ? `"${a.replaceAll('"', '\\"')}"` : a)).join(' ')
+  const resolved = resolveCodexExecutable(executable)
+  if (resolved.useShell && process.platform === 'win32') {
+    const quoted = [resolved.command, ...args]
+      .map(a => (/\s|"/.test(a) ? `"${a.replaceAll('"', '\\"')}"` : a))
+      .join(' ')
     return spawn(quoted, {
       cwd,
       shell: true,
@@ -78,8 +263,9 @@ function spawnCodexProcess(executable: string, args: readonly string[], cwd: str
       env: { ...process.env },
     })
   }
-  return spawn(executable, [...args], {
+  return spawn(resolved.command, [...args], {
     cwd,
+    windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env },
   })
@@ -123,23 +309,26 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
   private readonly executable: string
   private readonly backend: 'app-server' | 'oar'
   private readonly useCliOverrides: boolean
+  private readonly materializeRoleSkillsIntoWorktree: boolean
   private readonly graceShutdownMs: number
 
   constructor(options: CodexAdapterOptions = {}) {
     this.executable = options.executable ?? 'codex'
     this.backend = options.backend ?? 'app-server'
     this.useCliOverrides = options.useCliOverrides ?? true
+    this.materializeRoleSkillsIntoWorktree = options.materializeRoleSkillsIntoWorktree ?? true
     this.graceShutdownMs = options.graceShutdownMs ?? 3_000
   }
 
   async probe(profile?: RuntimeProfile): Promise<RuntimeProbeResult> {
     const exe = profile?.executable ?? this.executable
+    const resolved = resolveCodexExecutable(exe)
     const checkedAt = new Date().toISOString()
     try {
-      const { stdout } = await execFileAsync(exe, ['--version'], {
-        shell: process.platform === 'win32',
+      const { stdout } = await execFileAsync(resolved.command, ['--version'], {
+        shell: resolved.useShell,
         windowsHide: true,
-        timeout: 8_000,
+        timeout: CODEX_PROBE_TIMEOUT_MS,
       })
       const version = stdout.trim()
       return {
@@ -147,7 +336,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
         available: true,
         version,
         authenticated: true,
-        executable: exe,
+        executable: resolved.command,
         mode: this.backend,
         capabilities: ['persistent-thread', 'thread-resume', 'turn-steer', 'cli-config-override', 'mcp-stdio'],
         checkedAt,
@@ -156,10 +345,10 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       return {
         runtime: 'codex',
         available: false,
-        executable: exe,
+        executable: resolved.command,
         mode: this.backend,
         capabilities: [],
-        guidance: `Codex CLI ("${exe}") unavailable: ${error instanceof Error ? error.message : String(error)}. Install @openai/codex and run "codex login".`,
+        guidance: `Codex CLI ("${exe}") unavailable: ${formatCodexProbeError(error, CODEX_PROBE_TIMEOUT_MS)}. Install @openai/codex and run "codex login".`,
         checkedAt,
       }
     }
@@ -169,6 +358,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const codexDir = join(req.runtimeDir, 'codex')
     await mkdir(codexDir, { recursive: true })
 
+    const safeMember = memberDirName(req.member.id)
     const sandbox: CodexSandboxMode =
       req.role.config.runtime.options?.codex?.sandbox ??
       (req.role.config.capabilities.fs === 'write' ? 'workspace-write' : 'read-only')
@@ -177,6 +367,66 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const mcpServers = buildCodexMcpServersMap(req.role.mcp, req.bridge)
     const cliOverrides = buildCodexCliOverrides(mcpServers)
 
+    // Materialize role-specific skills into `<worktree>/.agents/skills/tb-<member>-<skill>/`
+    // so Codex CLI natively discovers them while `.git/info/exclude` keeps git completely clean.
+    const roleOnlySkills = req.role.skills.filter(s => s.source !== 'workspace')
+    const managedWorktreePaths: string[] = []
+    const materializedSkillRefs: Array<{ readonly skill: DiscoveredSkill; readonly materializedSkillFile: string }> = []
+
+    if (this.materializeRoleSkillsIntoWorktree && roleOnlySkills.length > 0) {
+      const skillsTargetRoot = join(req.worktreePath, '.agents', 'skills')
+      await mkdir(skillsTargetRoot, { recursive: true })
+      const memberPrefix = `tb-${safeMember}-`
+      const activeTargetNames = new Set<string>()
+
+      for (const skill of roleOnlySkills) {
+        const targetName = `${memberPrefix}${safeCodexSkillSlug(skill)}`
+        activeTargetNames.add(targetName)
+        const destDir = join(skillsTargetRoot, targetName)
+        await rm(destDir, { recursive: true, force: true })
+        await cp(skill.skillDir, destDir, { recursive: true, force: true })
+        managedWorktreePaths.push(`.agents/skills/${targetName}/`)
+        materializedSkillRefs.push({
+          skill,
+          materializedSkillFile: join(destDir, 'SKILL.md'),
+        })
+      }
+
+      // Clean up any stale managed skill folders left over from previous role versions for this member.
+      try {
+        const existingEntries = await readdir(skillsTargetRoot, { withFileTypes: true })
+        for (const entry of existingEntries) {
+          if (entry.isDirectory() && entry.name.startsWith(memberPrefix) && !activeTargetNames.has(entry.name)) {
+            await rm(join(skillsTargetRoot, entry.name), { recursive: true, force: true })
+          }
+        }
+      } catch {
+        // non-fatal cleanup
+      }
+    } else if (this.materializeRoleSkillsIntoWorktree) {
+      // Role currently has zero role-specific skills: clean up any previously materialized ones for this member.
+      const skillsTargetRoot = join(req.worktreePath, '.agents', 'skills')
+      try {
+        if ((await stat(skillsTargetRoot)).isDirectory()) {
+          const memberPrefix = `tb-${safeMember}-`
+          const existingEntries = await readdir(skillsTargetRoot, { withFileTypes: true })
+          for (const entry of existingEntries) {
+            if (entry.isDirectory() && entry.name.startsWith(memberPrefix)) {
+              await rm(join(skillsTargetRoot, entry.name), { recursive: true, force: true })
+            }
+          }
+        }
+      } catch {
+        // ignore if `.agents/skills` does not exist
+      }
+    } else {
+      for (const skill of roleOnlySkills) {
+        materializedSkillRefs.push({ skill, materializedSkillFile: skill.skillFile })
+      }
+    }
+
+    const effectiveInstructions = buildCodexSkillInstructions(req.stableInstructions, materializedSkillRefs)
+
     const preview = [
       `# Materialized Codex Runtime (${this.backend})`,
       `# Source packHash: ${req.role.packHash}`,
@@ -184,6 +434,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       `sandbox = ${JSON.stringify(sandbox)}`,
       `approvalPolicy = ${JSON.stringify(approvalPolicy)}`,
       `model = ${JSON.stringify(req.member.modelOverride ?? req.role.config.runtime.model?.codex ?? '')}`,
+      `role_skills = ${JSON.stringify(managedWorktreePaths)}`,
       `cli_overrides = ${JSON.stringify(cliOverrides)}`,
     ].join('\n')
 
@@ -193,6 +444,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       approvalPolicy,
       worktreePath: req.worktreePath,
       mcpNames: Object.keys(mcpServers),
+      managedWorktreePaths,
     }, null, 2), 'utf8')
 
     return {
@@ -200,12 +452,12 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       packHash: req.role.packHash,
       runtimeDir: codexDir,
       configPreview: preview,
-      managedWorktreePaths: [],
+      managedWorktreePaths,
       metadata: {
         sandbox,
         approvalPolicy,
         worktreePath: req.worktreePath,
-        stableInstructions: req.stableInstructions,
+        stableInstructions: effectiveInstructions,
         mcpServers,
         cliOverrides,
       },
@@ -236,6 +488,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       nextRpcId: 1,
       state: 'idle',
       ...(req.resumeBinding ? { binding: req.resumeBinding } : {}),
+      sessionOrigin: 'fresh',
       startedAt: now,
       lastActivityAt: now,
       buffer: '',
@@ -253,24 +506,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     this.rpcNotify(session, 'initialized', {})
 
     // 2. Start or resume persistent thread (never passing `input`/`effort` to thread/resume)
-    if (req.resumeBinding?.threadId) {
-      const resumed = (await this.rpcCall(session, 'thread/resume', {
-        threadId: req.resumeBinding.threadId,
-        cwd: worktreePath,
-        developerInstructions: stableInstructions,
-        ...(model ? { model } : {}),
-        approvalPolicy,
-        sandbox,
-        config: { mcp_servers: mcpServers },
-        excludeTurns: true,
-      })) as CodexThreadStartResponse
-      const threadId = resumed?.thread?.id ?? req.resumeBinding.threadId
-      session.binding = {
-        runtime: 'codex',
-        threadId,
-        ...(resumed?.thread?.path ? { nativeStorage: resumed.thread.path } : {}),
-      }
-    } else {
+    const startFreshThread = async (origin: 'fresh' | 'fallback_fresh'): Promise<void> => {
       const started = (await this.rpcCall(session, 'thread/start', {
         cwd: worktreePath,
         developerInstructions: stableInstructions,
@@ -285,9 +521,39 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
         threadId: started.thread.id,
         ...(started.thread.path ? { nativeStorage: started.thread.path } : {}),
       }
+      session.sessionOrigin = origin
     }
 
-    session.queue.push({ type: 'binding', runtimeRef: session.binding })
+    if (req.resumeBinding?.threadId) {
+      try {
+        const resumed = (await this.rpcCall(session, 'thread/resume', {
+          threadId: req.resumeBinding.threadId,
+          cwd: worktreePath,
+          developerInstructions: stableInstructions,
+          ...(model ? { model } : {}),
+          approvalPolicy,
+          sandbox,
+          config: { mcp_servers: mcpServers },
+          excludeTurns: true,
+        })) as CodexThreadStartResponse
+        const threadId = resumed?.thread?.id ?? req.resumeBinding.threadId
+        session.binding = {
+          runtime: 'codex',
+          threadId,
+          ...(resumed?.thread?.path ? { nativeStorage: resumed.thread.path } : {}),
+        }
+        session.sessionOrigin = 'resumed'
+      } catch {
+        // Fallback to a fresh Codex thread when the prior rollout/thread cannot be resumed.
+        await startFreshThread('fallback_fresh')
+      }
+    } else {
+      await startFreshThread('fresh')
+    }
+
+    if (session.binding) {
+      session.queue.push({ type: 'binding', runtimeRef: session.binding })
+    }
     session.queue.push({ type: 'status', state: 'idle' })
     return session
   }

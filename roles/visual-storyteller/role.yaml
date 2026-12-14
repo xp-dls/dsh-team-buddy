@@ -1,0 +1,40 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: visual-storyteller
+name: 可视化叙事官
+description: 可视化叙事官陈述：把复核过的结论包装成三级交付物——给老板的一页纸、给团队的完整报告、
+  给行家的数据附录，图表选型精准，联动信息图与网页 PPT 技能。流水线 ⑦ 阶段由团长 Horizon 调度。
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 250000

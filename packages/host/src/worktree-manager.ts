@@ -4,8 +4,8 @@
  */
 
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   assertInsideRoot,
@@ -38,13 +38,69 @@ async function runGit(cwd: string, args: readonly string[]): Promise<{ stdout: s
   }
 }
 
+async function canonicalPath(targetPath: string): Promise<string> {
+  const abs = resolve(targetPath)
+  try {
+    const real = await realpath(abs)
+    return process.platform === 'win32' ? real.toLowerCase() : real
+  } catch {
+    return process.platform === 'win32' ? abs.toLowerCase() : abs
+  }
+}
+
+async function isDirectory(targetPath: string): Promise<boolean> {
+  try {
+    return (await stat(targetPath)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export interface WorktreeCommitState {
+  readonly isGitRepo: boolean
+  readonly clean: boolean
+  readonly dirtyFiles: readonly string[]
+  readonly branch?: string
+  readonly commitSha?: string
+}
+
+export interface MainWorkspaceMergeResult {
+  readonly targetBranch: string
+  readonly sourceRef: string
+  readonly mergeCommitSha: string
+}
+
 export class WorktreeManager {
-  constructor(private readonly defaultWorktreeBaseDir: string) {}
+  constructor(_legacyWorktreeBaseDir?: string) {}
 
   async isGitRepo(workspacePath: string): Promise<boolean> {
     try {
       const { stdout } = await runGit(workspacePath, ['rev-parse', '--is-inside-work-tree'])
       return stdout === 'true'
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Returns true ONLY when `workspacePath` itself is the top-level root of a Git repository
+   * (or standalone Git worktree root), preventing nested non-repo subdirectories inside a
+   * parent repository from accidentally checking out the parent repository as a worktree.
+   */
+  async isGitRepoRoot(workspacePath: string): Promise<boolean> {
+    try {
+      const { stdout } = await runGit(workspacePath, ['rev-parse', '--show-toplevel'])
+      if (!stdout) return false
+      return (await canonicalPath(stdout)) === (await canonicalPath(workspacePath))
+    } catch {
+      return false
+    }
+  }
+
+  async hasHeadCommit(workspacePath: string): Promise<boolean> {
+    try {
+      await runGit(workspacePath, ['rev-parse', '--verify', 'HEAD'])
+      return true
     } catch {
       return false
     }
@@ -59,10 +115,156 @@ export class WorktreeManager {
     }
   }
 
+  async resolveHeadCommitSha(workspacePath: string): Promise<string | undefined> {
+    try {
+      const { stdout } = await runGit(workspacePath, ['rev-parse', 'HEAD'])
+      return stdout || undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  async inspectWorktreeCommitState(
+    worktreePath: string,
+    managedEntries: readonly string[] = [],
+  ): Promise<WorktreeCommitState> {
+    if (!(await this.isGitRepo(worktreePath))) {
+      return { isGitRepo: false, clean: true, dirtyFiles: [] }
+    }
+    const dirtyFiles = await this.listBusinessDirtyFiles(worktreePath, managedEntries)
+    const branch = await this.resolveHeadBranch(worktreePath)
+    const commitSha = await this.resolveHeadCommitSha(worktreePath)
+    return {
+      isGitRepo: true,
+      clean: dirtyFiles.length === 0,
+      dirtyFiles,
+      branch,
+      ...(commitSha ? { commitSha } : {}),
+    }
+  }
+
+  /**
+   * Safely merge a reviewed commit/branch into the project's main working directory.
+   * Refuses to run when the main working tree has uncommitted business changes, and
+   * automatically runs `git merge --abort` on conflicts so the main workspace is never left dirty.
+   */
+  async mergeCommitIntoMainWorkspace(params: {
+    workspacePath: string
+    sourceCommitSha?: string
+    sourceBranch?: string
+    taskTitle: string
+  }): Promise<MainWorkspaceMergeResult> {
+    const resolvedWs = resolve(params.workspacePath)
+    if (!(await this.isGitRepoRoot(resolvedWs))) {
+      throw new TeamBuddyError(
+        'worktree/not-git-repo',
+        `Workspace "${resolvedWs}" is not a Git repository root; cannot merge into main branch.`,
+      )
+    }
+
+    const dirtyFiles = await this.listBusinessDirtyFiles(resolvedWs, ['.team-buddy/'])
+    if (dirtyFiles.length > 0) {
+      const sample = dirtyFiles.slice(0, 6).join(', ')
+      const extra = dirtyFiles.length > 6 ? ` (+${dirtyFiles.length - 6} more)` : ''
+      throw new TeamBuddyError(
+        'worktree/main-dirty',
+        `Main workspace "${resolvedWs}" has uncommitted changes (${sample}${extra}); refusing to merge.`,
+        'Commit or stash your uncommitted changes in the project root directory before merging.',
+      )
+    }
+
+    const sourceRef = params.sourceCommitSha?.trim() || params.sourceBranch?.trim()
+    if (!sourceRef) {
+      throw new TeamBuddyError(
+        'worktree/missing-merge-ref',
+        'Task has no recorded sourceCommitSha or sourceBranch to merge.',
+      )
+    }
+
+    try {
+      await runGit(resolvedWs, ['rev-parse', '--verify', `${sourceRef}^{commit}`])
+    } catch {
+      throw new TeamBuddyError(
+        'worktree/unknown-commit',
+        `Git commit or branch "${sourceRef}" does not exist in "${resolvedWs}".`,
+      )
+    }
+
+    const targetBranch = await this.resolveHeadBranch(resolvedWs)
+    const label = params.sourceBranch
+      ? `${params.sourceBranch} (${params.taskTitle})`
+      : `${sourceRef.slice(0, 10)} (${params.taskTitle})`
+
+    try {
+      await runGit(resolvedWs, ['merge', '--no-ff', '-m', `Merge ${label}`, sourceRef])
+    } catch (error) {
+      let conflictFiles: string[] = []
+      try {
+        const { stdout } = await runGit(resolvedWs, ['diff', '--name-only', '--diff-filter=U'])
+        conflictFiles = stdout
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .filter(Boolean)
+      } catch {
+        // ignore
+      }
+      try {
+        await runGit(resolvedWs, ['merge', '--abort'])
+      } catch {
+        // ignore if merge did not enter conflicted state
+      }
+      if (conflictFiles.length > 0) {
+        throw new TeamBuddyError(
+          'worktree/merge-conflict',
+          `Merge conflict while merging "${sourceRef}" into "${targetBranch}" (${conflictFiles.join(', ')}). Merge was safely aborted.`,
+          'Resolve conflicts on the member branch by merging the main branch into it, re-commit, and retry.',
+        )
+      }
+      throw error
+    }
+
+    const mergeCommitSha = await this.resolveHeadCommitSha(resolvedWs)
+    if (!mergeCommitSha) {
+      throw new TeamBuddyError('worktree/git-failed', 'Merge succeeded but failed to resolve HEAD commit SHA.')
+    }
+    return {
+      targetBranch,
+      sourceRef,
+      mergeCommitSha,
+    }
+  }
+
+  private async findWorktreeByBranch(workspacePath: string, branch: string): Promise<string | undefined> {
+    try {
+      const { stdout } = await runGit(workspacePath, ['worktree', 'list', '--porcelain'])
+      const targetRef = `refs/heads/${branch}`
+      let currentPath: string | undefined
+      for (const rawLine of stdout.split(/\r?\n/)) {
+        const line = rawLine.trim()
+        if (!line) {
+          currentPath = undefined
+          continue
+        }
+        if (line.startsWith('worktree ')) {
+          currentPath = line.slice('worktree '.length).trim()
+        } else if (line === `branch ${targetRef}` && currentPath) {
+          return resolve(currentPath)
+        }
+      }
+    } catch {
+      // ignore listing errors
+    }
+    return undefined
+  }
+
   /**
    * Provision a member workspace according to `mode`:
-   * - `shared`: reuses the main workspace path directly.
-   * - `worktree` / `readonly`: creates an isolated git worktree under a sanitized path.
+   * - `shared`, non-git directories, nested subdirectories of a parent repo, or empty repos without commits:
+   *   reuses the workspace path directly without creating a worktree.
+   * - `worktree` / `readonly` on an independent Git repository root:
+   *   creates an isolated git worktree under `<workspacePath>/.team-buddy/worktrees/<memberDir>`
+   *   (or `<customWorktreeRoot>/<teamDir>/<memberDir>` when explicitly configured in settings)
+   *   and registers the worktree root in `.git/info/exclude` without touching `.gitignore`.
    */
   async ensureWorktree(params: {
     teamId: string
@@ -75,7 +277,11 @@ export class WorktreeManager {
     const resolvedWs = resolve(params.workspacePath)
     const base = await this.resolveHeadBranch(resolvedWs)
 
-    if (params.mode === 'shared' || !(await this.isGitRepo(resolvedWs))) {
+    if (
+      params.mode === 'shared' ||
+      !(await this.isGitRepoRoot(resolvedWs)) ||
+      !(await this.hasHeadCommit(resolvedWs))
+    ) {
       return {
         teamId: params.teamId,
         memberId: params.memberId,
@@ -90,23 +296,65 @@ export class WorktreeManager {
 
     const safeTeam = teamDirName(params.teamId)
     const safeMember = memberDirName(params.memberId)
-    const rootBase = params.customWorktreeRoot?.trim() ? resolve(params.customWorktreeRoot) : resolve(this.defaultWorktreeBaseDir)
-    const teamRoot = assertInsideRoot(rootBase, join(rootBase, safeTeam))
-    const worktreePath = assertInsideRoot(teamRoot, join(teamRoot, safeMember))
-    const prefix = params.branchPrefix.endsWith('/') ? params.branchPrefix : `${params.branchPrefix}/`
-    const branch = `${prefix}${sanitizeBranchSegment(safeTeam)}/${sanitizeBranchSegment(safeMember)}`
+    const customRoot = params.customWorktreeRoot?.trim()
 
-    await mkdir(teamRoot, { recursive: true })
-
-    let alreadyExists = false
-    try {
-      alreadyExists = (await stat(worktreePath)).isDirectory()
-    } catch {
-      alreadyExists = false
+    let worktreeParent: string
+    let worktreePath: string
+    if (customRoot) {
+      const rootBase = resolve(customRoot)
+      worktreeParent = assertInsideRoot(rootBase, join(rootBase, safeTeam))
+      worktreePath = assertInsideRoot(worktreeParent, join(worktreeParent, safeMember))
+    } else {
+      worktreeParent = assertInsideRoot(resolvedWs, join(resolvedWs, '.team-buddy', 'worktrees'))
+      worktreePath = assertInsideRoot(worktreeParent, join(worktreeParent, safeMember))
     }
 
-    if (!alreadyExists) {
-      // Check whether the branch already exists (e.g. recreating a deleted worktree).
+    const prefix = params.branchPrefix.endsWith('/') ? params.branchPrefix : `${params.branchPrefix}/`
+    let branch = `${prefix}${sanitizeBranchSegment(safeTeam)}/${sanitizeBranchSegment(safeMember)}`
+
+    await mkdir(worktreeParent, { recursive: true })
+
+    // Protect the main repository from untracked pollution whenever worktrees live inside it.
+    const relParent = relative(resolvedWs, worktreeParent).replaceAll('\\', '/')
+    if (relParent && !relParent.startsWith('..') && !isAbsolute(relParent)) {
+      const excludeEntry = relParent.endsWith('/') ? relParent : `${relParent}/`
+      await this.syncManagedExclude(resolvedWs, 'worktrees-root', [excludeEntry])
+    }
+
+    // Prune stale worktree administrative records (e.g. if a user deleted a worktree directory manually).
+    try {
+      await runGit(resolvedWs, ['worktree', 'prune'])
+    } catch {
+      // non-fatal
+    }
+
+    const alreadyValidWorktree = (await isDirectory(worktreePath)) && (await this.isGitRepoRoot(worktreePath))
+
+    if (!alreadyValidWorktree) {
+      // Remove any leftover empty/broken directory at target path before `git worktree add`.
+      if (await isDirectory(worktreePath)) {
+        await rm(worktreePath, { recursive: true, force: true })
+      }
+
+      // If this member's branch is currently checked out at a DIFFERENT worktree (e.g., migrating from
+      // legacy `$DSH_HOME/team-buddy/worktrees/...` into `<workspacePath>/.team-buddy/worktrees/...`),
+      // cleanly detach the old worktree when clean, or mint a fresh branch to preserve dirty work.
+      const attachedAt = await this.findWorktreeByBranch(resolvedWs, branch)
+      if (attachedAt && (await canonicalPath(attachedAt)) !== (await canonicalPath(worktreePath))) {
+        const oldDirty = (await isDirectory(attachedAt)) ? await this.listBusinessDirtyFiles(attachedAt) : []
+        if (oldDirty.length === 0) {
+          try {
+            await runGit(resolvedWs, ['worktree', 'remove', '--force', attachedAt])
+          } catch {
+            // If removal fails (e.g. locked by another process), fall back to a fresh branch below.
+            branch = `${branch}-${Date.now().toString(36)}`
+          }
+        } else {
+          // Never discard uncommitted business changes in an old worktree; allocate a fresh branch.
+          branch = `${branch}-${Date.now().toString(36)}`
+        }
+      }
+
       let branchExists = false
       try {
         await runGit(resolvedWs, ['rev-parse', '--verify', `refs/heads/${branch}`])
@@ -119,6 +367,9 @@ export class WorktreeManager {
       } else {
         await runGit(resolvedWs, ['worktree', 'add', '-b', branch, worktreePath, base])
       }
+    } else {
+      // Reuse existing valid worktree and read its actual checked-out branch.
+      branch = await this.resolveHeadBranch(worktreePath)
     }
 
     return {
@@ -236,7 +487,7 @@ export class WorktreeManager {
     record: WorktreeRecord,
     memberKey: string,
   ): Promise<{ removed: boolean; dirtyFiles: readonly string[] }> {
-    if (record.mode === 'shared') {
+    if (record.mode === 'shared' || (await canonicalPath(record.path)) === (await canonicalPath(workspacePath))) {
       await this.dematerializeWorktreeEntries(record.path, memberKey, record.managedExcludeEntries)
       return { removed: false, dirtyFiles: [] }
     }

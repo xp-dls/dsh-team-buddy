@@ -372,11 +372,21 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                   </span>
                   <span className={styles.badge}>{formatRuntime(t, m.runtime)}</span>
                   <span className={styles.badge}>{formatMemberState(t, m.state)}</span>
+                  {m.waitingDirLockBy && (
+                    <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                      {t('membersWaitingDirLock', { holders: m.waitingDirLockBy })}
+                    </span>
+                  )}
                   {m.configStale && (
                     <span className={`${styles.badge} ${styles.badgeWarn}`}>{t('membersConfigStale')}</span>
                   )}
                 </div>
-                <span className={styles.muted}>{t('membersTodayTokens', { tokens: m.todayTokens })}</span>
+                <div className={styles.row} style={{ gap: 10 }}>
+                  <span className={styles.muted}>{t('membersTodayTokens', { tokens: m.todayTokens })}</span>
+                  <span className={styles.muted}>
+                    {t('membersTotalTokens', { tokens: m.totalTokens ?? m.todayTokens })}
+                  </span>
+                </div>
               </div>
               <div className={styles.row} style={{ marginTop: 8 }}>
                 {m.runtime === 'dsh' && m.binding?.sessionId && api.openNativeSession && (
@@ -503,6 +513,12 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             </div>
             <div className={styles.muted}>
               {t('membersDetailBranch', { branch: selected.worktree?.branch ?? t('na') })}
+            </div>
+            <div className={styles.muted}>
+              {t('membersDetailTodayTokens', { tokens: selected.todayTokens })}
+            </div>
+            <div className={styles.muted}>
+              {t('membersDetailTotalTokens', { tokens: selected.totalTokens ?? selected.todayTokens })}
             </div>
             {selected.lastError && (
               <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>

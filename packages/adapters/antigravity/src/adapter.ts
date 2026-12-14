@@ -5,9 +5,9 @@
  */
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { cp, mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   classifyRuntimeError,
@@ -20,6 +20,7 @@ import {
   type RuntimeEvent,
   type RuntimeProbeResult,
   type RuntimeRef,
+  type SessionOrigin,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import {
   AsyncEventQueue,
@@ -73,12 +74,26 @@ interface AgyLiveSession extends RuntimeSession {
   nextRpcId: number
   state: MemberState
   binding?: RuntimeRef
+  sessionOrigin: SessionOrigin
   activeRunId?: string
   accumulatedText: string
   readonly startedAt: string
   lastActivityAt: string
   buffer: string
   disposed: boolean
+}
+
+function safeAgySkillSlug(skillDir: string, skillName: string): string {
+  const dirBase = basename(skillDir)
+  try {
+    return sanitizePathSegment(dirBase)
+  } catch {
+    try {
+      return sanitizePathSegment(skillName)
+    } catch {
+      return `skill-${createHash('sha256').update(skillDir).digest('hex').slice(0, 10)}`
+    }
+  }
 }
 
 export function renderAntigravityAgentMd(role: LoadedRolePack, agentName: string, stableInstructions: string): string {
@@ -238,9 +253,8 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
         // Workspace skills already exist cleanly in the repository; never copy or overwrite them.
         continue
       }
-      const targetName = this.writeIntoWorktree
-        ? `tb-${safeMember}-${sanitizePathSegment(skill.name)}`
-        : sanitizePathSegment(skill.name)
+      const slug = safeAgySkillSlug(skill.skillDir, skill.name)
+      const targetName = this.writeIntoWorktree ? `tb-${safeMember}-${slug}` : slug
       const destDir = join(skillsTargetRoot, targetName)
       await cp(skill.skillDir, destDir, { recursive: true, force: true })
       if (this.writeIntoWorktree) {
@@ -313,6 +327,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       nextRpcId: 1,
       state: 'idle',
       ...(req.resumeBinding ? { binding: req.resumeBinding } : {}),
+      sessionOrigin: 'fresh',
       accumulatedText: '',
       startedAt: now,
       lastActivityAt: now,
@@ -342,14 +357,19 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
           mcpServers,
         })
         session.binding = { runtime: 'antigravity', sessionId: req.resumeBinding.sessionId }
+        session.sessionOrigin = 'resumed'
+        // Resumed sessions already carry stableInstructions from their initial turn.
+        session.firstPromptSent = true
       } catch {
         // Fallback to a fresh ACP session if runtime does not support resuming that sessionId.
         const created = (await this.rpcCall(session, 'session/new', { cwd: worktreePath, mcpServers })) as { sessionId: string }
         session.binding = { runtime: 'antigravity', sessionId: created.sessionId }
+        session.sessionOrigin = 'fallback_fresh'
       }
     } else {
       const created = (await this.rpcCall(session, 'session/new', { cwd: worktreePath, mcpServers })) as { sessionId: string }
       session.binding = { runtime: 'antigravity', sessionId: created.sessionId }
+      session.sessionOrigin = 'fresh'
     }
 
     session.queue.push({ type: 'binding', runtimeRef: session.binding })

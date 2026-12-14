@@ -1,10 +1,11 @@
-import type { Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { TeamBuddyClientApi, TeamBuddyPage, TeamManagementSubTab } from './types.js'
+import type { Team, TeamSnapshot, WorkflowTemplateRecord } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { ProjectSpecSubTab, TeamBuddyClientApi, TeamBuddyPage, TeamManagementSubTab } from './types.js'
 
 export interface TeamBuddyNavState {
   readonly mode: 'normal' | 'team-buddy'
   readonly page: TeamBuddyPage
   readonly managementTab: TeamManagementSubTab
+  readonly specTab: ProjectSpecSubTab
   readonly activeTeamId: string
   readonly activeThreadId: string
   readonly viewingMemberSessionId?: string
@@ -22,6 +23,7 @@ export class TeamBuddyNavigation {
       mode: initial?.mode ?? 'normal',
       page: initial?.page ?? 'conversation',
       managementTab: initial?.managementTab ?? 'roles',
+      specTab: initial?.specTab ?? 'project',
       activeTeamId: initial?.activeTeamId ?? '',
       activeThreadId: initial?.activeThreadId ?? '',
       ...(initial?.viewingMemberSessionId ? { viewingMemberSessionId: initial.viewingMemberSessionId } : {}),
@@ -78,10 +80,23 @@ export class TeamBuddyNavigation {
       mode: 'team-buddy',
       page,
       ...(page === 'management' ? { managementTab: 'roles' as const } : {}),
+      ...(page === 'workflow' ? { specTab: 'project' as const } : {}),
       ...(teamId !== undefined ? { activeTeamId: teamId } : {}),
       viewingMemberSessionId: undefined,
       showNewProjectModal: false,
       ...(page !== 'conversation' ? { nativeHostActive: false } : {}),
+    })
+  }
+
+  selectSpecTab(specTab: ProjectSpecSubTab, teamId?: string): void {
+    this.update({
+      mode: 'team-buddy',
+      page: 'workflow',
+      specTab,
+      ...(teamId !== undefined ? { activeTeamId: teamId } : {}),
+      viewingMemberSessionId: undefined,
+      showNewProjectModal: false,
+      nativeHostActive: false,
     })
   }
 
@@ -131,6 +146,7 @@ export interface TeamBuddyDataState {
   readonly error: string | null
   readonly teams: readonly Team[]
   readonly snapshots: Readonly<Record<string, TeamSnapshot>>
+  readonly workflowTemplates: readonly WorkflowTemplateRecord[]
   readonly revision: number
 }
 
@@ -140,6 +156,7 @@ export class TeamBuddyDataStore {
     error: null,
     teams: [],
     snapshots: {},
+    workflowTemplates: [],
     revision: 0,
   }
   private readonly listeners = new Set<() => void>()
@@ -169,7 +186,12 @@ export class TeamBuddyDataStore {
     if (this.inflight) return this.inflight
     const run = (async () => {
       try {
-        const teams = await this.api.listTeams()
+        const [teams, fetchedTemplates] = await Promise.all([
+          this.api.listTeams(),
+          typeof this.api.listWorkflowTemplates === 'function'
+            ? this.api.listWorkflowTemplates().catch(() => null)
+            : Promise.resolve(null),
+        ])
         const entries = await Promise.all(
           teams.map(async t => {
             try {
@@ -181,14 +203,21 @@ export class TeamBuddyDataStore {
           }),
         )
         const snapshots: Record<string, TeamSnapshot> = {}
+        let snapshotTemplates: readonly WorkflowTemplateRecord[] | undefined
         for (const entry of entries) {
-          if (entry) snapshots[entry[0]] = entry[1]
+          if (entry) {
+            snapshots[entry[0]] = entry[1]
+            if (!snapshotTemplates && entry[1].workflowTemplates) {
+              snapshotTemplates = entry[1].workflowTemplates
+            }
+          }
         }
         this.emit({
           loading: false,
           error: null,
           teams,
           snapshots,
+          workflowTemplates: fetchedTemplates ?? snapshotTemplates ?? this.state.workflowTemplates,
         })
       } catch (err) {
         this.emit({
@@ -214,6 +243,7 @@ export class TeamBuddyDataStore {
           ...this.state.snapshots,
           [teamId]: snap,
         },
+        ...(snap.workflowTemplates ? { workflowTemplates: snap.workflowTemplates } : {}),
       })
     } catch (err) {
       this.emit({

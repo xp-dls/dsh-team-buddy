@@ -30,7 +30,14 @@ export { TeamBuddyApp } from './TeamBuddyApp.js'
 export { TeamBuddySidebar } from './TeamBuddySidebar.js'
 export { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 export { resolveUiLanguage, type UiLanguage } from './i18n.js'
-export type { DshWorkspaceChoice, TeamBuddyClientApi, TeamBuddyPage, TeamBuddyTab, TeamManagementSubTab } from './types.js'
+export type {
+  DshWorkspaceChoice,
+  ProjectSpecSubTab,
+  TeamBuddyClientApi,
+  TeamBuddyPage,
+  TeamBuddyTab,
+  TeamManagementSubTab,
+} from './types.js'
 
 interface RemoteMethodResult<T> {
   ok: boolean
@@ -83,6 +90,7 @@ interface DshClientCtxLike {
   }
   uiWorkspace?: {
     openSession?: (sessionId: string) => void
+    pickDirectory?: () => Promise<string | null>
   }
   layout?: {
     panelInfo?: {
@@ -211,6 +219,9 @@ function registerUi(ctx: ClientContext): void {
   const api: TeamBuddyClientApi = {
     listTeams: () => callRemote('listTeams'),
     initTeam: req => callRemote('initTeam', req),
+    removeTeam: async req => {
+      await callRemote('removeTeam', req)
+    },
     snapshot: teamId => callRemote('snapshot', { teamId }),
     addMember: req => callRemote('addMember', req),
     setMemberState: req => callRemote('setMemberState', req),
@@ -227,6 +238,7 @@ function registerUi(ctx: ClientContext): void {
     createTask: req => callRemote('createTask', req),
     updateTask: req => callRemote('updateTask', req),
     reviewTask: req => callRemote('reviewTask', req),
+    mergeTaskToMain: req => callRemote('mergeTaskToMain', req),
     saveRolePack: req => callRemote('saveRolePack', req),
     setRoleArchived: req => callRemote('setRoleArchived', req),
     deleteRolePack: async req => {
@@ -245,7 +257,26 @@ function registerUi(ctx: ClientContext): void {
       await callRemote('resumeScheduling', { teamId })
     },
     updateSettings: (teamId, settings) => callRemote('updateSettings', { teamId, settings }),
+    listWorkflowTemplates: () => callRemote('listWorkflowTemplates'),
+    saveWorkflowTemplate: req => callRemote('saveWorkflowTemplate', req),
+    deleteWorkflowTemplate: async req => {
+      await callRemote('deleteWorkflowTemplate', req)
+    },
+    saveProjectSpec: req => callRemote('saveProjectSpec', req),
+    scanProjectSpec: req => callRemote('scanProjectSpec', req),
     probeHealth: () => callRemote('probeHealth'),
+    pickDirectory: async () => {
+      const desktopPicker = (
+        globalThis as { __DSH_DIRECTORY_PICKER__?: { pick?: () => Promise<string | null> } }
+      ).__DSH_DIRECTORY_PICKER__
+      if (typeof desktopPicker?.pick === 'function') {
+        return desktopPicker.pick()
+      }
+      if (typeof anyCtx.uiWorkspace?.pickDirectory === 'function') {
+        return anyCtx.uiWorkspace.pickDirectory()
+      }
+      throw new Error('System directory picker is not available in this DSH runtime.')
+    },
     ensureProjectSession: teamId => callRemote('ensureProjectSession', { teamId }),
     openNativeSession: sessionId => {
       navigation.openMemberSession(sessionId)

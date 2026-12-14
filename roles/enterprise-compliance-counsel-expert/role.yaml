@@ -1,0 +1,39 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: enterprise-compliance-counsel-expert
+name: 企业合规与常年法律顾问专家
+description: 面向常法律师与企业法务，覆盖法治体检、合规体系、专题咨询、律师函与续约管理，内嵌执业安全红线。
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 80
+  maxTokensPerDay: 300000

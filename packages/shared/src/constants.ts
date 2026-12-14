@@ -15,10 +15,14 @@ export const TB_TOOL_NAMES = Object.freeze([
   'tb_reply',
   'tb_dm',
   'tb_task_list',
+  'tb_task_create',
   'tb_task_claim',
   'tb_task_update',
   'tb_handoff',
   'tb_status',
+  'tb_memory_read',
+  'tb_memory_write',
+  'tb_team_summary',
 ] as const)
 
 export type TbToolName = (typeof TB_TOOL_NAMES)[number]
@@ -64,7 +68,7 @@ export const MANAGED_EXCLUDE_END = '# team-buddy managed end'
 export const DEFAULT_TEAM_SETTINGS = Object.freeze({
   maxConcurrentRuns: 4,
   defaultRuntime: 'dsh' as const,
-  idleDisposeMs: 10 * 60 * 1000,
+  idleDisposeMs: 30 * 60 * 1000,
   approvalTimeoutMs: 5 * 60 * 1000,
   maxConsecutiveFailures: 3,
   defaultMaxTurnsPerRun: 12,
@@ -72,6 +76,12 @@ export const DEFAULT_TEAM_SETTINGS = Object.freeze({
   logRetentionDays: 14,
   worktreeRoot: '',
   emergencyStopped: false,
+  workflowTemplate: 'freeform' as const,
+  humanGateMode: 'milestones' as const,
+  humanGateDescription: '',
+  maxAutoHandoffHops: 8,
+  maxTaskRejections: 3,
+  workflowContent: '',
 })
 
 export const VALID_MEMBER_TRANSITIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({

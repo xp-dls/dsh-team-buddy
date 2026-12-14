@@ -34,19 +34,25 @@
 }
 
 .standaloneSidebarPane {
+  display: flex;
+  flex-direction: column;
   border-right: 1px solid var(--dsw-alias-border-l2, #d0d7de);
   background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, #f6f8fa));
   padding: 10px 8px;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
 /* ---- Left Sidebar (mounted inside DSH sidebar.workspaces or standalone) ---- */
 .tbSidebar {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0%;
+  width: 100%;
   height: 100%;
   min-height: 0;
+  box-sizing: border-box;
+  padding-right: var(--dsh-sidebar-inline-padding, 0px);
   gap: 6px;
   color: var(--dsw-alias-label-primary, inherit);
   font-size: 13px;
@@ -108,6 +114,7 @@
 .tbSidebarNavGroup {
   display: flex;
   flex-direction: column;
+  flex: none;
   gap: 2px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--dsw-alias-border-l2, #d0d7de);
@@ -142,6 +149,7 @@
 
 .tbSidebarSectionHead {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   padding: 4px 4px 2px;
@@ -237,13 +245,13 @@
 }
 
 .tbSidebarProjectsScroll {
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-right: 2px;
+  padding: 0 2px 12px 0;
 }
 
 .tbProjectBlock {
@@ -259,6 +267,68 @@
   justify-content: space-between;
   gap: 4px;
   margin-bottom: 4px;
+}
+
+.tbProjectHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.tbActionAnchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.tbDropdownMenu {
+  position: fixed;
+  z-index: 1100;
+  min-width: 136px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.22));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--dsw-font-sans, system-ui, -apple-system, sans-serif);
+}
+
+.tbDropdownItem {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.tbDropdownItem:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
+}
+
+.tbDropdownItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tbDropdownItemDanger {
+  color: var(--dsw-alias-state-error-primary, #cf222e);
+}
+
+.tbDropdownItemDanger:hover:not(:disabled) {
+  background: rgba(207, 34, 46, 0.12);
 }
 
 .tbProjectTitleBtn {
@@ -313,6 +383,36 @@
   cursor: pointer;
   font-size: 12px;
   text-align: left;
+}
+
+.tbThreadMoreBtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, #57606a);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  opacity: 0.65;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.tbThreadRow:hover .tbThreadMoreBtn,
+.tbThreadMoreBtn:hover,
+.tbThreadMoreBtn:focus-visible,
+.tbThreadMoreBtnOpen {
+  opacity: 1;
+}
+
+.tbThreadMoreBtn:hover,
+.tbThreadMoreBtnOpen {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
+  color: var(--dsw-alias-label-primary, inherit);
 }
 
 .tbThreadDeleteBtn {
@@ -830,11 +930,121 @@
   font-size: 12px;
 }
 
+.tbRoleItem {
+  display: flex;
+  flex-direction: column;
+}
+
+.tbRoleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  border-bottom-color: var(--dsw-alias-border-l2, #eaeef2);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.tbRoleRow:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08));
+}
+
+.tbRoleRowSelected {
+  background: var(--dsw-alias-button-ghost-active-fill, rgba(9, 105, 218, 0.12));
+  border-color: var(--dsw-alias-button-ghost-active-border, #54aeff);
+}
+
+.tbRoleRowEditing {
+  background: var(--dsw-alias-button-ghost-active-fill, rgba(9, 105, 218, 0.1));
+  border-color: var(--dsw-alias-button-ghost-active-border, #54aeff);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tbRoleInlineEditor {
+  margin: 0 0 10px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-button-ghost-active-border, #54aeff);
+  border-top: 0;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2, #f6f8fa));
+}
+
+.tbRoleEditorGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+
+.tbRoleEditorPane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tbRoleEditorTextarea {
+  width: 100%;
+  min-height: 296px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.tbFolderPickerBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l4, #d0d7de);
+  background: var(--dsw-alias-bg-layer-2, #ffffff);
+  color: var(--dsw-alias-label-primary, inherit);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.tbFolderPickerBtn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+  border-color: var(--dsw-alias-button-ghost-active-border, #54aeff);
+}
+
+.tbFolderPickerBtn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.tbFolderPickerText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tbFolderPickerPlaceholder {
+  color: var(--dsw-alias-label-tertiary, #57606a);
+}
+
 @media (max-width: 720px) {
   .standaloneFrame {
     grid-template-columns: 1fr;
   }
   .grid2 {
+    grid-template-columns: 1fr;
+  }
+  .tbRoleEditorGrid {
     grid-template-columns: 1fr;
   }
   .kanban {

@@ -33,7 +33,7 @@ capabilities:
   network: false
   mcp: [team]
 skills:
-  roots: [./.agents/skills]
+  roots: [./skills]
   inheritWorkspaceSkills: true
 workspace:
   mode: worktree
@@ -94,103 +94,230 @@ function syncYamlId(yamlText: string, nextId: string): string {
   return yamlText
 }
 
+interface RolePackFieldsProps {
+  readonly idPrefix: string
+  readonly roleYamlText: string
+  readonly onRoleYamlChange: (value: string) => void
+  readonly charterText: string
+  readonly onCharterChange: (value: string) => void
+  readonly mcpJsonText: string
+  readonly onMcpJsonChange: (value: string) => void
+  readonly skills: readonly EditableSkill[]
+  readonly setSkills: React.Dispatch<React.SetStateAction<EditableSkill[]>>
+}
+
+function RolePackFields({
+  idPrefix,
+  roleYamlText,
+  onRoleYamlChange,
+  charterText,
+  onCharterChange,
+  mcpJsonText,
+  onMcpJsonChange,
+  skills,
+  setSkills,
+}: RolePackFieldsProps): React.ReactElement {
+  const { t } = useI18n()
+
+  return (
+    <>
+      <div className={styles.tbRoleEditorGrid}>
+        <div className={styles.tbRoleEditorPane}>
+          <label className={styles.muted} htmlFor={`${idPrefix}-role-yaml-input`}>
+            role.yaml
+          </label>
+          <textarea
+            id={`${idPrefix}-role-yaml-input`}
+            aria-label="role.yaml"
+            className={`${styles.textarea} ${styles.mono} ${styles.tbRoleEditorTextarea}`}
+            rows={16}
+            value={roleYamlText}
+            onChange={e => onRoleYamlChange(e.target.value)}
+          />
+        </div>
+        <div className={styles.tbRoleEditorPane}>
+          <label className={styles.muted} htmlFor={`${idPrefix}-role-charter-input`}>
+            {t('rolesCharterLabel')}
+          </label>
+          <textarea
+            id={`${idPrefix}-role-charter-input`}
+            aria-label={t('rolesCharterLabel')}
+            className={`${styles.textarea} ${styles.mono} ${styles.tbRoleEditorTextarea}`}
+            rows={16}
+            value={charterText}
+            onChange={e => onCharterChange(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <label className={styles.muted} htmlFor={`${idPrefix}-role-mcp-input`}>
+        {t('rolesMcpLabel')}
+      </label>
+      <textarea
+        id={`${idPrefix}-role-mcp-input`}
+        aria-label={t('rolesMcpLabel')}
+        className={`${styles.textarea} ${styles.mono}`}
+        rows={4}
+        value={mcpJsonText}
+        onChange={e => onMcpJsonChange(e.target.value)}
+      />
+
+      <div className={styles.row} style={{ justifyContent: 'space-between', marginTop: 8, marginBottom: 4 }}>
+        <label className={styles.muted}>{t('rolesSkillsSectionLabel')}</label>
+        <button
+          type="button"
+          className={styles.btn}
+          onClick={() =>
+            setSkills(prev => [
+              ...prev,
+              {
+                name: `skill-${prev.length + 1}`,
+                content: `---\nname: skill-${prev.length + 1}\ndescription: Custom role skill\n---\n\n# Steps\n`,
+              },
+            ])
+          }
+        >
+          {t('rolesAddSkillBtn')}
+        </button>
+      </div>
+
+      {skills.map((skill, idx) => (
+        <div key={idx} className={styles.card} style={{ padding: 8, marginBottom: 8 }}>
+          <div className={styles.row} style={{ marginBottom: 4 }}>
+            <input
+              aria-label={`${t('rolesSkillLabel')} ${idx + 1}`}
+              className={styles.input}
+              style={{ flex: 1 }}
+              value={skill.name}
+              placeholder={t('rolesSkillNamePlaceholder')}
+              onChange={e =>
+                setSkills(prev => prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item)))
+              }
+            />
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnDanger}`}
+              onClick={() => setSkills(prev => prev.filter((_, i) => i !== idx))}
+            >
+              {t('rolesRemoveSkillBtn')}
+            </button>
+          </div>
+          <textarea
+            className={`${styles.textarea} ${styles.mono}`}
+            rows={4}
+            value={skill.content}
+            onChange={e =>
+              setSkills(prev => prev.map((item, i) => (i === idx ? { ...item, content: e.target.value } : item)))
+            }
+          />
+        </div>
+      ))}
+    </>
+  )
+}
+
 export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.ReactElement {
   const { t } = useI18n()
+
+  // Inline edit state (rendered directly beneath the clicked role row)
   const [editingTarget, setEditingTarget] = useState<{ readonly id: string; readonly scope: RoleScope } | null>(null)
-  const [roleId, setRoleId] = useState('custom-role')
-  const [scope, setScope] = useState<RoleScope>('project')
-  const [roleYamlText, setRoleYamlText] = useState(buildDefaultRoleYaml('custom-role'))
-  const [charterText, setCharterText] = useState(DEFAULT_CHARTER)
-  const [mcpJsonText, setMcpJsonText] = useState(DEFAULT_MCP_JSON)
-  const [skills, setSkills] = useState<EditableSkill[]>([DEFAULT_SKILL])
+  const [editRoleYamlText, setEditRoleYamlText] = useState('')
+  const [editCharterText, setEditCharterText] = useState('')
+  const [editMcpJsonText, setEditMcpJsonText] = useState(DEFAULT_MCP_JSON)
+  const [editSkills, setEditSkills] = useState<EditableSkill[]>([])
+  const [editBusy, setEditBusy] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [editStatusMsg, setEditStatusMsg] = useState<string | null>(null)
+
+  // Bottom create-only form state
+  const [createRoleId, setCreateRoleId] = useState('custom-role')
+  const [createScope, setCreateScope] = useState<RoleScope>('project')
+  const [createRoleYamlText, setCreateRoleYamlText] = useState(buildDefaultRoleYaml('custom-role'))
+  const [createCharterText, setCreateCharterText] = useState(DEFAULT_CHARTER)
+  const [createMcpJsonText, setCreateMcpJsonText] = useState(DEFAULT_MCP_JSON)
+  const [createSkills, setCreateSkills] = useState<EditableSkill[]>([DEFAULT_SKILL])
+  const [createBusy, setCreateBusy] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const [createStatusMsg, setCreateStatusMsg] = useState<string | null>(null)
+
+  // List actions & preview state
+  const [selectedRoleKey, setSelectedRoleKey] = useState<string | null>(null)
   const [preview, setPreview] = useState<MaterializationPreview | null>(null)
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [listBusy, setListBusy] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+  const [listStatusMsg, setListStatusMsg] = useState<string | null>(null)
 
-  const resetToCreateMode = () => {
+  const closeEditRole = () => {
     setEditingTarget(null)
-    setRoleId('custom-role')
-    setScope('project')
-    setRoleYamlText(buildDefaultRoleYaml('custom-role'))
-    setCharterText(DEFAULT_CHARTER)
-    setMcpJsonText(DEFAULT_MCP_JSON)
-    setSkills([DEFAULT_SKILL])
-    setError(null)
-    setStatusMsg(null)
+    setEditError(null)
+    setEditStatusMsg(null)
   }
 
-  const startEditRole = (pack: LoadedRolePack) => {
+  const toggleEditRole = (pack: LoadedRolePack) => {
+    if (editingTarget && editingTarget.id === pack.id && editingTarget.scope === pack.scope) {
+      closeEditRole()
+      return
+    }
     setEditingTarget({ id: pack.id, scope: pack.scope })
-    setRoleId(pack.id)
-    setScope(pack.scope)
-    setRoleYamlText(pack.roleYamlText ?? buildFallbackRoleYaml(pack))
-    setCharterText(pack.charterContent)
-    setMcpJsonText(pack.mcpJsonText ?? `${JSON.stringify(pack.mcp, null, 2)}\n`)
+    setEditRoleYamlText(pack.roleYamlText ?? buildFallbackRoleYaml(pack))
+    setEditCharterText(pack.charterContent)
+    setEditMcpJsonText(pack.mcpJsonText ?? `${JSON.stringify(pack.mcp, null, 2)}\n`)
     const roleSkills = pack.skills
       .filter(s => s.source === 'role')
-      .map(s => ({
-        name: s.name,
-        content: s.content ?? `---\nname: ${s.name}\ndescription: ${s.description}\n---\n`,
-      }))
-    setSkills(roleSkills)
-    setError(null)
-    setStatusMsg(null)
+      .map(s => {
+        const dirSlug = s.skillDir.split(/[\\/]/).filter(Boolean).pop() || s.name
+        return {
+          name: dirSlug,
+          content: s.content ?? `---\nname: ${s.name}\ndescription: ${s.description}\n---\n`,
+        }
+      })
+    setEditSkills(roleSkills)
+    setEditError(null)
+    setEditStatusMsg(null)
   }
 
   const countAssociatedMembers = (pack: LoadedRolePack): number =>
     snapshot.members.filter(m => m.state !== 'archived' && m.roleId === pack.id && m.roleScope === pack.scope).length
 
-  const handleRoleIdChange = (nextValue: string) => {
-    if (editingTarget) return
-    setRoleId(nextValue)
+  const handleCreateRoleIdChange = (nextValue: string) => {
+    setCreateRoleId(nextValue)
     const trimmed = nextValue.trim()
     if (trimmed) {
-      setRoleYamlText(prev => syncYamlId(prev, trimmed))
+      setCreateRoleYamlText(prev => syncYamlId(prev, trimmed))
     }
   }
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError(null)
-    setStatusMsg(null)
+    if (!editingTarget) return
+    setEditError(null)
+    setEditStatusMsg(null)
 
-    const targetId = editingTarget ? editingTarget.id : roleId.trim()
-    const targetScope = editingTarget ? editingTarget.scope : scope
-
-    if (!ROLE_ID_PATTERN.test(targetId)) {
-      setError(t('rolesIdInvalidError'))
+    const yamlId = extractYamlId(editRoleYamlText)
+    if (yamlId && yamlId !== editingTarget.id) {
+      setEditError(t('rolesIdMismatchError', { id: editingTarget.id }))
       return
     }
 
-    const yamlId = extractYamlId(roleYamlText)
-    if (editingTarget && yamlId && yamlId !== editingTarget.id) {
-      setError(t('rolesIdMismatchError', { id: editingTarget.id }))
-      return
-    }
-
-    const cleanedSkills = skills
+    const cleanedSkills = editSkills
       .filter(s => s.name.trim().length > 0)
       .map(s => ({ name: s.name.trim(), content: s.content }))
 
-    setBusy(true)
+    setEditBusy(true)
     try {
       const saved = await api.saveRolePack({
         teamId: snapshot.team.id,
-        roleId: targetId,
-        scope: targetScope,
-        roleYamlText,
-        charterText,
-        mcpJsonText,
+        roleId: editingTarget.id,
+        scope: editingTarget.scope,
+        roleYamlText: editRoleYamlText,
+        charterText: editCharterText,
+        mcpJsonText: editMcpJsonText,
         skills: cleanedSkills,
         replaceSkills: true,
-        mode: editingTarget ? 'edit' : 'create',
+        mode: 'edit',
       })
-      setEditingTarget({ id: saved.id, scope: saved.scope })
-      setRoleId(saved.id)
-      setScope(saved.scope)
-      setStatusMsg(
+      setEditStatusMsg(
         t('rolesSavedMsg', {
           id: saved.id,
           scope: formatScope(t, saved.scope),
@@ -199,16 +326,65 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
       )
       await onRefresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setEditError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setEditBusy(false)
+    }
+  }
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setCreateError(null)
+    setCreateStatusMsg(null)
+
+    const targetId = createRoleId.trim()
+    if (!ROLE_ID_PATTERN.test(targetId)) {
+      setCreateError(t('rolesIdInvalidError'))
+      return
+    }
+
+    const cleanedSkills = createSkills
+      .filter(s => s.name.trim().length > 0)
+      .map(s => ({ name: s.name.trim(), content: s.content }))
+
+    setCreateBusy(true)
+    try {
+      const saved = await api.saveRolePack({
+        teamId: snapshot.team.id,
+        roleId: targetId,
+        scope: createScope,
+        roleYamlText: createRoleYamlText,
+        charterText: createCharterText,
+        mcpJsonText: createMcpJsonText,
+        skills: cleanedSkills,
+        replaceSkills: true,
+        mode: 'create',
+      })
+      setCreateRoleId('custom-role')
+      setCreateScope('project')
+      setCreateRoleYamlText(buildDefaultRoleYaml('custom-role'))
+      setCreateCharterText(DEFAULT_CHARTER)
+      setCreateMcpJsonText(DEFAULT_MCP_JSON)
+      setCreateSkills([DEFAULT_SKILL])
+      setCreateStatusMsg(
+        t('rolesSavedMsg', {
+          id: saved.id,
+          scope: formatScope(t, saved.scope),
+          hash: saved.packHash,
+        }),
+      )
+      await onRefresh()
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCreateBusy(false)
     }
   }
 
   const handleToggleArchive = async (pack: LoadedRolePack, archived: boolean) => {
-    setBusy(true)
-    setError(null)
-    setStatusMsg(null)
+    setListBusy(true)
+    setListError(null)
+    setListStatusMsg(null)
     try {
       await api.setRoleArchived({
         teamId: snapshot.team.id,
@@ -216,19 +392,19 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
         scope: pack.scope,
         archived,
       })
-      setStatusMsg(archived ? t('rolesArchivedMsg', { id: pack.id }) : t('rolesRestoredMsg', { id: pack.id }))
+      setListStatusMsg(archived ? t('rolesArchivedMsg', { id: pack.id }) : t('rolesRestoredMsg', { id: pack.id }))
       await onRefresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setListError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setListBusy(false)
     }
   }
 
   const handleDelete = async (pack: LoadedRolePack) => {
-    setBusy(true)
-    setError(null)
-    setStatusMsg(null)
+    setListBusy(true)
+    setListError(null)
+    setListStatusMsg(null)
     try {
       await api.deleteRolePack({
         teamId: snapshot.team.id,
@@ -237,26 +413,28 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
       })
       setConfirmDeleteKey(null)
       if (editingTarget && editingTarget.id === pack.id && editingTarget.scope === pack.scope) {
-        resetToCreateMode()
+        closeEditRole()
       }
       if (preview && preview.roleId === pack.id && preview.scope === pack.scope) {
         setPreview(null)
+        setSelectedRoleKey(null)
       }
-      setStatusMsg(t('rolesDeletedMsg', { id: pack.id }))
+      setListStatusMsg(t('rolesDeletedMsg', { id: pack.id }))
       await onRefresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setListError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setListBusy(false)
     }
   }
 
   const handlePreview = async (id: string, roleScope: RoleScope) => {
-    setError(null)
+    setSelectedRoleKey(`${roleScope}:${id}`)
+    setListError(null)
     try {
       setPreview(await api.previewRolePack(snapshot.team.id, id, roleScope))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setListError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -270,102 +448,203 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
             const associatedCount = countAssociatedMembers(r)
             const lockedByMembers = associatedCount > 0
             const isConfirmingDelete = confirmDeleteKey === key
+            const isSelected = selectedRoleKey === key
+            const isEditing = editingTarget !== null && editingTarget.id === r.id && editingTarget.scope === r.scope
 
             return (
-              <div
-                key={key}
-                className={styles.row}
-                style={{
-                  justifyContent: 'space-between',
-                  padding: '8px 0',
-                  borderBottom: '1px solid var(--dsw-alias-border-l2, #eaeef2)',
-                  opacity: r.archived ? 0.72 : 1,
-                }}
-              >
-                <div>
-                  <strong>{r.config.name}</strong> <span className={styles.mono}>({r.id})</span>{' '}
-                  <span className={styles.badge}>{formatScope(t, r.scope)}</span>{' '}
-                  {r.archived && (
-                    <span className={`${styles.badge} ${styles.badgeWarn}`}>{t('rolesArchivedBadge')}</span>
-                  )}{' '}
-                  {associatedCount > 0 && (
-                    <span className={styles.badge}>{t('rolesAssociatedMembers', { count: associatedCount })}</span>
-                  )}{' '}
-                  <span className={styles.badge}>
-                    {t('rolesDefaultRuntime', { runtime: formatRuntime(t, r.config.runtime.default) })}
-                  </span>{' '}
-                  <span className={styles.muted}>
-                    {t('rolesMetaSummary', { skills: r.skills.length, mcp: r.config.capabilities.mcp.length })}
-                  </span>
-                </div>
-                <div className={styles.row}>
-                  <button type="button" className={styles.btn} onClick={() => startEditRole(r)}>
-                    {t('rolesEditBtn')}
-                  </button>
-                  <button type="button" className={styles.btn} onClick={() => void handlePreview(r.id, r.scope)}>
-                    {t('rolesPreviewBtn')}
-                  </button>
-                  {r.archived ? (
+              <div key={key} className={styles.tbRoleItem}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={`${r.config.name} (${r.id})`}
+                  className={`${styles.tbRoleRow} ${isSelected ? styles.tbRoleRowSelected : ''} ${
+                    isEditing ? styles.tbRoleRowEditing : ''
+                  }`}
+                  style={{ opacity: r.archived ? 0.72 : 1 }}
+                  onClick={() => void handlePreview(r.id, r.scope)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      void handlePreview(r.id, r.scope)
+                    }
+                  }}
+                >
+                  <div>
+                    <strong>{r.config.name}</strong> <span className={styles.mono}>({r.id})</span>{' '}
+                    <span className={styles.badge}>{formatScope(t, r.scope)}</span>{' '}
+                    {r.archived && (
+                      <span className={`${styles.badge} ${styles.badgeWarn}`}>{t('rolesArchivedBadge')}</span>
+                    )}{' '}
+                    {associatedCount > 0 && (
+                      <span className={styles.badge}>{t('rolesAssociatedMembers', { count: associatedCount })}</span>
+                    )}{' '}
+                    <span className={styles.badge}>
+                      {t('rolesDefaultRuntime', { runtime: formatRuntime(t, r.config.runtime.default) })}
+                    </span>{' '}
+                    <span className={styles.muted}>
+                      {t('rolesMetaSummary', { skills: r.skills.length, mcp: r.config.capabilities.mcp.length })}
+                    </span>
+                  </div>
+                  <div className={styles.row} onClick={e => e.stopPropagation()}>
                     <button
                       type="button"
-                      className={styles.btn}
-                      disabled={busy}
-                      onClick={() => void handleToggleArchive(r, false)}
+                      aria-expanded={isEditing}
+                      className={`${styles.btn} ${isEditing ? styles.btnPrimary : ''}`}
+                      onClick={e => {
+                        e.stopPropagation()
+                        toggleEditRole(r)
+                      }}
                     >
-                      {t('rolesRestoreBtn')}
+                      {t('rolesEditBtn')}
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={styles.btn}
-                      disabled={busy || lockedByMembers}
-                      title={lockedByMembers ? t('rolesInUseHint') : undefined}
-                      onClick={() => void handleToggleArchive(r, true)}
-                    >
-                      {t('rolesArchiveBtn')}
-                    </button>
-                  )}
-                  {isConfirmingDelete ? (
-                    <>
+                    {r.archived ? (
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={listBusy}
+                        onClick={e => {
+                          e.stopPropagation()
+                          void handleToggleArchive(r, false)
+                        }}
+                      >
+                        {t('rolesRestoreBtn')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={listBusy || lockedByMembers}
+                        title={lockedByMembers ? t('rolesInUseHint') : undefined}
+                        onClick={e => {
+                          e.stopPropagation()
+                          void handleToggleArchive(r, true)
+                        }}
+                      >
+                        {t('rolesArchiveBtn')}
+                      </button>
+                    )}
+                    {isConfirmingDelete ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnDanger}`}
+                          disabled={listBusy || lockedByMembers}
+                          onClick={e => {
+                            e.stopPropagation()
+                            void handleDelete(r)
+                          }}
+                        >
+                          {t('rolesConfirmDeleteBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          onClick={e => {
+                            e.stopPropagation()
+                            setConfirmDeleteKey(null)
+                          }}
+                        >
+                          {t('cancel')}
+                        </button>
+                      </>
+                    ) : (
                       <button
                         type="button"
                         className={`${styles.btn} ${styles.btnDanger}`}
-                        disabled={busy || lockedByMembers}
-                        onClick={() => void handleDelete(r)}
+                        disabled={listBusy || lockedByMembers}
+                        title={lockedByMembers ? t('rolesInUseHint') : undefined}
+                        onClick={e => {
+                          e.stopPropagation()
+                          setConfirmDeleteKey(key)
+                        }}
                       >
-                        {t('rolesConfirmDeleteBtn')}
+                        {t('rolesDeleteBtn')}
                       </button>
-                      <button type="button" className={styles.btn} onClick={() => setConfirmDeleteKey(null)}>
+                    )}
+                  </div>
+                </div>
+
+                {isEditing && (
+                  <form
+                    aria-label={t('rolesEditHeading', { id: r.id })}
+                    onSubmit={handleSaveEdit}
+                    className={styles.tbRoleInlineEditor}
+                  >
+                    <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                      <h5 style={{ margin: 0 }}>{t('rolesEditHeading', { id: r.id })}</h5>
+                      <button type="button" className={styles.btn} onClick={closeEditRole}>
                         {t('cancel')}
                       </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`${styles.btn} ${styles.btnDanger}`}
-                      disabled={busy || lockedByMembers}
-                      title={lockedByMembers ? t('rolesInUseHint') : undefined}
-                      onClick={() => setConfirmDeleteKey(key)}
-                    >
-                      {t('rolesDeleteBtn')}
-                    </button>
-                  )}
-                </div>
+                    </div>
+
+                    <label className={styles.muted}>{t('rolesIdLabel')}</label>
+                    <div className={styles.row} style={{ marginTop: 4, marginBottom: 4 }}>
+                      <input
+                        aria-label={t('rolesIdAria')}
+                        className={styles.input}
+                        style={{ flex: 1 }}
+                        value={r.id}
+                        disabled
+                      />
+                      <select
+                        aria-label={t('rolesScopeAria')}
+                        className={styles.select}
+                        style={{ width: 220 }}
+                        value={r.scope}
+                        disabled
+                      >
+                        <option value="project">{t('rolesScopeProjectOption')}</option>
+                        <option value="global">{t('rolesScopeGlobalOption')}</option>
+                      </select>
+                      <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={editBusy}>
+                        {t('rolesUpdateBtn')}
+                      </button>
+                    </div>
+                    <div className={styles.muted} style={{ marginBottom: 8 }}>
+                      {t('rolesIdLockedHint')}
+                    </div>
+
+                    <RolePackFields
+                      idPrefix="tb-edit"
+                      roleYamlText={editRoleYamlText}
+                      onRoleYamlChange={setEditRoleYamlText}
+                      charterText={editCharterText}
+                      onCharterChange={setEditCharterText}
+                      mcpJsonText={editMcpJsonText}
+                      onMcpJsonChange={setEditMcpJsonText}
+                      skills={editSkills}
+                      setSkills={setEditSkills}
+                    />
+
+                    {editStatusMsg && (
+                      <p style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)', marginBottom: 0 }}>
+                        {editStatusMsg}
+                      </p>
+                    )}
+                    {editError && (
+                      <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', marginBottom: 0 }}>
+                        {editError}
+                      </p>
+                    )}
+                  </form>
+                )}
               </div>
             )
           })}
+          {listStatusMsg && (
+            <p style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)', margin: '8px 0 0' }}>
+              {listStatusMsg}
+            </p>
+          )}
+          {listError && (
+            <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '8px 0 0' }}>{listError}</p>
+          )}
         </div>
 
-        <form onSubmit={handleSave} className={styles.card}>
+        <form aria-label={t('rolesCreateHeading')} onSubmit={handleCreate} className={styles.card}>
           <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-            <h4 style={{ margin: 0 }}>
-              {editingTarget ? t('rolesEditHeading', { id: editingTarget.id }) : t('rolesCreateHeading')}
-            </h4>
-            {editingTarget && (
-              <button type="button" className={styles.btn} onClick={resetToCreateMode}>
-                {t('rolesNewRoleBtn')}
-              </button>
-            )}
+            <h4 style={{ margin: 0 }}>{t('rolesCreateHeading')}</h4>
           </div>
 
           <label className={styles.muted}>{t('rolesIdLabel')}</label>
@@ -374,107 +653,41 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
               aria-label={t('rolesIdAria')}
               className={styles.input}
               style={{ flex: 1 }}
-              value={roleId}
-              disabled={editingTarget !== null}
+              value={createRoleId}
               placeholder={t('rolesIdPlaceholder')}
-              onChange={e => handleRoleIdChange(e.target.value)}
+              onChange={e => handleCreateRoleIdChange(e.target.value)}
             />
             <select
               aria-label={t('rolesScopeAria')}
               className={styles.select}
               style={{ width: 220 }}
-              value={scope}
-              disabled={editingTarget !== null}
-              onChange={e => setScope(e.target.value as RoleScope)}
+              value={createScope}
+              onChange={e => setCreateScope(e.target.value as RoleScope)}
             >
               <option value="project">{t('rolesScopeProjectOption')}</option>
               <option value="global">{t('rolesScopeGlobalOption')}</option>
             </select>
-            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>
-              {editingTarget ? t('rolesUpdateBtn') : t('rolesCreateBtn')}
+            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={createBusy}>
+              {t('rolesCreateBtn')}
             </button>
           </div>
-          {editingTarget && (
-            <div className={styles.muted} style={{ marginBottom: 8 }}>
-              {t('rolesIdLockedHint')}
-            </div>
+
+          <RolePackFields
+            idPrefix="tb-create"
+            roleYamlText={createRoleYamlText}
+            onRoleYamlChange={setCreateRoleYamlText}
+            charterText={createCharterText}
+            onCharterChange={setCreateCharterText}
+            mcpJsonText={createMcpJsonText}
+            onMcpJsonChange={setCreateMcpJsonText}
+            skills={createSkills}
+            setSkills={setCreateSkills}
+          />
+
+          {createStatusMsg && (
+            <p style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>{createStatusMsg}</p>
           )}
-
-          <label className={styles.muted}>role.yaml</label>
-          <textarea
-            className={`${styles.textarea} ${styles.mono}`}
-            rows={8}
-            value={roleYamlText}
-            onChange={e => setRoleYamlText(e.target.value)}
-          />
-          <label className={styles.muted}>{t('rolesCharterLabel')}</label>
-          <textarea
-            className={`${styles.textarea} ${styles.mono}`}
-            rows={4}
-            value={charterText}
-            onChange={e => setCharterText(e.target.value)}
-          />
-          <label className={styles.muted}>{t('rolesMcpLabel')}</label>
-          <textarea
-            className={`${styles.textarea} ${styles.mono}`}
-            rows={4}
-            value={mcpJsonText}
-            onChange={e => setMcpJsonText(e.target.value)}
-          />
-
-          <div className={styles.row} style={{ justifyContent: 'space-between', marginTop: 8, marginBottom: 4 }}>
-            <label className={styles.muted}>{t('rolesSkillsSectionLabel')}</label>
-            <button
-              type="button"
-              className={styles.btn}
-              onClick={() =>
-                setSkills(prev => [
-                  ...prev,
-                  {
-                    name: `skill-${prev.length + 1}`,
-                    content: `---\nname: skill-${prev.length + 1}\ndescription: Custom role skill\n---\n\n# Steps\n`,
-                  },
-                ])
-              }
-            >
-              {t('rolesAddSkillBtn')}
-            </button>
-          </div>
-
-          {skills.map((skill, idx) => (
-            <div key={idx} className={styles.card} style={{ padding: 8, marginBottom: 8 }}>
-              <div className={styles.row} style={{ marginBottom: 4 }}>
-                <input
-                  aria-label={`${t('rolesSkillLabel')} ${idx + 1}`}
-                  className={styles.input}
-                  style={{ flex: 1 }}
-                  value={skill.name}
-                  placeholder={t('rolesSkillNamePlaceholder')}
-                  onChange={e =>
-                    setSkills(prev => prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item)))
-                  }
-                />
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnDanger}`}
-                  onClick={() => setSkills(prev => prev.filter((_, i) => i !== idx))}
-                >
-                  {t('rolesRemoveSkillBtn')}
-                </button>
-              </div>
-              <textarea
-                className={`${styles.textarea} ${styles.mono}`}
-                rows={4}
-                value={skill.content}
-                onChange={e =>
-                  setSkills(prev => prev.map((item, i) => (i === idx ? { ...item, content: e.target.value } : item)))
-                }
-              />
-            </div>
-          ))}
-
-          {statusMsg && <p style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>{statusMsg}</p>}
-          {error && <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>{error}</p>}
+          {createError && <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>{createError}</p>}
         </form>
       </div>
 

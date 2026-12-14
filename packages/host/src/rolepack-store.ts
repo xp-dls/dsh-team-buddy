@@ -1,7 +1,7 @@
 /**
  * Layered RolePack store (Global + Project-scoped) with strict validation,
- * `.agents/skills/<skill>/SKILL.md` discovery, `mcp.json` single source of truth,
- * and 3-runtime materialization preview.
+ * `skills/<skill>/SKILL.md` discovery, `mcp.json` single source of truth,
+ * and runtime materialization preview.
  */
 
 import { createHash } from 'node:crypto'
@@ -13,6 +13,7 @@ import {
   memberDirName,
   RESERVED_MCP_TEAM_NAME,
   sanitizePathSegment,
+  TB_TOOL_NAMES,
   TeamBuddyError,
   validateRolePackConfig,
   type DiscoveredSkill,
@@ -93,6 +94,47 @@ export async function discoverSkillsInRoot(
   return found.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+async function computeDirectoryTreeHash(rootDir: string): Promise<string> {
+  const hash = createHash('sha256')
+  const walk = async (dir: string, relPrefix: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true })
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (relPrefix === '' && entry.name === '.seeded-manifest.json') continue
+      const fullPath = join(dir, entry.name)
+      const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        hash.update(`D:${relPath}\0`)
+        await walk(fullPath, relPath)
+      } else if (entry.isFile()) {
+        hash.update(`F:${relPath}\0`)
+        hash.update(await readFile(fullPath))
+        hash.update('\0')
+      }
+    }
+  }
+  await walk(rootDir, '')
+  return hash.digest('hex').slice(0, 24)
+}
+
+function safeSkillDirSlug(skill: DiscoveredSkill): string {
+  const dirBase = basename(skill.skillDir)
+  try {
+    return sanitizePathSegment(dirBase)
+  } catch {
+    try {
+      return sanitizePathSegment(skill.name)
+    } catch {
+      return `skill-${createHash('sha256').update(skill.skillDir).digest('hex').slice(0, 10)}`
+    }
+  }
+}
+
+interface SeededManifest {
+  version: 1
+  roles: Record<string, { seededHash: string; updatedAt: string }>
+}
+
 export class RolePackStore {
   constructor(
     private readonly globalRolesRoot: string,
@@ -104,21 +146,62 @@ export class RolePackStore {
   }
 
   /**
-   * Copy built-in templates into the global roles directory on first boot if absent.
+   * Synchronize bundled default RolePacks into the global roles directory:
+   * - Newly added bundled roles are copied in full.
+   * - Existing unmodified default roles are overwritten whenever the bundled version changes.
+   * - Default roles modified by the user (current tree hash != last seeded hash) are preserved untouched.
    */
   async ensureSeeded(): Promise<void> {
     await mkdir(this.globalRolesRoot, { recursive: true })
     if (!this.bundledTemplatesRoot || !(await existsDir(this.bundledTemplatesRoot))) return
-    const existing = await readdir(this.globalRolesRoot)
-    if (existing.length > 0) return
+
+    const manifestPath = join(this.globalRolesRoot, '.seeded-manifest.json')
+    let manifest: SeededManifest = { version: 1, roles: {} }
+    if (await existsFile(manifestPath)) {
+      try {
+        const parsed = JSON.parse(await readFile(manifestPath, 'utf8')) as Partial<SeededManifest>
+        if (parsed && typeof parsed === 'object' && parsed.roles && typeof parsed.roles === 'object') {
+          manifest = { version: 1, roles: { ...parsed.roles } }
+        }
+      } catch {
+        manifest = { version: 1, roles: {} }
+      }
+    }
+
     const templates = await readdir(this.bundledTemplatesRoot, { withFileTypes: true })
+    const now = new Date().toISOString()
+
     for (const entry of templates) {
       if (!entry.isDirectory()) continue
-      await cp(join(this.bundledTemplatesRoot, entry.name), join(this.globalRolesRoot, entry.name), {
-        recursive: true,
-        errorOnExist: false,
-      })
+      const roleId = entry.name
+      const srcDir = join(this.bundledTemplatesRoot, roleId)
+      if (!(await existsFile(join(srcDir, 'role.yaml')))) continue
+
+      const dstDir = join(this.globalRolesRoot, roleId)
+      const bundledHash = await computeDirectoryTreeHash(srcDir)
+      const prevSeededHash = manifest.roles[roleId]?.seededHash
+
+      if (!(await existsDir(dstDir))) {
+        await cp(srcDir, dstDir, { recursive: true, force: true })
+        manifest.roles[roleId] = { seededHash: bundledHash, updatedAt: now }
+        continue
+      }
+
+      const currentHash = await computeDirectoryTreeHash(dstDir)
+      const userModified = prevSeededHash !== undefined && currentHash !== prevSeededHash
+      if (userModified) {
+        // Preserve user-customized default role without overwriting.
+        continue
+      }
+
+      if (currentHash !== bundledHash) {
+        await rm(dstDir, { recursive: true, force: true })
+        await cp(srcDir, dstDir, { recursive: true, force: true })
+      }
+      manifest.roles[roleId] = { seededHash: bundledHash, updatedAt: now }
     }
+
+    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   }
 
   /**
@@ -210,7 +293,7 @@ export class RolePackStore {
     await writeFile(join(packDir, 'mcp.json'), input.mcpJsonText.trim() || '{\n  "mcpServers": {}\n}\n', 'utf8')
 
     if (input.skills !== undefined) {
-      const skillsRoot = join(packDir, '.agents', 'skills')
+      const skillsRoot = join(packDir, 'skills')
       await mkdir(skillsRoot, { recursive: true })
       const keptDirs = new Set<string>()
       for (const skill of input.skills) {
@@ -227,6 +310,11 @@ export class RolePackStore {
             const obsolete = assertInsideRoot(skillsRoot, join(skillsRoot, entry.name))
             await rm(obsolete, { recursive: true, force: true })
           }
+        }
+        // Clean up legacy `.agents/skills` copy if migrating an existing role pack on save.
+        const legacySkillsRoot = assertInsideRoot(packDir, join(packDir, '.agents', 'skills'))
+        if (await existsDir(legacySkillsRoot)) {
+          await rm(legacySkillsRoot, { recursive: true, force: true })
         }
       }
     }
@@ -297,8 +385,22 @@ export class RolePackStore {
         skillMap.set(skill.name, skill)
       }
     }
+    const seenRoleSkillRoots = new Set<string>()
+    const orderedRoleSkillRoots: string[] = []
     for (const relRoot of role.skills.roots) {
       const absRoot = assertInsideRoot(resolvedPackDir, resolve(resolvedPackDir, relRoot), true)
+      if (!seenRoleSkillRoots.has(absRoot)) {
+        seenRoleSkillRoots.add(absRoot)
+        orderedRoleSkillRoots.push(absRoot)
+      }
+    }
+    // Always include canonical `<rolePack>/skills` last so newly saved skills take precedence
+    // even if an older role.yaml still lists `./.agents/skills`.
+    const canonicalRoleSkillsRoot = assertInsideRoot(resolvedPackDir, resolve(resolvedPackDir, './skills'), true)
+    if (!seenRoleSkillRoots.has(canonicalRoleSkillsRoot)) {
+      orderedRoleSkillRoots.push(canonicalRoleSkillsRoot)
+    }
+    for (const absRoot of orderedRoleSkillRoots) {
       for (const skill of await discoverSkillsInRoot(absRoot, 'role')) {
         skillMap.set(skill.name, skill)
       }
@@ -363,7 +465,7 @@ export class RolePackStore {
           ],
         },
         { id: 'member-context', name: '@dsh-team-buddy/dsh-team-buddy/member-context' },
-        { id: 'team-tools', name: '@dsh-team-buddy/dsh-team-buddy/tools', config: { only: ['tb_context', 'tb_inbox', 'tb_post', 'tb_reply', 'tb_dm', 'tb_task_list', 'tb_task_claim', 'tb_task_update', 'tb_handoff', 'tb_status'] } },
+        { id: 'team-tools', name: '@dsh-team-buddy/dsh-team-buddy/tools', config: { only: [...TB_TOOL_NAMES] } },
         ...externalMcpNames.map(server => ({
           id: `mcp-${server}`,
           name: '@deepseek-ai/dsh-mcp-client',
@@ -376,11 +478,19 @@ export class RolePackStore {
       pack.config.runtime.options?.codex?.sandbox ??
       (pack.config.capabilities.fs === 'write' ? 'workspace-write' : 'read-only')
 
+    const codexRoleSkillPaths = pack.skills
+      .filter(s => s.source !== 'workspace')
+      .map(s => `.agents/skills/tb-${safeMember}-${safeSkillDirSlug(s)}/`)
+
     const codexPreview = [
       `# Codex runtime preview (app-server / OAR)`,
       `approvalPolicy = "${pack.config.runtime.options?.codex?.approvalPolicy ?? 'never'}"`,
       `sandbox = "${codexSandbox}"`,
       `model = "${pack.config.runtime.model?.codex || '<inherit default>'}"`,
+      `# Role skills materialized into worktree (hidden via .git/info/exclude):`,
+      ...(codexRoleSkillPaths.length > 0
+        ? codexRoleSkillPaths.map(p => `#   ${p}SKILL.md`)
+        : ['#   (none)']),
       `# MCP injected via thread/start.config or -c (no auth.json copy):`,
       `#   mcp_servers.team = team-bridge stdio (session-scoped Bearer token)`,
       ...externalMcpNames.map(s => `#   mcp_servers.${s} = ${pack.mcp.mcpServers[s]?.command ?? pack.mcp.mcpServers[s]?.url ?? ''}`),
@@ -398,7 +508,7 @@ export class RolePackStore {
     }
     const agyExcludeEntries = [
       `.agents/agents/tb-${safeMember}/`,
-      ...pack.skills.filter(s => s.source !== 'workspace').map(s => `.agents/skills/tb-${safeMember}-${sanitizePathSegment(s.name)}/`),
+      ...pack.skills.filter(s => s.source !== 'workspace').map(s => `.agents/skills/tb-${safeMember}-${safeSkillDirSlug(s)}/`),
     ]
 
     const agyAgentMd = [

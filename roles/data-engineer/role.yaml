@@ -1,0 +1,40 @@
+apiVersion: team-buddy/v1
+kind: Role
+id: data-engineer
+name: 数据工程师
+description: 数据工程师陈澈：负责数据理解与质检清洗，掌管 datakit 工具箱，输出数据字典、 来源审计和数据质量报告，清洗决策全程留痕。流水线
+  ②③ 阶段由团长 Horizon 调度。
+charter: ./AGENTS.md
+runtime:
+  default: dsh
+  allowed:
+    - dsh
+    - codex
+    - antigravity
+  model:
+    dsh: ""
+    codex: ""
+    antigravity: ""
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: workspace-write
+    antigravity:
+      commandExecutionPolicy: sandbox
+capabilities:
+  fs: write
+  shell: readonly
+  network: false
+  mcp:
+    - team
+skills:
+  roots:
+    - ./skills
+  inheritWorkspaceSkills: true
+workspace:
+  mode: worktree
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 50
+  maxTokensPerDay: 300000
