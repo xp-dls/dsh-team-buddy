@@ -12,12 +12,14 @@ import { promisify } from 'node:util'
 import {
   classifyRuntimeError,
   memberDirName,
+  resolveExternalRuntimeEnv,
   sanitizePathSegment,
   type LoadedRolePack,
   type MemberState,
   type PermissionDecision,
   type PermissionRequest,
   type RuntimeEvent,
+  type RuntimeModelInfo,
   type RuntimeProbeResult,
   type RuntimeRef,
   type SessionOrigin,
@@ -37,6 +39,75 @@ import {
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
 
 const execFileAsync = promisify(execFile)
+const AGY_MODEL_LIST_TIMEOUT_MS = 25_000
+const AGY_ACP_MODEL_LIST_TIMEOUT_MS = 25_000
+
+/**
+ * Parse Antigravity ACP `session/new` result (`{ models: { availableModels, currentModelId } }`)
+ * into normalized `RuntimeModelInfo` entries.
+ */
+export function parseAntigravityAcpModelsResult(rawResult: unknown): RuntimeModelInfo[] {
+  if (!rawResult || typeof rawResult !== 'object') return []
+  const modelsObj = (rawResult as { models?: unknown }).models
+  if (!modelsObj || typeof modelsObj !== 'object') return []
+  const available = (modelsObj as { availableModels?: unknown }).availableModels
+  if (!Array.isArray(available)) return []
+  const currentModelId =
+    typeof (modelsObj as { currentModelId?: unknown }).currentModelId === 'string'
+      ? (modelsObj as { currentModelId: string }).currentModelId.trim()
+      : ''
+  const seen = new Set<string>()
+  const out: RuntimeModelInfo[] = []
+  for (const item of available) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = String(rec.modelId ?? rec.id ?? '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const label = String(rec.name ?? rec.displayName ?? id).trim() || id
+    const description =
+      typeof rec.description === 'string' && rec.description.trim() ? rec.description.trim() : undefined
+    out.push({
+      id,
+      label,
+      ...(description ? { description } : {}),
+      ...(currentModelId && id === currentModelId ? { isDefault: true } : {}),
+    })
+  }
+  return out
+}
+
+/**
+ * Parse `agy models` stdout (`<model-id>\t<Display Name>`) into normalized `RuntimeModelInfo` entries.
+ */
+export function parseAntigravityModelsOutput(stdout: string): RuntimeModelInfo[] {
+  const out: RuntimeModelInfo[] = []
+  const seen = new Set<string>()
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    if (/^fetching\b/i.test(line) || /^available models/i.test(line)) continue
+    let id = ''
+    let label = ''
+    const tabIdx = line.indexOf('\t')
+    if (tabIdx !== -1) {
+      id = line.slice(0, tabIdx).trim()
+      label = line.slice(tabIdx + 1).trim()
+    } else {
+      const m = /^([a-z0-9][a-z0-9._:/-]*)\s{2,}(.+)$/i.exec(line)
+      if (!m?.[1]) continue
+      id = m[1].trim()
+      label = (m[2] ?? '').trim()
+    }
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      label: label || id,
+    })
+  }
+  return out
+}
 
 export interface AntigravityAdapterOptions {
   readonly executable?: string
@@ -96,7 +167,12 @@ function safeAgySkillSlug(skillDir: string, skillName: string): string {
   }
 }
 
-export function renderAntigravityAgentMd(role: LoadedRolePack, agentName: string, stableInstructions: string): string {
+export function renderAntigravityAgentMd(
+  role: LoadedRolePack,
+  agentName: string,
+  stableInstructions: string,
+  modelOverride?: string,
+): string {
   const tools: string[] = []
   if (role.config.capabilities.fs === 'read' || role.config.capabilities.fs === 'write') {
     tools.push('read_file', 'list_dir', 'grep_search')
@@ -107,7 +183,7 @@ export function renderAntigravityAgentMd(role: LoadedRolePack, agentName: string
   if (role.config.capabilities.shell !== 'none') {
     tools.push('run_command')
   }
-  const model = role.config.runtime.model?.antigravity || 'inherit'
+  const model = modelOverride?.trim() || role.config.runtime.model?.antigravity || 'inherit'
   const cmdPolicy = role.config.runtime.options?.antigravity?.commandExecutionPolicy ?? 'sandbox'
 
   return [
@@ -229,6 +305,145 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
+  private async listModelsViaAcp(exe: string, env: NodeJS.ProcessEnv): Promise<RuntimeModelInfo[]> {
+    const proc = spawn(exe, ['acp', '--stdio'], {
+      cwd: process.cwd(),
+      shell: process.platform === 'win32',
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env,
+    })
+    try {
+      const result = await new Promise<unknown>((resolveRpc, rejectRpc) => {
+        let settled = false
+        let buffer = ''
+        let stderr = ''
+        const finish = (err?: Error, val?: unknown) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          if (err) rejectRpc(err)
+          else resolveRpc(val)
+        }
+        const timer = setTimeout(() => {
+          finish(new Error(`Antigravity ACP model discovery timed out after ${AGY_ACP_MODEL_LIST_TIMEOUT_MS}ms`))
+        }, AGY_ACP_MODEL_LIST_TIMEOUT_MS)
+
+        proc.on('error', err => finish(err))
+        proc.on('exit', code => {
+          if (!settled) {
+            finish(
+              new Error(
+                `Antigravity ACP exited before session/new completed (code=${code ?? 'null'})${stderr ? `: ${stderr.trim()}` : ''}`,
+              ),
+            )
+          }
+        })
+        proc.stderr?.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8')
+        })
+        proc.stdout?.on('data', (chunk: Buffer) => {
+          buffer += chunk.toString('utf8')
+          let nl = buffer.indexOf('\n')
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl).trim()
+            buffer = buffer.slice(nl + 1)
+            nl = buffer.indexOf('\n')
+            if (!line) continue
+            try {
+              const msg = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } }
+              if (msg.id === 1) {
+                if (msg.error) {
+                  finish(new Error(msg.error.message ?? 'Antigravity ACP initialize failed'))
+                  return
+                }
+                proc.stdin?.write(
+                  `${JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 2,
+                    method: 'session/new',
+                    params: { cwd: process.cwd(), mcpServers: [] },
+                  })}\n`,
+                )
+              } else if (msg.id === 2) {
+                if (msg.error) {
+                  finish(new Error(msg.error.message ?? 'Antigravity ACP session/new failed'))
+                } else {
+                  finish(undefined, msg.result)
+                }
+                return
+              }
+            } catch {
+              // ignore non-JSON log lines
+            }
+          }
+        })
+
+        proc.stdin?.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: 1,
+              clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+              clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+            },
+          })}\n`,
+        )
+      })
+      return parseAntigravityAcpModelsResult(result)
+    } finally {
+      try {
+        proc.stdin?.end()
+      } catch {
+        // ignore
+      }
+      try {
+        if (process.platform === 'win32' && proc.pid) {
+          spawn('taskkill', ['/pid', String(proc.pid), '/t', '/f'], { windowsHide: true })
+        } else {
+          proc.kill('SIGTERM')
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async listModels(profile?: RuntimeProfile): Promise<RuntimeModelInfo[]> {
+    const exe = profile?.executable ?? this.executable
+    const env = await resolveExternalRuntimeEnv(process.env)
+
+    // 1. Prefer ACP `session/new` (returns availableModels + currentModelId in ~2-3s, WinINET-aware).
+    let acpError: unknown
+    try {
+      const fromAcp = await this.listModelsViaAcp(exe, env)
+      if (fromAcp.length > 0) return fromAcp
+    } catch (err) {
+      acpError = err
+    }
+
+    // 2. Fallback to `agy models` CLI with system proxy environment attached.
+    try {
+      const { stdout } = await execFileAsync(exe, ['models'], {
+        shell: process.platform === 'win32',
+        windowsHide: true,
+        timeout: AGY_MODEL_LIST_TIMEOUT_MS,
+        maxBuffer: 2 * 1024 * 1024,
+        env,
+      })
+      return parseAntigravityModelsOutput(stdout)
+    } catch (error) {
+      const stdout = typeof (error as { stdout?: unknown })?.stdout === 'string' ? (error as { stdout: string }).stdout : ''
+      const parsed = stdout ? parseAntigravityModelsOutput(stdout) : []
+      if (parsed.length > 0) {
+        return parsed
+      }
+      throw acpError ?? error
+    }
+  }
+
   async materialize(req: MaterializeRequest): Promise<MaterializedRuntime> {
     const safeMember = memberDirName(req.member.id)
     const agentName = `tb-${safeMember}`
@@ -237,7 +452,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
 
     const agentDir = join(baseRoot, '.agents', 'agents', agentName)
     await mkdir(agentDir, { recursive: true })
-    const agentMd = renderAntigravityAgentMd(req.role, agentName, req.stableInstructions)
+    const agentMd = renderAntigravityAgentMd(req.role, agentName, req.stableInstructions, req.member.modelOverride)
     await writeFile(join(agentDir, 'agent.md'), agentMd, 'utf8')
 
     const managedWorktreePaths: string[] = []
@@ -303,12 +518,13 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       args.push('--sandbox')
     }
 
+    const env = await resolveExternalRuntimeEnv(process.env)
     const proc = spawn(this.executable, args, {
       cwd: worktreePath,
       shell: process.platform === 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env,
     })
 
     const now = new Date().toISOString()

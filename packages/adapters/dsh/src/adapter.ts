@@ -39,6 +39,7 @@ import {
   type LoadedRolePack,
   type MemberState,
   type RuntimeEvent,
+  type RuntimeModelInfo,
   type RuntimeProbeResult,
   type RuntimeRef,
   type SessionOrigin,
@@ -61,6 +62,24 @@ export interface DshAdapterDeps {
   readonly ctx?: Context
   readonly dshVersion?: string
   readonly onSessionBound?: (memberId: string, sessionId: string) => void
+}
+
+function getCordisService<T>(ctx: Context | undefined, name: string): T | undefined {
+  if (!ctx) return undefined
+  const anyCtx = ctx as unknown as { get?: (k: string, strict?: boolean) => unknown } & Record<string, unknown>
+  if (typeof anyCtx.get === 'function') {
+    try {
+      const val = anyCtx.get(name, false)
+      if (val !== undefined) return val as T
+    } catch {
+      // fall through to direct property access for plain test mocks
+    }
+  }
+  try {
+    return anyCtx[name] as T | undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -265,6 +284,94 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
+  async listModels(): Promise<RuntimeModelInfo[]> {
+    const llm = getCordisService<{
+      listProviders?: () => ReadonlyArray<{ readonly id: string; readonly name?: string }>
+      listModels?: (provider: string) => Promise<
+        ReadonlyArray<{
+          readonly provider?: string
+          readonly id: string
+          readonly name?: string
+          readonly description?: string
+        }>
+      >
+    }>(this.deps.ctx, 'llm')
+    if (!llm?.listProviders || !llm.listModels) return []
+
+    const providers = llm.listProviders()
+    if (providers.length === 0) return []
+    const defaultModelSvc = getCordisService<{
+      currentSelection?: () => { readonly provider?: string; readonly model?: string } | undefined
+    }>(this.deps.ctx, 'agentDefaultModel')
+    let defaultSel: { readonly provider?: string; readonly model?: string } | undefined
+    try {
+      defaultSel = defaultModelSvc?.currentSelection?.()
+    } catch {
+      defaultSel = undefined
+    }
+
+    const perProvider = await Promise.allSettled(
+      providers.map(async provider => {
+        const list = await llm.listModels!(provider.id)
+        return { provider, list }
+      }),
+    )
+
+    const out: RuntimeModelInfo[] = []
+    const seen = new Set<string>()
+    for (const settled of perProvider) {
+      if (settled.status !== 'fulfilled') continue
+      const { provider, list } = settled.value
+      const providerDisplay = provider.name?.trim() || provider.id
+      for (const m of list) {
+        if (!m?.id) continue
+        const fullId = `${provider.id}/${m.id}`
+        if (seen.has(fullId)) continue
+        seen.add(fullId)
+        const baseName = m.name?.trim() || m.id
+        const label = providers.length > 1 ? `${baseName} (${providerDisplay})` : baseName
+        const isDefault =
+          defaultSel?.provider === provider.id && defaultSel?.model === m.id
+        out.push({
+          id: fullId,
+          label,
+          provider: provider.id,
+          modelId: m.id,
+          ...(m.description ? { description: m.description } : {}),
+          ...(isDefault ? { isDefault: true } : {}),
+        })
+      }
+    }
+    return out
+  }
+
+  private async resolveDshModelSelection(
+    rawOverride: string,
+  ): Promise<{ readonly provider: string; readonly model: string } | undefined> {
+    const trimmed = rawOverride.trim()
+    if (!trimmed) return undefined
+    const slashIdx = trimmed.indexOf('/')
+    if (slashIdx > 0 && slashIdx < trimmed.length - 1) {
+      return {
+        provider: trimmed.slice(0, slashIdx).trim(),
+        model: trimmed.slice(slashIdx + 1).trim(),
+      }
+    }
+    const discovered = await this.listModels()
+    const matched = discovered.find(m => m.modelId === trimmed || m.id === trimmed)
+    if (matched?.provider && matched.modelId) {
+      return { provider: matched.provider, model: matched.modelId }
+    }
+    const defaultModelSvc = getCordisService<{
+      currentSelection?: () => { readonly provider?: string; readonly model?: string } | undefined
+    }>(this.deps.ctx, 'agentDefaultModel')
+    const defaultProvider = defaultModelSvc?.currentSelection?.()?.provider
+    if (defaultProvider) {
+      return { provider: defaultProvider, model: trimmed }
+    }
+    return undefined
+  }
+
   async materialize(req: MaterializeRequest): Promise<MaterializedRuntime> {
     const dshDir = join(req.runtimeDir, 'dsh')
     await mkdir(dshDir, { recursive: true })
@@ -387,6 +494,24 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     }
 
     const skillMount = mountMemberSkillRoots(handle.agent.ctx, ctx.agentPresets, { skillDirs })
+
+    const rawModelOverride = (req.member.modelOverride || req.role.config.runtime.model?.dsh || '').trim()
+    if (rawModelOverride) {
+      try {
+        const selection = await this.resolveDshModelSelection(rawModelOverride)
+        const modelController = (
+          handle.agent as unknown as {
+            model?: { select?: (sel: { readonly provider: string; readonly model: string }) => void }
+          }
+        ).model
+        if (selection && typeof modelController?.select === 'function') {
+          modelController.select(selection)
+        }
+      } catch {
+        // Non-fatal: fall back to DSH default model if override cannot be resolved.
+      }
+    }
+
     const now = new Date().toISOString()
     const binding: RuntimeRef = { runtime: 'dsh', sessionId: handle.agent.id, presetId: preset.id }
 

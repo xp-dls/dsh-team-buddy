@@ -212,6 +212,26 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
     updateSettings: async () => snap.settings,
     getTaskDiff: async req => ({ taskId: req.taskId, diffText: '', truncated: false }),
     detectProjectVerificationCommands: async () => ({ commands: [] }),
+    listRuntimeModels: async () => ({
+      dsh: {
+        runtime: 'dsh',
+        models: [
+          { id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', provider: 'deepseek', modelId: 'deepseek-chat', isDefault: true },
+          { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', provider: 'deepseek', modelId: 'deepseek-reasoner' },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+      codex: {
+        runtime: 'codex',
+        models: [{ id: 'gpt-6-luna', label: 'GPT-6-Luna', isDefault: true }],
+        fetchedAt: new Date().toISOString(),
+      },
+      antigravity: {
+        runtime: 'antigravity',
+        models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }],
+        fetchedAt: new Date().toISOString(),
+      },
+    }),
     probeHealth: async () => snap.health,
     pickDirectory: async () => null,
     ensureProjectSession: async () => ({ sessionId: null }),
@@ -527,10 +547,13 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(roleListbox.textContent).not.toContain('Archived Role')
     fireEvent.click(within(roleListbox).getByRole('option', { name: /Reviewer/ }))
 
-    // Add Team Member modal includes Display Name and Model Override fields
+    // Add Team Member modal includes Display Name and Model Override dropdown
     fireEvent.change(within(addMemberDialog).getByLabelText('Member handle'), { target: { value: 'impl-2' } })
     fireEvent.change(within(addMemberDialog).getByLabelText('Display Name'), { target: { value: 'Impl Two' } })
-    fireEvent.change(within(addMemberDialog).getByLabelText('Model Override'), { target: { value: 'deepseek-reasoner' } })
+    fireEvent.click(within(addMemberDialog).getByRole('combobox', { name: 'Model Override' }))
+    const modelListbox = screen.getByRole('listbox', { name: 'Model Override' })
+    await waitFor(() => expect(within(modelListbox).getByRole('option', { name: /DeepSeek Reasoner/ })).toBeTruthy())
+    fireEvent.click(within(modelListbox).getByRole('option', { name: /DeepSeek Reasoner/ }))
     fireEvent.click(within(addMemberDialog).getByRole('button', { name: 'Add Member' }))
     await waitFor(() =>
       expect(addMember).toHaveBeenCalledWith(
@@ -617,16 +640,28 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Approvals/ }))
     expect(screen.getByText('Run pnpm test')).toBeTruthy()
 
-    // Navigate to Project Specs page: defaults to Project Spec tab (with rescan & save), second tab is Collaboration Spec
+    // Navigate to Project Specs page: defaults to Project Spec tab in read-only mode until Edit is clicked
     fireEvent.click(screen.getByRole('button', { name: 'Project Specs' }))
     expect(screen.getByText('Project Specification (.team-buddy/PROJECT.md)')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Rescan Workspace & Regenerate' }))
-    await waitFor(() => expect(scanProjectSpec).toHaveBeenCalledWith({ teamId: 'team-1', persist: false }))
     const projectSpecEditor = screen.getByLabelText(
       'Project Specification (.team-buddy/PROJECT.md)',
     ) as HTMLTextAreaElement
+    const rescanBtn = screen.getByRole('button', { name: 'Rescan Workspace & Regenerate' }) as HTMLButtonElement
+    expect(projectSpecEditor.disabled).toBe(true)
+    expect(rescanBtn.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save Project Spec' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(projectSpecEditor.disabled).toBe(false)
+    expect(rescanBtn.disabled).toBe(false)
+    const saveSpecBtn = screen.getByRole('button', { name: 'Save Project Spec' }) as HTMLButtonElement
+    expect(saveSpecBtn.disabled).toBe(false)
+
+    fireEvent.click(rescanBtn)
+    await waitFor(() => expect(scanProjectSpec).toHaveBeenCalledWith({ teamId: 'team-1', persist: false }))
     await waitFor(() => expect(projectSpecEditor.value).toContain('# Project Specification: Core Repo Team'))
-    fireEvent.click(screen.getByRole('button', { name: 'Save Project Spec' }))
+    fireEvent.click(saveSpecBtn)
     await waitFor(() =>
       expect(saveProjectSpec).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -635,18 +670,33 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         }),
       ),
     )
+    await waitFor(() => expect(projectSpecEditor.disabled).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Save Project Spec' })).toBeNull()
 
-    // Switch to Collaboration Spec sub-tab: switching template auto-updates playbook content,
-    // selecting Custom clears playbook content, Global Workflow Templates board is removed,
-    // and Human Confirmation Gate renders in its own inner card below the playbook
+    // Switch to Collaboration Spec sub-tab: starts read-only until Edit is clicked;
+    // switching template auto-updates playbook content, selecting Custom clears playbook content,
+    // Global Workflow Templates board is removed, and Human Confirmation Gate renders in its own inner card below the playbook
     fireEvent.click(screen.getByRole('button', { name: 'Collaboration Spec' }))
     expect(screen.getByText('Team Collaboration Workflow')).toBeTruthy()
     expect(screen.queryByText('Global Workflow Templates')).toBeNull()
     const templateSelect = screen.getByLabelText('Workflow Playbook Template') as HTMLSelectElement
     const playbookTextarea = screen.getByLabelText('Project Playbook (.team-buddy/WORKFLOW.md)') as HTMLTextAreaElement
+    const humanGateSelect = screen.getByLabelText('Human Confirmation Gate') as HTMLSelectElement
     const humanGateHeading = screen.getByRole('heading', { name: 'Human Confirmation Gate' })
     expect(templateSelect.compareDocumentPosition(playbookTextarea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(playbookTextarea.compareDocumentPosition(humanGateHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(templateSelect.disabled).toBe(true)
+    expect(playbookTextarea.disabled).toBe(true)
+    expect(humanGateSelect.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save Collaboration Spec' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(templateSelect.disabled).toBe(false)
+    expect(playbookTextarea.disabled).toBe(false)
+    expect(humanGateSelect.disabled).toBe(false)
+    const saveWorkflowBtn = screen.getByRole('button', { name: 'Save Collaboration Spec' }) as HTMLButtonElement
+    expect(saveWorkflowBtn.disabled).toBe(false)
 
     fireEvent.change(templateSelect, { target: { value: 'custom' } })
     expect(playbookTextarea.value).toBe('')
@@ -654,11 +704,11 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.change(templateSelect, { target: { value: 'software-delivery' } })
     expect(playbookTextarea.value).toContain('Software Delivery Collaboration Playbook')
 
-    fireEvent.change(screen.getByLabelText('Human Confirmation Gate'), { target: { value: 'custom' } })
+    fireEvent.change(humanGateSelect, { target: { value: 'custom' } })
     fireEvent.change(screen.getByLabelText('Natural-Language Human Confirmation Rules (optional in any mode)'), {
       target: { value: 'Confirm DB migrations and release merges with @human' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Collaboration Spec' }))
+    fireEvent.click(saveWorkflowBtn)
     await waitFor(() =>
       expect(updateSettings).toHaveBeenCalledWith(
         'team-1',
@@ -669,6 +719,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         }),
       ),
     )
+    await waitFor(() => expect(templateSelect.disabled).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Save Collaboration Spec' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Template Name'), { target: { value: 'Mobile Agile Flow' } })
     fireEvent.change(screen.getByLabelText('Template Description (optional)'), {
@@ -919,12 +971,15 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1' }))
     await waitFor(() => expect(screen.getByText('Hello @rev')).toBeTruthy())
 
-    // 1. Open Project Specs -> Collaboration Spec, switch to Triad Contract, configure commands + checkbox + debate rounds
+    // 1. Open Project Specs -> Collaboration Spec, click Edit, switch to Triad Contract, configure commands + checkbox + debate rounds
     fireEvent.click(screen.getByRole('button', { name: 'Project Specs' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Collaboration Spec' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Collaboration Spec' }))
 
     const tplSelect = screen.getByLabelText('Workflow Playbook Template') as HTMLSelectElement
+    expect(tplSelect.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(tplSelect.disabled).toBe(false)
     fireEvent.change(tplSelect, { target: { value: 'triad-contract' } })
 
     await waitFor(() => expect(screen.getByLabelText(/Objective Verification Commands/)).toBeTruthy())
@@ -966,5 +1021,278 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(within(dialog).getByText('Independent Validator Tests: tests/validator-auth.spec.ts')).toBeTruthy()
     await waitFor(() => expect(getTaskDiff).toHaveBeenCalledWith({ teamId: 'team-1', taskId: 'task-triad-final' }))
     await waitFor(() => expect(within(dialog).getByText(/verifyToken = \(\) => true/)).toBeTruthy())
+  })
+
+  it('unifies both Add Team Member modal titles to 添加团队成员 and switches runtime-discovered models in ModelOverrideDropdown', async () => {
+    const base = buildFixtureSnapshot()
+    const addMember = vi.fn(async req => ({
+      ...base.members[0]!,
+      id: 'member-new',
+      handle: req.handle,
+      runtime: req.runtime ?? 'dsh',
+      modelOverride: req.modelOverride,
+    }))
+    const listRuntimeModels = vi.fn(async (req?: { runtime?: 'dsh' | 'codex' | 'antigravity'; refresh?: boolean }) => ({
+      dsh: {
+        runtime: 'dsh' as const,
+        models: [{ id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', isDefault: true }],
+        fetchedAt: new Date().toISOString(),
+      },
+      codex: {
+        runtime: 'codex' as const,
+        models: [
+          { id: 'gpt-6-luna', label: 'GPT-6-Luna', isDefault: true },
+          ...(req?.refresh ? [{ id: 'gpt-6-pro', label: 'GPT-6-Pro' }] : []),
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+      antigravity: {
+        runtime: 'antigravity' as const,
+        models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }],
+        fetchedAt: new Date().toISOString(),
+      },
+    }))
+
+    const api = makeMockApi(base, { addMember, listRuntimeModels })
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText('Hello @rev')).toBeTruthy())
+
+    // 1. Sidebar '+' button opens CreateMemberModal with unified title '添加团队成员'
+    fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
+    const sidebarModal = await screen.findByRole('dialog', { name: '添加团队成员' })
+    expect(within(sidebarModal).getByRole('heading', { name: '添加团队成员' })).toBeTruthy()
+
+    // Switch runtime to Codex CLI -> dropdown fetches Codex models, Refresh reloads, selecting option submits modelOverride
+    fireEvent.change(within(sidebarModal).getByLabelText('Harness / 运行时'), { target: { value: 'codex' } })
+    fireEvent.click(within(sidebarModal).getByRole('combobox', { name: '模型覆盖（可选）' }))
+    const listbox = screen.getByRole('listbox', { name: '模型覆盖（可选）' })
+    await waitFor(() => expect(within(listbox).getByRole('option', { name: /GPT-6-Luna/ })).toBeTruthy())
+
+    fireEvent.click(within(listbox).getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(listRuntimeModels).toHaveBeenCalledWith({ runtime: 'codex', refresh: true }))
+    await waitFor(() => expect(within(listbox).getByRole('option', { name: /GPT-6-Pro/ })).toBeTruthy())
+    fireEvent.click(within(listbox).getByRole('option', { name: /GPT-6-Pro/ }))
+
+    fireEvent.change(within(sidebarModal).getByLabelText('成员代号（不可重复，同时作为对话名称）'), {
+      target: { value: 'codex-pro' },
+    })
+    fireEvent.click(within(sidebarModal).getByRole('button', { name: '创建成员' }))
+    await waitFor(() =>
+      expect(addMember).toHaveBeenCalledWith(
+        expect.objectContaining({
+          handle: 'codex-pro',
+          runtime: 'codex',
+          modelOverride: 'gpt-6-pro',
+        }),
+      ),
+    )
+
+    // 2. Members page '+ 添加成员' modal also has unified title '添加团队成员' and supports custom model fallback
+    fireEvent.click(screen.getByRole('button', { name: '角色与成员' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /成员 \(1\)/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /成员 \(1\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /\+ 添加成员/ }))
+    const membersModal = await screen.findByRole('dialog', { name: '添加团队成员' })
+    expect(within(membersModal).getByRole('heading', { name: '添加团队成员' })).toBeTruthy()
+
+    fireEvent.click(within(membersModal).getByRole('combobox', { name: '模型覆盖' }))
+    const membersListbox = screen.getByRole('listbox', { name: '模型覆盖' })
+    const searchInput = within(membersListbox).getByLabelText('搜索模型，或输入自定义模型 ID…')
+    fireEvent.change(searchInput, { target: { value: 'custom/my-local-model' } })
+    fireEvent.click(within(membersListbox).getByRole('option', { name: /使用自定义模型：「custom\/my-local-model」/ }))
+    fireEvent.change(within(membersModal).getByLabelText('成员代号'), { target: { value: 'custom-dev' } })
+    fireEvent.click(within(membersModal).getByRole('button', { name: '添加成员' }))
+    await waitFor(() =>
+      expect(addMember).toHaveBeenCalledWith(
+        expect.objectContaining({
+          handle: 'custom-dev',
+          modelOverride: 'custom/my-local-model',
+        }),
+      ),
+    )
+  })
+
+  it('renders Harness icons (without @ prefix), running spinner, and queued bucket count to the left of member row actions', async () => {
+    const base = buildFixtureSnapshot()
+    const now = new Date().toISOString()
+    const snap: TeamSnapshot = {
+      ...base,
+      members: [
+        {
+          ...base.members[0]!,
+          id: 'member-dsh',
+          handle: 'rev',
+          displayName: 'Reviewer',
+          runtime: 'dsh',
+          state: 'idle',
+          dmThreadId: 'th-dm-dsh',
+        },
+        {
+          ...base.members[0]!,
+          id: 'member-codex',
+          handle: 'coder',
+          displayName: '开发工程师',
+          runtime: 'codex',
+          state: 'running',
+          pendingQueueCount: 3,
+          dmThreadId: 'th-dm-codex',
+        },
+        {
+          ...base.members[0]!,
+          id: 'member-agy',
+          handle: 'architect',
+          displayName: '架构师',
+          runtime: 'antigravity',
+          state: 'running',
+          dmThreadId: 'th-dm-agy',
+        },
+      ],
+      threads: [
+        base.threads[0]!,
+        { id: 'th-dm-dsh', teamId: 'team-1', kind: 'dm', title: 'rev', participants: ['human', 'member-dsh'], closed: false, createdAt: now, updatedAt: now },
+        { id: 'th-dm-codex', teamId: 'team-1', kind: 'dm', title: 'coder', participants: ['human', 'member-codex'], closed: false, createdAt: now, updatedAt: now },
+        { id: 'th-dm-agy', teamId: 'team-1', kind: 'dm', title: 'architect', participants: ['human', 'member-agy'], closed: false, createdAt: now, updatedAt: now },
+      ],
+    }
+
+    const api = makeMockApi(snap)
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText('Hello @rev')).toBeTruthy())
+
+    // 1. DSH idle member: has DSH harness icon, no '@' prefix, no spinner/queue badge
+    const revActionBtn = screen.getByRole('button', { name: '成员对话操作 rev' })
+    const revRow = revActionBtn.closest('div')?.parentElement as HTMLElement
+    expect(revRow.querySelector('[data-harness-icon="dsh"]')).toBeTruthy()
+    expect(revRow.textContent).not.toContain('@')
+    expect(revRow.querySelector('[data-member-status="rev"]')).toBeNull()
+
+    // 2. Codex running member with 3 queued buckets: has Codex icon, no '@' prefix,
+    //    and status cluster (spinner + numeric pill '3') sits immediately left of '...' anchor
+    const coderActionBtn = screen.getByRole('button', { name: '成员对话操作 coder' })
+    const coderActionAnchor = coderActionBtn.parentElement as HTMLElement
+    const coderRow = coderActionAnchor.parentElement as HTMLElement
+    expect(coderRow.querySelector('[data-harness-icon="codex"]')).toBeTruthy()
+    expect(coderRow.textContent).not.toContain('@')
+    const coderStatus = coderActionAnchor.previousElementSibling as HTMLElement
+    expect(coderStatus?.getAttribute('data-member-status')).toBe('coder')
+    expect(within(coderStatus).getByRole('status', { name: 'coder 正在执行任务' })).toBeTruthy()
+    const queueBadge = coderStatus.querySelector('[data-queue-count="3"]')
+    expect(queueBadge?.textContent).toBe('3')
+
+    // 3. Antigravity running member with 0 queued buckets: has Antigravity icon, spinner, no queue badge
+    const agyActionBtn = screen.getByRole('button', { name: '成员对话操作 architect' })
+    const agyActionAnchor = agyActionBtn.parentElement as HTMLElement
+    const agyRow = agyActionAnchor.parentElement as HTMLElement
+    expect(agyRow.querySelector('[data-harness-icon="antigravity"]')).toBeTruthy()
+    expect(agyRow.textContent).not.toContain('@')
+    const agyStatus = agyActionAnchor.previousElementSibling as HTMLElement
+    expect(agyStatus?.getAttribute('data-member-status')).toBe('architect')
+    expect(within(agyStatus).getByRole('status', { name: 'architect 正在执行任务' })).toBeTruthy()
+    expect(agyStatus.querySelector('[data-queue-count]')).toBeNull()
+  })
+
+  it('shows @member quick buttons and mention autocomplete only in Project Main Chat, not in member DM conversations', async () => {
+    const base = buildFixtureSnapshot()
+    const now = new Date().toISOString()
+    const snap: TeamSnapshot = {
+      ...base,
+      messages: [],
+      members: [
+        {
+          ...base.members[0]!,
+          id: 'member-1',
+          handle: 'product',
+          displayName: '产品经理',
+          runtime: 'dsh',
+          dmThreadId: 'th-dm-product',
+        },
+        {
+          ...base.members[0]!,
+          id: 'member-2',
+          handle: 'architect',
+          displayName: '架构师',
+          runtime: 'antigravity',
+          dmThreadId: 'th-dm-architect',
+        },
+      ],
+      threads: [
+        base.threads[0]!,
+        { id: 'th-dm-product', teamId: 'team-1', kind: 'dm', title: 'product', participants: ['human', 'member-1'], closed: false, createdAt: now, updatedAt: now },
+        { id: 'th-dm-architect', teamId: 'team-1', kind: 'dm', title: 'architect', participants: ['human', 'member-2'], closed: false, createdAt: now, updatedAt: now },
+      ],
+    }
+
+    const api = makeMockApi(snap)
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+
+    // 1. In Project Main Chat: empty-state @member buttons, composer footer @member chips, and '@' autocomplete all work
+    await waitFor(() => expect(screen.getByRole('button', { name: '@product (DSH 原生)' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: '@architect (Antigravity ACP)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '@product' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '@architect' })).toBeTruthy()
+
+    const composer = screen.getByLabelText('消息输入框') as HTMLTextAreaElement
+    fireEvent.change(composer, { target: { value: '@', selectionStart: 1 } })
+    expect(screen.getByRole('listbox', { name: '提及团队成员或 @用户' })).toBeTruthy()
+
+    // 2. Switch to member DM conversation ('product'): no @member quick buttons anywhere, no '@' mention popup
+    fireEvent.click(screen.getByRole('button', { name: /product.*产品经理/ }))
+    await waitFor(() =>
+      expect(screen.getByText('与 product (产品经理) 的独立对话还没有消息，直接发送即可开始对话。')).toBeTruthy(),
+    )
+    expect(screen.queryByRole('button', { name: '@product (DSH 原生)' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '@architect (Antigravity ACP)' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '@product' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '@architect' })).toBeNull()
+    expect(composer.placeholder).toBe('直接向 product (产品经理) 发送消息……')
+
+    fireEvent.change(composer, { target: { value: '@', selectionStart: 1 } })
+    expect(screen.queryByRole('listbox', { name: '提及团队成员或 @用户' })).toBeNull()
+  })
+
+  it('preserves unsaved Collaboration Spec template selection across background snapshot refreshes', async () => {
+    let pollTick = 0
+    const api = makeMockApi(buildFixtureSnapshot(), {
+      snapshot: async () => {
+        pollTick += 1
+        const fresh = buildFixtureSnapshot()
+        // Simulate an unrelated background update (e.g. member starts running, new version & fresh settings object)
+        return {
+          ...fresh,
+          version: fresh.version + pollTick,
+          members: fresh.members.map(m => ({ ...m, state: pollTick > 1 ? 'running' : 'idle' })),
+          settings: { ...fresh.settings, workflowTemplate: 'freeform' },
+        }
+      },
+    })
+
+    const dataStore = new (await import('@dsh-team-buddy/dsh-team-buddy/client')).TeamBuddyDataStore(api)
+    render(React.createElement(TeamBuddyApp, { api, dataStore, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText('Hello @rev')).toBeTruthy())
+
+    // Open Project Specs -> Collaboration Spec (starts read-only)
+    fireEvent.click(screen.getByRole('button', { name: '项目规范' }))
+    fireEvent.click(await screen.findByRole('button', { name: '协作规范' }))
+
+    const templateSelect = (await screen.findByLabelText('协作规范模板')) as HTMLSelectElement
+    expect(templateSelect.value).toBe('freeform')
+    expect(templateSelect.disabled).toBe(true)
+
+    // Enter edit mode and switch template to software-delivery (unsaved)
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    expect(templateSelect.disabled).toBe(false)
+    fireEvent.change(templateSelect, { target: { value: 'software-delivery' } })
+    expect(templateSelect.value).toBe('software-delivery')
+
+    // Trigger a background dataStore.refreshAll() returning a brand-new snapshot & settings object reference
+    await dataStore.refreshAll()
+
+    // Unsaved template selection must NOT snap back to freeform
+    expect((screen.getByLabelText('协作规范模板') as HTMLSelectElement).value).toBe('software-delivery')
+
+    // Clicking Cancel reverts unsaved changes and locks the form back to read-only
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect((screen.getByLabelText('协作规范模板') as HTMLSelectElement).value).toBe('freeform')
+    expect((screen.getByLabelText('协作规范模板') as HTMLSelectElement).disabled).toBe(true)
   })
 })

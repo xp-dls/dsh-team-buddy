@@ -7,6 +7,7 @@ import type {
   PermissionDecision,
   RuntimeEvent,
   RuntimeKind,
+  RuntimeModelInfo,
   RuntimeProbeResult,
   RuntimeRef,
   SessionOrigin,
@@ -102,6 +103,9 @@ export interface RuntimeAdapter {
 
   /** Probe binary, version, authentication, and capabilities without side effects. */
   probe(profile?: RuntimeProfile): Promise<RuntimeProbeResult>
+
+  /** Optional live discovery of available models for this runtime. */
+  listModels?(profile?: RuntimeProfile): Promise<RuntimeModelInfo[]>
 
   /** Materialize RolePack + project skills into runtime-native config (idempotent). */
   materialize(req: MaterializeRequest): Promise<MaterializedRuntime>

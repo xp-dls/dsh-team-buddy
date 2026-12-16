@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { LoadedRolePack, Member, MemberScope, RoleScope, RuntimeKind, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { formatRuntime, useI18n } from './i18n.js'
+import { ModelOverrideDropdown } from './ModelOverrideDropdown.js'
 import { RolePackDropdown } from './RolePackDropdown.js'
 import type { TeamBuddyClientApi } from './types.js'
 import styles from './styles.module.css'
@@ -240,7 +241,10 @@ export function CreateMemberModal({
               value={roleKey}
               onChange={(nextKey, found) => {
                 setRoleKey(nextKey)
-                setRuntime(found.config.runtime.default)
+                if (found.config.runtime.default !== runtime) {
+                  setRuntime(found.config.runtime.default)
+                  setModelOverride('')
+                }
               }}
             />
           </div>
@@ -254,7 +258,10 @@ export function CreateMemberModal({
               aria-label={t('memberHarnessLabel')}
               className={styles.select}
               value={runtime}
-              onChange={e => setRuntime(e.target.value as RuntimeKind)}
+              onChange={e => {
+                setRuntime(e.target.value as RuntimeKind)
+                setModelOverride('')
+              }}
             >
               {allowedRuntimes.map(rt => (
                 <option key={rt} value={rt}>
@@ -281,12 +288,14 @@ export function CreateMemberModal({
             <label className={styles.muted} htmlFor="tb-modal-member-model">
               {t('memberModelOverrideLabel')}
             </label>
-            <input
+            <ModelOverrideDropdown
               id="tb-modal-member-model"
-              className={styles.input}
-              placeholder={t('memberModelOverridePlaceholder')}
+              ariaLabel={t('memberModelOverrideLabel')}
+              runtime={runtime}
+              roleDefaultModel={selectedRole?.config.runtime.model?.[runtime]}
               value={modelOverride}
-              onChange={e => setModelOverride(e.target.value)}
+              api={api}
+              onChange={setModelOverride}
             />
           </div>
 

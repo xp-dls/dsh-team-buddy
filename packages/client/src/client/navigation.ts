@@ -212,12 +212,22 @@ export class TeamBuddyDataStore {
             }
           }
         }
+        const nextWorkflowTemplates = fetchedTemplates ?? snapshotTemplates ?? this.state.workflowTemplates
+        if (
+          !this.state.loading &&
+          this.state.error === null &&
+          JSON.stringify(teams) === JSON.stringify(this.state.teams) &&
+          JSON.stringify(snapshots) === JSON.stringify(this.state.snapshots) &&
+          JSON.stringify(nextWorkflowTemplates) === JSON.stringify(this.state.workflowTemplates)
+        ) {
+          return
+        }
         this.emit({
           loading: false,
           error: null,
           teams,
           snapshots,
-          workflowTemplates: fetchedTemplates ?? snapshotTemplates ?? this.state.workflowTemplates,
+          workflowTemplates: nextWorkflowTemplates,
         })
       } catch (err) {
         this.emit({

@@ -593,6 +593,98 @@
   text-align: left;
 }
 
+.tbThreadLabelWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tbThreadTitleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.tbHarnessIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 1;
+}
+
+.tbHarnessIconCodex {
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+
+.tbHarnessIconImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.tbThreadStatusCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-right: 1px;
+}
+
+@keyframes tbSpinnerRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tbRunningSpinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid rgba(77, 107, 254, 0.22);
+  border-top-color: #4d6bfe;
+  border-right-color: #10b981;
+  animation: tbSpinnerRotate 0.85s linear infinite;
+  flex: none;
+}
+
+.tbRunningSpinnerWaiting {
+  border-color: rgba(245, 158, 11, 0.24);
+  border-top-color: #f59e0b;
+  border-right-color: #d97706;
+}
+
+.tbQueueCountBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-button-primary-fill, #0969da);
+  background: linear-gradient(135deg, rgba(77, 107, 254, 0.14), rgba(9, 105, 218, 0.22));
+  border: 1px solid rgba(77, 107, 254, 0.34);
+  box-shadow: 0 1px 2px rgba(9, 105, 218, 0.1);
+  flex: none;
+}
+
 .tbThreadMoreBtn {
   width: 22px;
   height: 22px;
@@ -1145,6 +1237,16 @@
 .textarea:hover:not(:disabled),
 .select:hover:not(:disabled) {
   border-color: var(--dsw-alias-border-l2, #9aa4b2);
+}
+
+.input:disabled,
+.textarea:disabled,
+.select:disabled {
+  background-color: var(--dsw-alias-bg-disabled, rgba(128, 128, 128, 0.1));
+  color: var(--dsw-alias-label-tertiary, #6e7781);
+  border-color: var(--dsw-alias-border-l3, #d8dee4);
+  cursor: not-allowed;
+  opacity: 0.78;
 }
 
 .input:focus,

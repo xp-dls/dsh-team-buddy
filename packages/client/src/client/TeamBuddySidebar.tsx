@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { Member, Team, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { formatThreadKind, useI18n } from './i18n.js'
+import { formatRuntime, formatThreadKind, useI18n } from './i18n.js'
 import type { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 import { CreateMemberModal } from './CreateMemberModal.js'
+import { HarnessIcon } from './HarnessIcon.js'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi, type TeamBuddyPage } from './types.js'
 import styles from './styles.module.css'
 
@@ -141,6 +142,22 @@ export function TeamBuddySidebar({
   const [removingProject, setRemovingProject] = useState<Team | null>(null)
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
+
+  const hasActiveMemberWork = Object.values(data.snapshots).some(snap =>
+    snap.members.some(
+      m => m.state === 'running' || m.state === 'waiting_approval' || (m.pendingQueueCount ?? 0) > 0,
+    ),
+  )
+
+  useEffect(() => {
+    if (nav.mode !== 'team-buddy' || data.teams.length === 0) return
+    const intervalMs = hasActiveMemberWork ? 2000 : 5000
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void dataStore.refreshAll()
+    }, intervalMs)
+    return () => window.clearInterval(timer)
+  }, [nav.mode, data.teams.length, hasActiveMemberWork, dataStore])
 
   useEffect(() => {
     if (!openMenu) return
@@ -702,9 +719,12 @@ export function TeamBuddySidebar({
 
                           const member = resolveMemberForThread(th, members)
                           const label = th.kind === 'main' ? t('sidebarMainChat') : th.title
-                          const icon = th.kind === 'main' ? '#' : th.kind === 'dm' ? '@' : '💬'
+                          const nonMemberIcon = th.kind === 'main' ? '#' : th.kind === 'dm' ? '@' : '💬'
                           const threadMenuId = `thread:${team.id}:${th.id}`
                           const threadMenuOpen = openMenu?.key === threadMenuId
+                          const isMemberActive =
+                            member?.state === 'running' || member?.state === 'waiting_approval'
+                          const pendingQueueCount = member?.pendingQueueCount ?? 0
 
                           return (
                             <div key={th.id} className={styles.tbThreadRow}>
@@ -713,31 +733,68 @@ export function TeamBuddySidebar({
                                 className={`${styles.tbThreadBtn} ${isActive ? styles.tbThreadBtnActive : ''}`}
                                 onClick={() => onOpenConversation(team.id, th.id)}
                               >
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {icon} {label}
-                                  {member && member.displayName && member.displayName !== member.handle && (
-                                    <span className={styles.muted} style={{ marginLeft: 4 }}>
-                                      ({member.displayName})
+                                <span className={styles.tbThreadLabelWrap}>
+                                  {member ? (
+                                    <HarnessIcon
+                                      runtime={member.runtime}
+                                      size={15}
+                                      title={formatRuntime(t, member.runtime)}
+                                    />
+                                  ) : (
+                                    <span aria-hidden="true" style={{ flex: 'none' }}>
+                                      {nonMemberIcon}
                                     </span>
                                   )}
-                                  {member && (member.pendingQueueCount ?? 0) > 0 && (
-                                    <span
-                                      className={`${styles.badge} ${styles.badgeWarn}`}
-                                      style={{ marginLeft: 6, fontSize: 10, padding: '0 5px' }}
-                                    >
-                                      {t('membersPendingQueue', { count: member.pendingQueueCount ?? 0 })}
-                                    </span>
-                                  )}
-                                  {th.kind !== 'main' && th.kind !== 'dm' && (
-                                    <span className={styles.muted} style={{ marginLeft: 4 }}>
-                                      [{formatThreadKind(t, th.kind)}]
-                                    </span>
-                                  )}
+                                  <span className={styles.tbThreadTitleText}>
+                                    {label}
+                                    {member && member.displayName && member.displayName !== member.handle && (
+                                      <span className={styles.muted} style={{ marginLeft: 4 }}>
+                                        ({member.displayName})
+                                      </span>
+                                    )}
+                                    {th.kind !== 'main' && th.kind !== 'dm' && (
+                                      <span className={styles.muted} style={{ marginLeft: 4 }}>
+                                        [{formatThreadKind(t, th.kind)}]
+                                      </span>
+                                    )}
+                                  </span>
                                 </span>
                                 {humanMentions > 0 && (
                                   <span className={`${styles.badge} ${styles.badgeWarn}`}>@{humanMentions}</span>
                                 )}
                               </button>
+                              {member && (isMemberActive || pendingQueueCount > 0) && (
+                                <div className={styles.tbThreadStatusCluster} data-member-status={member.handle}>
+                                  {isMemberActive && (
+                                    <span
+                                      role="status"
+                                      className={`${styles.tbRunningSpinner} ${
+                                        member.state === 'waiting_approval' ? styles.tbRunningSpinnerWaiting : ''
+                                      }`}
+                                      title={
+                                        member.state === 'waiting_approval'
+                                          ? t('sidebarMemberWaitingApprovalAria', { handle: member.handle })
+                                          : t('sidebarMemberRunningAria', { handle: member.handle })
+                                      }
+                                      aria-label={
+                                        member.state === 'waiting_approval'
+                                          ? t('sidebarMemberWaitingApprovalAria', { handle: member.handle })
+                                          : t('sidebarMemberRunningAria', { handle: member.handle })
+                                      }
+                                    />
+                                  )}
+                                  {pendingQueueCount > 0 && (
+                                    <span
+                                      className={styles.tbQueueCountBadge}
+                                      data-queue-count={pendingQueueCount}
+                                      title={t('sidebarPendingQueueTitle', { count: pendingQueueCount })}
+                                      aria-label={t('sidebarPendingQueueTitle', { count: pendingQueueCount })}
+                                    >
+                                      {pendingQueueCount}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {member && (
                                 <div className={styles.tbActionAnchor} data-tb-dropdown="">
                                   <button

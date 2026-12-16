@@ -88,6 +88,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo(
       'teamBuddy/getTaskDiff': directMethod('getTaskDiff', 'Retrieve bounded git diff and diffstat for a task commit or branch.', true),
       'teamBuddy/detectProjectVerificationCommands': directMethod('detectProjectVerificationCommands', 'Detect suggested verification commands for a workspace directory.', true),
       'teamBuddy/probeHealth': directMethod('probeHealth', 'Probe DSH, Codex, Antigravity, Bridge, and SQLite health.', false),
+      'teamBuddy/listRuntimeModels': directMethod('listRuntimeModels', 'List cached or freshly discovered models supported by each runtime (DSH, Codex, Antigravity).', true),
     },
   },
   z as never,

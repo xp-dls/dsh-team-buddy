@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   HumanGateMode,
   Team,
@@ -50,6 +50,7 @@ export function WorkflowPage({
   }, [snapshot?.workflowTemplates, globalTemplates])
 
   // Sub-tab 1: Project Specification (.team-buddy/PROJECT.md)
+  const [editingSpec, setEditingSpec] = useState(false)
   const [projectSpecContent, setProjectSpecContent] = useState(snapshot?.projectSpecContent ?? '')
   const [savingSpec, setSavingSpec] = useState(false)
   const [scanningSpec, setScanningSpec] = useState(false)
@@ -57,6 +58,7 @@ export function WorkflowPage({
   const [specError, setSpecError] = useState<string | null>(null)
 
   // Sub-tab 2: Collaboration Specification (.team-buddy/WORKFLOW.md + Human Gate)
+  const [editingWorkflow, setEditingWorkflow] = useState(false)
   const [workflowTemplate, setWorkflowTemplate] = useState<WorkflowTemplateId>(
     snapshot?.settings.workflowTemplate ?? 'freeform',
   )
@@ -86,14 +88,30 @@ export function WorkflowPage({
   const [tplStatusMsg, setTplStatusMsg] = useState<string | null>(null)
   const [tplError, setTplError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!snapshot) return
-    setProjectSpecContent(snapshot.projectSpecContent ?? '')
-    setSpecStatusMsg(null)
-    setSpecError(null)
-  }, [snapshot?.team.id, snapshot?.projectSpecContent])
+  const serverProjectSpecContent = snapshot?.projectSpecContent ?? ''
+  const serverWorkflowSyncKey = useMemo(() => {
+    if (!snapshot) return ''
+    return JSON.stringify({
+      workflowTemplate: snapshot.settings.workflowTemplate ?? 'freeform',
+      humanGateMode: snapshot.settings.humanGateMode ?? 'milestones',
+      humanGateDescription: snapshot.settings.humanGateDescription ?? '',
+      maxAutoHandoffHops: snapshot.settings.maxAutoHandoffHops ?? 8,
+      maxTaskRejections: snapshot.settings.maxTaskRejections ?? 3,
+      verificationCommands: snapshot.settings.verificationCommands ?? [],
+      requireValidatorTests: Boolean(snapshot.settings.requireValidatorTests),
+      maxDebateRounds: snapshot.settings.maxDebateRounds ?? 2,
+      workflowContent: snapshot.workflowContent ?? snapshot.settings.workflowContent ?? '',
+    })
+  }, [snapshot])
 
-  useEffect(() => {
+  const lastSyncedProjectSpecRef = useRef<{ readonly teamId: string; readonly content: string } | null>(
+    snapshot ? { teamId: snapshot.team.id, content: serverProjectSpecContent } : null,
+  )
+  const lastSyncedWorkflowRef = useRef<{ readonly teamId: string; readonly key: string } | null>(
+    snapshot ? { teamId: snapshot.team.id, key: serverWorkflowSyncKey } : null,
+  )
+
+  const resetWorkflowFieldsFromSnapshot = () => {
     if (!snapshot) return
     const tplId = snapshot.settings.workflowTemplate ?? 'freeform'
     setWorkflowTemplate(tplId)
@@ -111,18 +129,63 @@ export function WorkflowPage({
         matched?.content ??
         CLIENT_WORKFLOW_PRESETS.freeform,
     )
+  }
+
+  useEffect(() => {
+    if (!snapshot) return
+    const prev = lastSyncedProjectSpecRef.current
+    const teamChanged = prev?.teamId !== snapshot.team.id
+    if (!teamChanged && prev?.content === serverProjectSpecContent) {
+      return
+    }
+    lastSyncedProjectSpecRef.current = { teamId: snapshot.team.id, content: serverProjectSpecContent }
+    setProjectSpecContent(serverProjectSpecContent)
+    if (teamChanged) {
+      setEditingSpec(false)
+      setSpecStatusMsg(null)
+      setSpecError(null)
+    }
+  }, [snapshot?.team.id, serverProjectSpecContent])
+
+  useEffect(() => {
+    if (!snapshot) return
+    const prev = lastSyncedWorkflowRef.current
+    const teamChanged = prev?.teamId !== snapshot.team.id
+    if (!teamChanged && prev?.key === serverWorkflowSyncKey) {
+      return
+    }
+    lastSyncedWorkflowRef.current = { teamId: snapshot.team.id, key: serverWorkflowSyncKey }
+    resetWorkflowFieldsFromSnapshot()
+    if (teamChanged) {
+      setEditingWorkflow(false)
+      setWorkflowSavedMsg(null)
+      setWorkflowError(null)
+    }
+  }, [snapshot?.team.id, serverWorkflowSyncKey, templates])
+
+  const handleCancelEditSpec = () => {
+    setProjectSpecContent(serverProjectSpecContent)
+    setSpecStatusMsg(null)
+    setSpecError(null)
+    setEditingSpec(false)
+  }
+
+  const handleCancelEditWorkflow = () => {
+    resetWorkflowFieldsFromSnapshot()
     setWorkflowSavedMsg(null)
     setWorkflowError(null)
-  }, [snapshot?.team.id, snapshot?.settings, snapshot?.workflowContent, templates])
+    setEditingWorkflow(false)
+  }
 
   const handleSaveProjectSpec = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!snapshot || typeof api.saveProjectSpec !== 'function') return
+    if (!snapshot || !editingSpec || typeof api.saveProjectSpec !== 'function') return
     setSavingSpec(true)
     setSpecStatusMsg(null)
     setSpecError(null)
     try {
       await api.saveProjectSpec({ teamId: snapshot.team.id, content: projectSpecContent })
+      setEditingSpec(false)
       setSpecStatusMsg(t('projectSpecSavedMsg'))
       await onRefresh(snapshot.team.id)
     } catch (err) {
@@ -220,7 +283,7 @@ export function WorkflowPage({
 
   const handleSaveCollaborationWorkflow = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!snapshot) return
+    if (!snapshot || !editingWorkflow) return
     setSavingWorkflow(true)
     setWorkflowSavedMsg(null)
     setWorkflowError(null)
@@ -240,6 +303,7 @@ export function WorkflowPage({
         requireValidatorTests,
         maxDebateRounds: Math.max(1, Math.min(10, maxDebateRounds)),
       })
+      setEditingWorkflow(false)
       setWorkflowSavedMsg(t('workflowPageSavedMsg'))
       await onRefresh(snapshot.team.id)
     } catch (err) {
@@ -333,14 +397,29 @@ export function WorkflowPage({
           <form onSubmit={handleSaveProjectSpec} className={styles.card}>
             <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 6 }}>
               <h4 style={{ margin: 0 }}>{t('projectSpecHeading')}</h4>
-              <button
-                type="button"
-                className={styles.btn}
-                disabled={scanningSpec || !api.scanProjectSpec}
-                onClick={() => void handleScanProjectSpec()}
-              >
-                {scanningSpec ? t('projectSpecScanningBtn') : t('projectSpecScanBtn')}
-              </button>
+              <div className={styles.row}>
+                <button
+                  type="button"
+                  className={styles.btn}
+                  disabled={!editingSpec || scanningSpec || !api.scanProjectSpec}
+                  onClick={() => void handleScanProjectSpec()}
+                >
+                  {scanningSpec ? t('projectSpecScanningBtn') : t('projectSpecScanBtn')}
+                </button>
+                {!editingSpec && (
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    onClick={() => {
+                      setSpecStatusMsg(null)
+                      setSpecError(null)
+                      setEditingSpec(true)
+                    }}
+                  >
+                    {t('workflowEditBtn')}
+                  </button>
+                )}
+              </div>
             </div>
             <p className={styles.muted} style={{ margin: '0 0 10px' }}>
               {t('projectSpecHint')}
@@ -351,23 +430,38 @@ export function WorkflowPage({
                 aria-label={t('projectSpecHeading')}
                 className={`${styles.textarea} ${styles.mono}`}
                 rows={22}
+                disabled={!editingSpec}
                 value={projectSpecContent}
                 placeholder={t('projectSpecPlaceholder')}
                 onChange={e => setProjectSpecContent(e.target.value)}
               />
             </div>
-            <div className={styles.row}>
-              <button
-                type="submit"
-                className={`${styles.btn} ${styles.btnPrimary}`}
-                disabled={savingSpec || !api.saveProjectSpec}
-              >
-                {t('projectSpecSaveBtn')}
-              </button>
-              {specStatusMsg && (
-                <span style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>{specStatusMsg}</span>
-              )}
-            </div>
+            {(editingSpec || specStatusMsg) && (
+              <div className={styles.row}>
+                {editingSpec && (
+                  <>
+                    <button
+                      type="submit"
+                      className={`${styles.btn} ${styles.btnPrimary}`}
+                      disabled={savingSpec || !api.saveProjectSpec}
+                    >
+                      {t('projectSpecSaveBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.btn}
+                      disabled={savingSpec}
+                      onClick={handleCancelEditSpec}
+                    >
+                      {t('cancel')}
+                    </button>
+                  </>
+                )}
+                {specStatusMsg && (
+                  <span style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>{specStatusMsg}</span>
+                )}
+              </div>
+            )}
             {specError && (
               <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', marginBottom: 0 }}>{specError}</p>
             )}
@@ -375,7 +469,22 @@ export function WorkflowPage({
         ) : (
           <div className={styles.grid2}>
             <form onSubmit={handleSaveCollaborationWorkflow} className={styles.card}>
-              <h4 style={{ margin: '0 0 10px' }}>{t('settingsWorkflowHeading')}</h4>
+              <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+                <h4 style={{ margin: 0 }}>{t('settingsWorkflowHeading')}</h4>
+                {!editingWorkflow && (
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    onClick={() => {
+                      setWorkflowSavedMsg(null)
+                      setWorkflowError(null)
+                      setEditingWorkflow(true)
+                    }}
+                  >
+                    {t('workflowEditBtn')}
+                  </button>
+                )}
+              </div>
 
               <div style={{ marginBottom: 10 }}>
                 <label htmlFor="tb-workflow-template-select" className={styles.muted}>
@@ -385,6 +494,7 @@ export function WorkflowPage({
                   id="tb-workflow-template-select"
                   className={styles.select}
                   style={{ marginTop: 4 }}
+                  disabled={!editingWorkflow}
                   value={workflowTemplate}
                   onChange={e => handleSelectTemplate(e.target.value)}
                 >
@@ -407,6 +517,7 @@ export function WorkflowPage({
                   className={`${styles.textarea} ${styles.mono}`}
                   style={{ marginTop: 4 }}
                   rows={14}
+                  disabled={!editingWorkflow}
                   value={workflowContent}
                   onChange={e => setWorkflowContent(e.target.value)}
                 />
@@ -426,7 +537,7 @@ export function WorkflowPage({
                       <button
                         type="button"
                         className={styles.btn}
-                        disabled={detectingCommands}
+                        disabled={!editingWorkflow || detectingCommands}
                         onClick={() => void handleDetectCommands()}
                       >
                         {t('triadDetectCmdsBtn')}
@@ -444,6 +555,7 @@ export function WorkflowPage({
                       className={`${styles.textarea} ${styles.mono}`}
                       style={{ marginTop: 4 }}
                       rows={3}
+                      disabled={!editingWorkflow}
                       value={verificationCommandsText}
                       onChange={e => setVerificationCommandsText(e.target.value)}
                       placeholder={t('triadVerifyCmdsPlaceholder')}
@@ -451,10 +563,19 @@ export function WorkflowPage({
                   </div>
 
                   <div style={{ marginBottom: 8 }}>
-                    <label className={styles.row} style={{ gap: 6, cursor: 'pointer', fontSize: 12.5 }}>
+                    <label
+                      className={styles.row}
+                      style={{
+                        gap: 6,
+                        cursor: editingWorkflow ? 'pointer' : 'not-allowed',
+                        opacity: editingWorkflow ? 1 : 0.65,
+                        fontSize: 12.5,
+                      }}
+                    >
                       <input
                         id="tb-workflow-require-validator-tests"
                         type="checkbox"
+                        disabled={!editingWorkflow}
                         checked={requireValidatorTests}
                         onChange={e => setRequireValidatorTests(e.target.checked)}
                       />
@@ -473,6 +594,7 @@ export function WorkflowPage({
                       max={10}
                       className={styles.input}
                       style={{ marginTop: 4, maxWidth: 160 }}
+                      disabled={!editingWorkflow}
                       value={maxDebateRounds}
                       onChange={e => setMaxDebateRounds(Number(e.target.value))}
                     />
@@ -497,6 +619,7 @@ export function WorkflowPage({
                     id="tb-workflow-human-gate-mode"
                     className={styles.select}
                     style={{ marginTop: 4 }}
+                    disabled={!editingWorkflow}
                     value={humanGateMode}
                     onChange={e => setHumanGateMode(e.target.value as HumanGateMode)}
                   >
@@ -515,6 +638,7 @@ export function WorkflowPage({
                     className={styles.textarea}
                     style={{ marginTop: 4 }}
                     rows={3}
+                    disabled={!editingWorkflow}
                     value={humanGateDescription}
                     onChange={e => setHumanGateDescription(e.target.value)}
                     placeholder={t('settingsHumanGateDescPlaceholder')}
@@ -532,6 +656,7 @@ export function WorkflowPage({
                       min={1}
                       max={50}
                       className={styles.input}
+                      disabled={!editingWorkflow}
                       value={maxAutoHandoffHops}
                       onChange={e => setMaxAutoHandoffHops(Number(e.target.value))}
                     />
@@ -546,6 +671,7 @@ export function WorkflowPage({
                       min={1}
                       max={20}
                       className={styles.input}
+                      disabled={!editingWorkflow}
                       value={maxTaskRejections}
                       onChange={e => setMaxTaskRejections(Number(e.target.value))}
                     />
@@ -553,14 +679,34 @@ export function WorkflowPage({
                 </div>
               </div>
 
-              <div className={styles.row}>
-                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={savingWorkflow}>
-                  {t('workflowPageSaveProjectBtn')}
-                </button>
-                {workflowSavedMsg && (
-                  <span style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>{workflowSavedMsg}</span>
-                )}
-              </div>
+              {(editingWorkflow || workflowSavedMsg) && (
+                <div className={styles.row}>
+                  {editingWorkflow && (
+                    <>
+                      <button
+                        type="submit"
+                        className={`${styles.btn} ${styles.btnPrimary}`}
+                        disabled={savingWorkflow}
+                      >
+                        {t('workflowPageSaveProjectBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={savingWorkflow}
+                        onClick={handleCancelEditWorkflow}
+                      >
+                        {t('cancel')}
+                      </button>
+                    </>
+                  )}
+                  {workflowSavedMsg && (
+                    <span style={{ color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }}>
+                      {workflowSavedMsg}
+                    </span>
+                  )}
+                </div>
+              )}
               {workflowError && (
                 <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', marginBottom: 0 }}>
                   {workflowError}
