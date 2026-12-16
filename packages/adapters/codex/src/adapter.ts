@@ -13,10 +13,12 @@ import { promisify } from 'node:util'
 import {
   classifyRuntimeError,
   memberDirName,
+  resolveExternalRuntimeEnv,
   sanitizePathSegment,
   type DiscoveredSkill,
   type MemberState,
   type RuntimeEvent,
+  type RuntimeModelInfo,
   type RuntimeProbeResult,
   type RuntimeRef,
   type SessionOrigin,
@@ -43,6 +45,40 @@ import type {
 
 const execFileAsync = promisify(execFile)
 const CODEX_PROBE_TIMEOUT_MS = 20_000
+const CODEX_MODEL_LIST_TIMEOUT_MS = 15_000
+
+/**
+ * Parse a Codex `app-server` `model/list` JSON-RPC result into normalized `RuntimeModelInfo` entries.
+ * Filters hidden models, preserves server ordering, and deduplicates by model ID.
+ */
+export function parseCodexModelListResponse(rawResult: unknown): RuntimeModelInfo[] {
+  const data =
+    rawResult && typeof rawResult === 'object' && Array.isArray((rawResult as { data?: unknown }).data)
+      ? ((rawResult as { data: unknown[] }).data)
+      : Array.isArray(rawResult)
+        ? rawResult
+        : []
+  const seen = new Set<string>()
+  const out: RuntimeModelInfo[] = []
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    if (rec.hidden === true) continue
+    const id = String(rec.model ?? rec.id ?? '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const label = String(rec.displayName ?? rec.name ?? id).trim() || id
+    const description = typeof rec.description === 'string' && rec.description.trim() ? rec.description.trim() : undefined
+    const isDefault = rec.isDefault === true
+    out.push({
+      id,
+      label,
+      ...(description ? { description } : {}),
+      ...(isDefault ? { isDefault: true } : {}),
+    })
+  }
+  return out
+}
 
 export interface CodexResolvedExecutable {
   readonly command: string
@@ -249,7 +285,12 @@ interface CodexLiveSession extends RuntimeSession {
   disposed: boolean
 }
 
-function spawnCodexProcess(executable: string, args: readonly string[], cwd: string): ChildProcess {
+function spawnCodexProcess(
+  executable: string,
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ChildProcess {
   const resolved = resolveCodexExecutable(executable)
   if (resolved.useShell && process.platform === 'win32') {
     const quoted = [resolved.command, ...args]
@@ -260,14 +301,14 @@ function spawnCodexProcess(executable: string, args: readonly string[], cwd: str
       shell: true,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: { ...env },
     })
   }
   return spawn(resolved.command, [...args], {
     cwd,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env },
+    env: { ...env },
   })
 }
 
@@ -351,6 +392,86 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
         guidance: `Codex CLI ("${exe}") unavailable: ${formatCodexProbeError(error, CODEX_PROBE_TIMEOUT_MS)}. Install @openai/codex and run "codex login".`,
         checkedAt,
       }
+    }
+  }
+
+  async listModels(profile?: RuntimeProfile): Promise<RuntimeModelInfo[]> {
+    const exe = profile?.executable ?? this.executable
+    const env = await resolveExternalRuntimeEnv(process.env)
+    const proc = spawnCodexProcess(exe, ['app-server', '--stdio'], process.cwd(), env)
+    try {
+      const result = await new Promise<unknown>((resolveRpc, rejectRpc) => {
+        let settled = false
+        let buffer = ''
+        let stderr = ''
+        const finish = (err?: Error, val?: unknown) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          if (err) rejectRpc(err)
+          else resolveRpc(val)
+        }
+        const timer = setTimeout(() => {
+          finish(new Error(`Codex model/list timed out after ${CODEX_MODEL_LIST_TIMEOUT_MS}ms`))
+        }, CODEX_MODEL_LIST_TIMEOUT_MS)
+
+        proc.on('error', err => finish(err))
+        proc.on('exit', code => {
+          if (!settled) {
+            finish(new Error(`Codex app-server exited before model/list completed (code=${code ?? 'null'})${stderr ? `: ${stderr.trim()}` : ''}`))
+          }
+        })
+        proc.stderr?.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8')
+        })
+        proc.stdout?.on('data', (chunk: Buffer) => {
+          buffer += chunk.toString('utf8')
+          let nl = buffer.indexOf('\n')
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl).trim()
+            buffer = buffer.slice(nl + 1)
+            nl = buffer.indexOf('\n')
+            if (!line) continue
+            try {
+              const msg = JSON.parse(line) as {
+                id?: number
+                result?: unknown
+                error?: { message?: string }
+              }
+              if (msg.id === 1) {
+                if (msg.error) {
+                  finish(new Error(msg.error.message ?? 'Codex initialize failed'))
+                  return
+                }
+                proc.stdin?.write(
+                  `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'model/list', params: {} })}\n`,
+                )
+              } else if (msg.id === 2) {
+                if (msg.error) {
+                  finish(new Error(msg.error.message ?? 'Codex model/list failed'))
+                } else {
+                  finish(undefined, msg.result)
+                }
+                return
+              }
+            } catch {
+              // ignore non-JSON log lines
+            }
+          }
+        })
+
+        proc.stdin?.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' } },
+          })}\n`,
+        )
+      })
+      return parseCodexModelListResponse(result)
+    } finally {
+      await terminateProcessTree(proc, 1000)
     }
   }
 
@@ -475,7 +596,8 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const model = req.member.modelOverride || req.role.config.runtime.model?.codex || undefined
 
     const args = ['app-server', '--stdio', ...cliOverrides]
-    const proc = spawnCodexProcess(this.executable, args, worktreePath)
+    const env = await resolveExternalRuntimeEnv(process.env)
+    const proc = spawnCodexProcess(this.executable, args, worktreePath, env)
     const now = new Date().toISOString()
 
     const session: CodexLiveSession = {

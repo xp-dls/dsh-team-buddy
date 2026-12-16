@@ -22,15 +22,21 @@ import {
   type RuntimeSnapshot,
   type StartRequest,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
-import { buildDshMemberPreset, computeDshAllowedTools } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
+import { buildDshMemberPreset, computeDshAllowedTools, DshRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
 import {
   buildCodexCliOverrides,
   buildCodexMcpServersMap,
   CodexRuntimeAdapter,
   formatCodexProbeError,
+  parseCodexModelListResponse,
   resolveCodexExecutable,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/codex'
-import { AntigravityRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
+import {
+  AntigravityRuntimeAdapter,
+  parseAntigravityAcpModelsResult,
+  parseAntigravityModelsOutput,
+  renderAntigravityAgentMd,
+} from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
 import { TeamBridgeMcpServer } from '@dsh-team-buddy/dsh-team-buddy/bridge'
 import {
   RolePackStore,
@@ -2623,6 +2629,243 @@ workspace:
       expect(queuePrompts.get(mA.id)![0]!).not.toContain('API /orders payload changed')
       memberGates.get(mA.id)![0]!()
       await new Promise(r => setTimeout(r, 60))
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('discovers runtime models across DSH, Codex, and Antigravity, caches per runtime in Host, and wires modelOverride into DSH & Antigravity adapters', async () => {
+    // 1. Codex model/list parser filters hidden models and retains metadata
+    const codexModels = parseCodexModelListResponse({
+      data: [
+        { id: 'gpt-6-luna', model: 'gpt-6-luna', displayName: 'GPT-6-Luna', description: 'Fast model', hidden: false, isDefault: true },
+        { id: 'internal-hidden', model: 'internal-hidden', displayName: 'Hidden', hidden: true },
+        { id: 'gpt-5.6-luna', model: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', hidden: false },
+      ],
+    })
+    expect(codexModels).toEqual([
+      { id: 'gpt-6-luna', label: 'GPT-6-Luna', description: 'Fast model', isDefault: true },
+      { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
+    ])
+
+    // 2. Antigravity `agy models` TSV output parser
+    const agyModels = parseAntigravityModelsOutput(
+      [
+        'Fetching available models...',
+        'gemini-4-neon-high\tGemini 4 Neon (High)',
+        'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
+        '',
+      ].join('\n'),
+    )
+    expect(agyModels).toEqual([
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+    ])
+    const agyAcpModels = parseAntigravityAcpModelsResult({
+      sessionId: 's-1',
+      models: {
+        currentModelId: 'gemini-4-neon-high',
+        availableModels: [
+          { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+          { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+        ],
+      },
+    })
+    expect(agyAcpModels).toEqual([
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', isDefault: true },
+      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+    ])
+
+    // 3. Antigravity renderAntigravityAgentMd honors member.modelOverride over role default
+    const fakeRole: LoadedRolePack = {
+      id: 'triad-builder',
+      scope: 'global',
+      packPath: '/tmp/role',
+      packHash: 'h1',
+      config: {
+        apiVersion: 'team-buddy/v1',
+        kind: 'Role',
+        id: 'triad-builder',
+        name: 'Builder',
+        description: 'Builds features',
+        charter: './AGENTS.md',
+        runtime: {
+          default: 'antigravity',
+          allowed: ['dsh', 'codex', 'antigravity'],
+          model: { antigravity: 'gemini-4-neon-medium' },
+        },
+        capabilities: { fs: 'write', shell: 'full', network: false, mcp: ['team'] },
+        skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
+        workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
+        budget: { maxTurnsPerRun: 12, maxTokensPerDay: 200000 },
+      },
+      charterContent: '# Builder',
+      mcp: { mcpServers: {} },
+      skills: [],
+      highRiskFlags: [],
+    }
+    const mdWithOverride = renderAntigravityAgentMd(fakeRole, 'tb-m1', '# Charter', 'claude-opus-5-5-high')
+    expect(mdWithOverride).toContain('model: claude-opus-5-5-high')
+    const mdWithoutOverride = renderAntigravityAgentMd(fakeRole, 'tb-m1', '# Charter')
+    expect(mdWithoutOverride).toContain('model: gemini-4-neon-medium')
+
+    // 4. DshRuntimeAdapter.listModels() reads ctx.llm and start() applies member.modelOverride via agent.model.select()
+    const selectedModels: Array<{ provider: string; model: string }> = []
+    const fakeDshCtx = {
+      llm: {
+        listProviders: () => [
+          { id: 'deepseek', name: 'DeepSeek' },
+          { id: 'openai', name: 'OpenAI' },
+        ],
+        listModels: async (provider: string) =>
+          provider === 'deepseek'
+            ? [
+                { provider: 'deepseek', id: 'deepseek-chat', name: 'DeepSeek Chat' },
+                { provider: 'deepseek', id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+              ]
+            : [{ provider: 'openai', id: 'gpt-4.1', name: 'GPT-4.1' }],
+      },
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+      },
+      agentPresets: {
+        register: async () => async () => {},
+        mount: async () => {},
+        serviceFor: () => undefined,
+      },
+      tools: {
+        schemas: () => [],
+      },
+      agents: {
+        create: async () => ({
+          agent: {
+            id: 'dsh-s-1',
+            ctx: {},
+            session: {},
+            model: {
+              select: (sel: { provider: string; model: string }) => {
+                selectedModels.push(sel)
+              },
+            },
+          },
+          dispose: async () => {},
+        }),
+      },
+      on: () => () => {},
+    }
+    const dshAdapter = new DshRuntimeAdapter({ ctx: fakeDshCtx as never })
+    const dshModels = await dshAdapter.listModels()
+    expect(dshModels).toEqual([
+      { id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat (DeepSeek)', provider: 'deepseek', modelId: 'deepseek-chat', isDefault: true },
+      { id: 'deepseek/deepseek-reasoner', label: 'DeepSeek Reasoner (DeepSeek)', provider: 'deepseek', modelId: 'deepseek-reasoner' },
+      { id: 'openai/gpt-4.1', label: 'GPT-4.1 (OpenAI)', provider: 'openai', modelId: 'gpt-4.1' },
+    ])
+
+    const runtimeDir = await makeTempDir('tb-dsh-model-rt-')
+    const mat = await dshAdapter.materialize({
+      team: { id: 't1', workspaceId: 'w1', name: 'T', workspacePath: runtimeDir, createdAt: new Date().toISOString() },
+      member: {
+        id: 'm1',
+        teamId: 't1',
+        roleId: 'triad-builder',
+        roleScope: 'global',
+        runtime: 'dsh',
+        handle: 'b1',
+        displayName: 'B1',
+        state: 'idle',
+        modelOverride: 'deepseek/deepseek-reasoner',
+        configHash: 'h1',
+        configStale: false,
+        consecutiveFailures: 0,
+        todayTokens: 0,
+        totalTokens: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      role: fakeRole,
+      worktreePath: runtimeDir,
+      memberRootDir: runtimeDir,
+      runtimeDir,
+      stableInstructions: '# Builder',
+      resolveSecret: () => undefined,
+    })
+    const liveSess = await dshAdapter.start({
+      team: { id: 't1', workspaceId: 'w1', name: 'T', workspacePath: runtimeDir, createdAt: new Date().toISOString() },
+      member: {
+        id: 'm1',
+        teamId: 't1',
+        roleId: 'triad-builder',
+        roleScope: 'global',
+        runtime: 'dsh',
+        handle: 'b1',
+        displayName: 'B1',
+        state: 'idle',
+        modelOverride: 'deepseek/deepseek-reasoner',
+        configHash: 'h1',
+        configStale: false,
+        consecutiveFailures: 0,
+        todayTokens: 0,
+        totalTokens: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      role: fakeRole,
+      materialized: mat,
+    })
+    expect(selectedModels).toEqual([{ provider: 'deepseek', model: 'deepseek-reasoner' }])
+    await dshAdapter.dispose(liveSess)
+
+    // 5. TeamBuddyEngine.listRuntimeModels caches per runtime and supports force refresh
+    const dataDir = await makeTempDir('tb-models-cache-data-')
+    let codexCalls = 0
+    const mockCodex: RuntimeAdapter = {
+      kind: 'codex',
+      async probe() {
+        return { runtime: 'codex', available: true, capabilities: [], checkedAt: new Date().toISOString() }
+      },
+      async listModels() {
+        codexCalls++
+        return [{ id: `gpt-6-luna-v${codexCalls}`, label: `GPT-6-Luna v${codexCalls}`, isDefault: true }]
+      },
+      async materialize(req) {
+        return { runtime: 'codex', packHash: req.role.packHash, runtimeDir: req.runtimeDir, configPreview: '', managedWorktreePaths: [], metadata: {} }
+      },
+      async start() {
+        throw new Error('unused')
+      },
+      async deliver() {
+        throw new Error('unused')
+      },
+      async cancel() {},
+      async dispose() {},
+      events() {
+        return new AsyncEventQueue<RuntimeEvent>()
+      },
+      snapshot() {
+        throw new Error('unused')
+      },
+    }
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      adapters: { dsh: dshAdapter, codex: mockCodex },
+    })
+    await engine.start()
+    try {
+      const snap1 = await engine.listRuntimeModels({ runtime: 'codex' })
+      expect(snap1.codex.models[0]?.id).toBe('gpt-6-luna-v1')
+      expect(codexCalls).toBe(1)
+
+      // Cached call does NOT invoke adapter.listModels again
+      const snap2 = await engine.listRuntimeModels({ runtime: 'codex' })
+      expect(snap2.codex.models[0]?.id).toBe('gpt-6-luna-v1')
+      expect(codexCalls).toBe(1)
+
+      // Force refresh updates cache
+      const snap3 = await engine.listRuntimeModels({ runtime: 'codex', refresh: true })
+      expect(snap3.codex.models[0]?.id).toBe('gpt-6-luna-v2')
+      expect(codexCalls).toBe(2)
     } finally {
       await engine.stop()
     }

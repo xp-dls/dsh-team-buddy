@@ -463,6 +463,28 @@ export interface RuntimeProbeResult {
   readonly checkedAt: string
 }
 
+export interface RuntimeModelInfo {
+  /** Exact override value stored in `member.modelOverride` (e.g. `deepseek/deepseek-reasoner`, `gpt-6-luna`, `gemini-4-neon-high`). */
+  readonly id: string
+  /** Human-readable display label shown in the dropdown. */
+  readonly label: string
+  /** Optional provider route id (used by DSH native runtime when multiple providers are configured). */
+  readonly provider?: string
+  /** Optional provider-local model id when `id` is `provider/model`. */
+  readonly modelId?: string
+  readonly description?: string
+  readonly isDefault?: boolean
+}
+
+export interface RuntimeModelsEntry {
+  readonly runtime: RuntimeKind
+  readonly models: readonly RuntimeModelInfo[]
+  readonly fetchedAt: string
+  readonly error?: string
+}
+
+export type RuntimeModelsSnapshot = Readonly<Record<RuntimeKind, RuntimeModelsEntry>>
+
 export interface HealthSnapshot {
   readonly dshVersion: string
   readonly dshCompatible: boolean

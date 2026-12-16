@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { RuntimeKind, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { TeamBuddyClientApi } from '../types.js'
 import { formatRuntime, useI18n } from '../i18n.js'
@@ -27,13 +27,41 @@ export function SettingsPage({
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [probing, setProbing] = useState(false)
 
+  const serverSettingsKey = useMemo(
+    () =>
+      JSON.stringify({
+        maxConcurrentRuns: snapshot.settings.maxConcurrentRuns,
+        defaultRuntime: snapshot.settings.defaultRuntime,
+        idleDisposeMs: snapshot.settings.idleDisposeMs,
+        worktreeRoot: snapshot.settings.worktreeRoot,
+      }),
+    [
+      snapshot.settings.maxConcurrentRuns,
+      snapshot.settings.defaultRuntime,
+      snapshot.settings.idleDisposeMs,
+      snapshot.settings.worktreeRoot,
+    ],
+  )
+  const lastSyncedRef = useRef<{ readonly teamId: string; readonly key: string }>({
+    teamId: snapshot.team.id,
+    key: serverSettingsKey,
+  })
+
   useEffect(() => {
+    const prev = lastSyncedRef.current
+    const teamChanged = prev.teamId !== snapshot.team.id
+    if (!teamChanged && prev.key === serverSettingsKey) {
+      return
+    }
+    lastSyncedRef.current = { teamId: snapshot.team.id, key: serverSettingsKey }
     setMaxConcurrentRuns(snapshot.settings.maxConcurrentRuns)
     setDefaultRuntime(snapshot.settings.defaultRuntime)
     setIdleMinutes(Math.round(snapshot.settings.idleDisposeMs / 60000))
     setWorktreeRoot(snapshot.settings.worktreeRoot)
-    setSavedMsg(null)
-  }, [snapshot.team.id, snapshot.settings])
+    if (teamChanged) {
+      setSavedMsg(null)
+    }
+  }, [snapshot.team.id, serverSettingsKey, snapshot.settings])
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()

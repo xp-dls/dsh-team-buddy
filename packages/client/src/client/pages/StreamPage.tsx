@@ -89,15 +89,30 @@ export function StreamPage({
   const threadMessages = snapshot.messages.filter(m => m.threadId === activeThreadId)
   const memberById = new Map(snapshot.members.map(m => [m.id, m]))
   const activeMembers = snapshot.members.filter(m => m.state !== 'archived')
+  const isMainThread = activeThread?.kind === 'main'
+  const dmMember = useMemo(() => {
+    if (activeThread?.kind !== 'dm') return undefined
+    return (
+      snapshot.members.find(m => m.dmThreadId === activeThread.id) ??
+      snapshot.members.find(m => m.handle.toLowerCase() === activeThread.title.toLowerCase()) ??
+      snapshot.members.find(m => activeThread.participants.includes(m.id))
+    )
+  }, [activeThread, snapshot.members])
+  const dmTargetLabel = dmMember
+    ? dmMember.displayName && dmMember.displayName !== dmMember.handle
+      ? `${dmMember.handle} (${dmMember.displayName})`
+      : dmMember.handle
+    : activeThread?.title ?? ''
 
   const pendingConfirmTasks = snapshot.tasks.filter(
     task =>
       task.status === 'review' &&
       (!task.reviewerMemberId || task.reviewerMemberId === HUMAN_ACTOR_ID) &&
-      (activeThread?.kind === 'main' || task.threadId === activeThreadId),
+      (isMainThread || task.threadId === activeThreadId),
   )
 
   const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (!isMainThread) return []
     const list: MentionCandidate[] = activeMembers.map(m => ({
       handle: m.handle,
       label: `@${m.handle}`,
@@ -110,9 +125,9 @@ export function StreamPage({
       isHuman: true,
     })
     return list
-  }, [activeMembers, lang, t])
+  }, [isMainThread, activeMembers, lang, t])
 
-  const activeMention = findActiveMention(body, caret)
+  const activeMention = isMainThread ? findActiveMention(body, caret) : null
   const filteredMentions = useMemo(() => {
     if (!activeMention) return []
     const q = activeMention.query.toLowerCase()
@@ -299,9 +314,11 @@ export function StreamPage({
           {threadMessages.length === 0 ? (
             <div className={styles.card} style={{ textAlign: 'center', padding: 28 }}>
               <p className={styles.muted} style={{ margin: 0 }}>
-                {t('streamEmptyMessages')}
+                {isMainThread
+                  ? t('streamEmptyMessages')
+                  : t('streamEmptyDmMessages', { target: dmTargetLabel || activeThread?.title || '' })}
               </p>
-              {activeMembers.length > 0 && (
+              {isMainThread && activeMembers.length > 0 && (
                 <div className={styles.row} style={{ justifyContent: 'center', marginTop: 12 }}>
                   {activeMembers.map(m => (
                     <button
@@ -424,7 +441,11 @@ export function StreamPage({
             aria-label={t('streamComposerAria')}
             className={styles.convComposerTextarea}
             rows={3}
-            placeholder={t('streamComposerPlaceholder')}
+            placeholder={
+              isMainThread
+                ? t('streamComposerPlaceholder')
+                : t('streamDmComposerPlaceholder', { target: dmTargetLabel || activeThread?.title || '' })
+            }
             value={body}
             onChange={e => {
               setBody(e.target.value)
@@ -437,16 +458,17 @@ export function StreamPage({
 
           <div className={styles.convComposerFooter}>
             <div className={styles.convComposerControls}>
-              {activeMembers.map(m => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={styles.tbMiniBtn}
-                  onClick={() => insertMention(m.handle)}
-                >
-                  @{m.handle}
-                </button>
-              ))}
+              {isMainThread &&
+                activeMembers.map(m => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={styles.tbMiniBtn}
+                    onClick={() => insertMention(m.handle)}
+                  >
+                    @{m.handle}
+                  </button>
+                ))}
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' }}>
                 <input type="checkbox" checked={steer} onChange={e => setSteer(e.target.checked)} />
                 <span className={styles.muted}>{t('streamSteerCompact')}</span>

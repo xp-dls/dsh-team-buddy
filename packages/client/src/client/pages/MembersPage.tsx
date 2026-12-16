@@ -4,6 +4,7 @@ import type { Member, MemberScope, RoleScope, RuntimeKind, TeamSnapshot } from '
 import type { TeamBuddyClientApi } from '../types.js'
 import { formatMemberState, formatRunStatus, formatRuntime, formatScope, useI18n } from '../i18n.js'
 import { RolePackDropdown } from '../RolePackDropdown.js'
+import { ModelOverrideDropdown } from '../ModelOverrideDropdown.js'
 import styles from '../styles.module.css'
 
 export interface MembersPageProps {
@@ -372,7 +373,10 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
               value={roleKey}
               onChange={(nextKey, found) => {
                 setRoleKey(nextKey)
-                setRuntime(found.config.runtime.default)
+                if (found.config.runtime.default !== runtime) {
+                  setRuntime(found.config.runtime.default)
+                  setModelOverride('')
+                }
               }}
             />
           </div>
@@ -403,7 +407,10 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                 aria-label={t('membersRuntimeAria')}
                 className={styles.tbTaskSelect}
                 value={runtime}
-                onChange={e => setRuntime(e.target.value as RuntimeKind)}
+                onChange={e => {
+                  setRuntime(e.target.value as RuntimeKind)
+                  setModelOverride('')
+                }}
               >
                 {allowedRuntimes.map(rt => (
                   <option key={rt} value={rt}>
@@ -418,13 +425,14 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-model">
               {t('membersModelOverrideAria')}
             </label>
-            <input
+            <ModelOverrideDropdown
               id="tb-members-modal-model"
-              aria-label={t('membersModelOverrideAria')}
-              className={styles.tbTaskInput}
-              placeholder={t('memberModelOverridePlaceholder')}
+              ariaLabel={t('membersModelOverrideAria')}
+              runtime={runtime}
+              roleDefaultModel={selectedRole?.config.runtime.model?.[runtime]}
               value={modelOverride}
-              onChange={e => setModelOverride(e.target.value)}
+              api={api}
+              onChange={setModelOverride}
             />
           </div>
 

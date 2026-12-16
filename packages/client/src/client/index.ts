@@ -267,6 +267,7 @@ function registerUi(ctx: ClientContext): void {
     getTaskDiff: req => callRemote('getTaskDiff', req),
     detectProjectVerificationCommands: req => callRemote('detectProjectVerificationCommands', req),
     probeHealth: () => callRemote('probeHealth'),
+    listRuntimeModels: req => callRemote('listRuntimeModels', req ?? {}),
     pickDirectory: async () => {
       const desktopPicker = (
         globalThis as { __DSH_DIRECTORY_PICKER__?: { pick?: () => Promise<string | null> } }

@@ -13,6 +13,7 @@ import type {
   RoleScope,
   RunEvent,
   RuntimeKind,
+  RuntimeModelsSnapshot,
   Task,
   TaskDiffResult,
   TaskStatus,
@@ -147,6 +148,7 @@ export interface TeamBuddyClientApi {
   getTaskDiff?(req: { teamId: string; taskId: string }): Promise<TaskDiffResult>
   detectProjectVerificationCommands?(req: { workspacePath: string }): Promise<{ readonly commands: readonly string[] }>
   probeHealth(): Promise<HealthSnapshot>
+  listRuntimeModels?(req?: { runtime?: RuntimeKind; refresh?: boolean }): Promise<RuntimeModelsSnapshot>
   /** Open the OS native directory picker (via DSH Desktop / Host directoryPicker) and return the chosen path, or null on cancel. */
   pickDirectory?(): Promise<string | null>
   /** Ensure a lightweight DSH Session anchored at the project's working directory (for native Right Sidebar). */

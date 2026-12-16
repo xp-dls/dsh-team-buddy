@@ -49,6 +49,8 @@ import {
   type RunEvent,
   type RuntimeEvent,
   type RuntimeKind,
+  type RuntimeModelsEntry,
+  type RuntimeModelsSnapshot,
   type RuntimeProbeResult,
   type Task,
   type TaskDiffResult,
@@ -262,9 +264,13 @@ export class TeamBuddyEngine {
   private readonly deferredDeliveries = new Map<string, DeferredDeliveryHold>()
   private readonly activeBatches = new Set<Promise<void>>()
   private readonly healthCache = new Map<RuntimeKind, RuntimeProbeResult>()
+  private readonly runtimeModelsCache = new Map<RuntimeKind, { readonly entry: RuntimeModelsEntry; readonly fetchedAtMs: number }>()
+  private readonly runtimeModelsInFlight = new Map<RuntimeKind, Promise<RuntimeModelsEntry>>()
   private probeInFlight?: Promise<HealthSnapshot>
   private lastHealthProbeAt = 0
   private static readonly FAILED_HEALTH_RETRY_MS = 15_000
+  private static readonly MODEL_CACHE_TTL_MS = 5 * 60 * 1000
+  private static readonly MODEL_ERROR_CACHE_TTL_MS = 30_000
   private writeQueueTail: Promise<unknown> = Promise.resolve()
   private scheduleTail: Promise<void> = Promise.resolve()
   private disposed = false
@@ -290,12 +296,60 @@ export class TeamBuddyEngine {
 
   async start(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true })
+    await this.loadPersistedRuntimeModelsCache()
     await this.rolePacks.ensureSeeded()
     this.store.recoverInterruptedRuns()
     for (const team of this.store.listTeams()) {
       await this.ensureMemberDmThreads(team.id)
     }
     await this.bridgeServer.start()
+  }
+
+  private get runtimeModelsCacheFile(): string {
+    return join(this.dataDir, 'runtime-models-cache.json')
+  }
+
+  private async loadPersistedRuntimeModelsCache(): Promise<void> {
+    try {
+      const raw = await readFile(this.runtimeModelsCacheFile, 'utf8')
+      const parsed = JSON.parse(raw) as Partial<Record<RuntimeKind, RuntimeModelsEntry>>
+      for (const kind of ['dsh', 'codex', 'antigravity'] as const) {
+        const entry = parsed?.[kind]
+        if (entry && Array.isArray(entry.models) && entry.models.length > 0) {
+          // Load with fetchedAtMs=0 so background warmup still refreshes it,
+          // while immediate modal opens after restart see last-known-good models instantly.
+          this.runtimeModelsCache.set(kind, {
+            entry: {
+              runtime: kind,
+              models: entry.models,
+              fetchedAt: entry.fetchedAt || new Date().toISOString(),
+            },
+            fetchedAtMs: 0,
+          })
+        }
+      }
+    } catch {
+      // No disk cache yet
+    }
+  }
+
+  private async persistRuntimeModelsCache(): Promise<void> {
+    try {
+      const snapshot: Partial<Record<RuntimeKind, RuntimeModelsEntry>> = {}
+      for (const kind of ['dsh', 'codex', 'antigravity'] as const) {
+        const cached = this.runtimeModelsCache.get(kind)
+        if (cached && cached.entry.models.length > 0) {
+          snapshot[kind] = {
+            runtime: kind,
+            models: cached.entry.models,
+            fetchedAt: cached.entry.fetchedAt,
+          }
+        }
+      }
+      await writeFile(this.runtimeModelsCacheFile, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8')
+    } catch {
+      // best-effort disk persistence
+    }
   }
 
   /**
@@ -1709,6 +1763,19 @@ export class TeamBuddyEngine {
         this.healthCache.set(k, v)
       }
       this.lastHealthProbeAt = Date.now()
+      // Warm up runtime model lists asynchronously for available adapters (never blocks probeHealth).
+      if (!this.disposed) {
+        for (const kind of ['dsh', 'codex', 'antigravity'] as const) {
+          const cached = this.runtimeModelsCache.get(kind)
+          const needsWarmup = !cached || cached.fetchedAtMs === 0
+          if (runtimes[kind].available && needsWarmup) {
+            const adapter = this.adapters.get(kind)
+            if (typeof adapter?.listModels === 'function') {
+              void this.fetchRuntimeModelsSingle(kind, false).catch(() => undefined)
+            }
+          }
+        }
+      }
       return {
         dshVersion: this.dshVersion,
         dshCompatible: this.dshVersion.startsWith('0.2.2'),
@@ -1740,6 +1807,97 @@ export class TeamBuddyEngine {
       }
     }
     return adapter.probe({ dshVersion: this.dshVersion })
+  }
+
+  private async fetchRuntimeModelsSingle(kind: RuntimeKind, forceRefresh: boolean): Promise<RuntimeModelsEntry> {
+    const now = Date.now()
+    const cached = this.runtimeModelsCache.get(kind)
+    if (!forceRefresh && cached) {
+      const ttl = cached.entry.error ? TeamBuddyEngine.MODEL_ERROR_CACHE_TTL_MS : TeamBuddyEngine.MODEL_CACHE_TTL_MS
+      if (cached.fetchedAtMs > 0 && now - cached.fetchedAtMs < ttl) {
+        return cached.entry
+      }
+      // If we have a persisted disk snapshot (fetchedAtMs === 0) and a background refresh is NOT explicitly forced,
+      // return the last-known-good list immediately and trigger a non-blocking background refresh!
+      if (cached.fetchedAtMs === 0 && cached.entry.models.length > 0 && !this.runtimeModelsInFlight.has(kind)) {
+        void this.fetchRuntimeModelsSingle(kind, true).catch(() => undefined)
+        return cached.entry
+      }
+    }
+
+    const existingFlight = this.runtimeModelsInFlight.get(kind)
+    if (existingFlight && !forceRefresh) {
+      return existingFlight
+    }
+
+    const adapter = this.adapters.get(kind)
+    if (!adapter || typeof adapter.listModels !== 'function') {
+      const entry: RuntimeModelsEntry = {
+        runtime: kind,
+        models: [],
+        fetchedAt: new Date().toISOString(),
+        ...(!adapter ? { error: `Adapter "${kind}" is not registered in this host.` } : {}),
+      }
+      this.runtimeModelsCache.set(kind, { entry, fetchedAtMs: Date.now() })
+      return entry
+    }
+
+    const run = (async (): Promise<RuntimeModelsEntry> => {
+      try {
+        const models = await adapter.listModels!({ dshVersion: this.dshVersion })
+        const prevModels = this.runtimeModelsCache.get(kind)?.entry.models ?? []
+        const effectiveModels = models.length > 0 ? models : prevModels
+        const entry: RuntimeModelsEntry = {
+          runtime: kind,
+          models: effectiveModels,
+          fetchedAt: new Date().toISOString(),
+        }
+        this.runtimeModelsCache.set(kind, { entry, fetchedAtMs: Date.now() })
+        if (effectiveModels.length > 0) {
+          void this.persistRuntimeModelsCache()
+        }
+        return entry
+      } catch (error) {
+        const prev = this.runtimeModelsCache.get(kind)?.entry
+        const preservedModels = prev && prev.models.length > 0 ? prev.models : []
+        const entry: RuntimeModelsEntry = {
+          runtime: kind,
+          models: preservedModels,
+          fetchedAt: new Date().toISOString(),
+          error: error instanceof Error ? error.message : String(error),
+        }
+        this.runtimeModelsCache.set(kind, { entry, fetchedAtMs: Date.now() })
+        return entry
+      }
+    })()
+
+    this.runtimeModelsInFlight.set(kind, run)
+    try {
+      return await run
+    } finally {
+      if (this.runtimeModelsInFlight.get(kind) === run) {
+        this.runtimeModelsInFlight.delete(kind)
+      }
+    }
+  }
+
+  async listRuntimeModels(
+    opts: { readonly runtime?: RuntimeKind; readonly refresh?: boolean } = {},
+  ): Promise<RuntimeModelsSnapshot> {
+    const forceRefresh = opts.refresh === true
+    const targets: readonly RuntimeKind[] = opts.runtime ? [opts.runtime] : ['dsh', 'codex', 'antigravity']
+    await Promise.all(targets.map(kind => this.fetchRuntimeModelsSingle(kind, forceRefresh)))
+
+    const empty = (runtime: RuntimeKind): RuntimeModelsEntry => ({
+      runtime,
+      models: [],
+      fetchedAt: '',
+    })
+    return {
+      dsh: this.runtimeModelsCache.get('dsh')?.entry ?? empty('dsh'),
+      codex: this.runtimeModelsCache.get('codex')?.entry ?? empty('codex'),
+      antigravity: this.runtimeModelsCache.get('antigravity')?.entry ?? empty('antigravity'),
+    }
   }
 
   async getSnapshot(teamId: string): Promise<TeamSnapshot> {

@@ -28,6 +28,7 @@ import {
   type RoleScope,
   type RunEvent,
   type RuntimeKind,
+  type RuntimeModelsSnapshot,
   type Task,
   type TaskDiffResult,
   type TaskStatus,
@@ -62,7 +63,7 @@ export * from './bridge-server.js'
 export * from './service.js'
 
 export class TeamBuddyHostService extends TypertRemoteService {
-  static inject = ['agents', 'agentPresets', 'tools']
+  static inject = ['agents', 'agentPresets', 'tools', 'llm']
 
   private engine!: TeamBuddyEngine
   private dshAdapter!: DshRuntimeAdapter
@@ -481,6 +482,11 @@ export class TeamBuddyHostService extends TypertRemoteService {
   @Remote('probeHealth')
   async probeHealth(): Promise<HealthSnapshot> {
     return this.engine.probeHealth()
+  }
+
+  @Remote('listRuntimeModels')
+  async listRuntimeModels(req?: { runtime?: RuntimeKind; refresh?: boolean }): Promise<RuntimeModelsSnapshot> {
+    return this.engine.listRuntimeModels(req ?? {})
   }
 }
 
