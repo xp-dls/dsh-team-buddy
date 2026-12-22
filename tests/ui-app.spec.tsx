@@ -401,10 +401,13 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
     expect(screen.getAllByText(/Architecture Sync/).length).toBeGreaterThanOrEqual(1)
 
-    // Left sidebar navigation order places Project Specs below Roles & Members and above Tasks
+    // Left sidebar shows Tasks, Approvals, and More by default; clicking More reveals Roles & Members, Project Specs, Runs, Settings & Health
     const nav = screen.getByRole('navigation', { name: 'Team Buddy navigation' })
-    const navButtons = Array.from(nav.querySelectorAll('button')).map(btn => btn.textContent?.replace(/\d+$/, '').trim())
-    expect(navButtons).toEqual(['Roles & Members', 'Project Specs', 'Tasks', 'Approvals', 'Runs', 'Settings & Health'])
+    const collapsedNavButtons = Array.from(nav.querySelectorAll('button')).map(btn => btn.textContent?.replace(/\d+$/, '').trim())
+    expect(collapsedNavButtons).toEqual(['Tasks', 'Approvals', 'More'])
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const expandedNavButtons = Array.from(nav.querySelectorAll('button')).map(btn => btn.textContent?.replace(/\d+$/, '').trim())
+    expect(expandedNavButtons).toEqual(['Tasks', 'Approvals', 'More', 'Roles & Members', 'Project Specs', 'Runs', 'Settings & Health'])
 
     // Conversation header has NO thread switcher, NO New Chat, NO Refresh, and HAS Right Sidebar toggle button
     expect(screen.queryByLabelText('Thread:')).toBeNull()
@@ -761,10 +764,18 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     const { rerender } = render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
     await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    expect(screen.getByRole('button', { name: '任务看板' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^审批队列/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '更多' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '角色与成员' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '项目规范' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '运行日志' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '设置与健康' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
     expect(screen.getByRole('button', { name: '角色与成员' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '项目规范' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '运行日志' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '任务看板' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '设置与健康' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '角色与成员' }))
@@ -971,7 +982,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1' }))
     await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
-    // 1. Open Project Specs -> Collaboration Spec, click Edit, switch to Triad Contract, configure commands + checkbox + debate rounds
+    // 1. Open More -> Project Specs -> Collaboration Spec, click Edit, switch to Triad Contract, configure commands + checkbox + debate rounds
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
     fireEvent.click(screen.getByRole('button', { name: 'Project Specs' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Collaboration Spec' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Collaboration Spec' }))
@@ -1088,6 +1100,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     )
 
     // 2. Members page '+ 添加成员' modal also has unified title '添加团队成员' and supports custom model fallback
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
     fireEvent.click(screen.getByRole('button', { name: '角色与成员' }))
     await waitFor(() => expect(screen.getByRole('button', { name: /成员 \(1\)/ })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: /成员 \(1\)/ }))
@@ -1271,6 +1284,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // Open Project Specs -> Collaboration Spec (starts read-only)
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
     fireEvent.click(screen.getByRole('button', { name: '项目规范' }))
     fireEvent.click(await screen.findByRole('button', { name: '协作规范' }))
 
@@ -1943,6 +1957,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '待执行任务桶：@rev' })).toBeNull())
 
     // 1b. MembersPage also displays pending delivery buckets in the member detail pane
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
     fireEvent.click(screen.getByRole('button', { name: /角色与成员/ }))
     fireEvent.click(await screen.findByRole('button', { name: /^成员 \(/ }))
     fireEvent.click(await screen.findByRole('button', { name: '查看队列 (1)' }))
@@ -2082,6 +2097,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.getByText('已确认')).toBeTruthy()
 
     // WorkflowPage shows empty-custom fallback warning hint when custom description is blank
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
     fireEvent.click(screen.getByRole('button', { name: '项目规范' }))
     fireEvent.click(await screen.findByRole('button', { name: '协作规范' }))
     expect(

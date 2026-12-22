@@ -67,6 +67,7 @@ export const en = {
   tabRuns: 'Runs',
   tabApprovals: 'Approvals',
   tabSettings: 'Settings & Health',
+  tabMore: 'More',
 
   // Sidebar & Multi-project navigation
   sidebarBackToDsh: 'Back',
@@ -577,6 +578,7 @@ export const zh: Record<I18nKey, string> = {
   tabRuns: '运行日志',
   tabApprovals: '审批队列',
   tabSettings: '设置与健康',
+  tabMore: '更多',
 
   // Sidebar & Multi-project navigation
   sidebarBackToDsh: '返回',

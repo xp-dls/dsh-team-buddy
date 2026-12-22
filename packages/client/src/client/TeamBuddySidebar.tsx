@@ -132,6 +132,7 @@ export function TeamBuddySidebar({
   const data = useSyncExternalStore(dataStore.subscribe, dataStore.getSnapshot, dataStore.getSnapshot)
 
   const [projectsCollapsed, setProjectsCollapsed] = useState(false)
+  const [moreNavExpanded, setMoreNavExpanded] = useState(false)
   const [collapsedProjectIds, setCollapsedProjectIds] = useState<ReadonlySet<string>>(() => new Set())
   const [createMemberTeamId, setCreateMemberTeamId] = useState<string | null>(null)
   const [openMenu, setOpenMenu] = useState<OpenDropdownState | null>(null)
@@ -331,6 +332,10 @@ export function TeamBuddySidebar({
     0,
   )
 
+  const isMoreNavPageActive =
+    !nav.viewingMemberSessionId &&
+    (nav.page === 'management' || nav.page === 'workflow' || nav.page === 'runs' || nav.page === 'settings')
+
   if (!wide) {
     return (
       <nav className={styles.tbSidebarRail} aria-label={t('navAriaLabel')}>
@@ -345,30 +350,6 @@ export function TeamBuddySidebar({
             ←
           </button>
         )}
-        <button
-          type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'management' ? styles.tbRailBtnActive : ''}`}
-          title={t('tabManagement')}
-          aria-label={t('tabManagement')}
-          onClick={() => {
-            onSelectPage('management')
-            expandSidebar?.()
-          }}
-        >
-          👥
-        </button>
-        <button
-          type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'workflow' ? styles.tbRailBtnActive : ''}`}
-          title={t('tabWorkflow')}
-          aria-label={t('tabWorkflow')}
-          onClick={() => {
-            onSelectPage('workflow')
-            expandSidebar?.()
-          }}
-        >
-          📋
-        </button>
         <button
           type="button"
           className={`${styles.tbRailBtn} ${nav.page === 'tasks' ? styles.tbRailBtnActive : ''}`}
@@ -395,27 +376,15 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'runs' ? styles.tbRailBtnActive : ''}`}
-          title={t('tabRuns')}
-          aria-label={t('tabRuns')}
+          className={`${styles.tbRailBtn} ${isMoreNavPageActive ? styles.tbRailBtnActive : ''}`}
+          title={t('tabMore')}
+          aria-label={t('tabMore')}
           onClick={() => {
-            onSelectPage('runs')
+            setMoreNavExpanded(true)
             expandSidebar?.()
           }}
         >
-          📜
-        </button>
-        <button
-          type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'settings' ? styles.tbRailBtnActive : ''}`}
-          title={t('tabSettings')}
-          aria-label={t('tabSettings')}
-          onClick={() => {
-            onSelectPage('settings')
-            expandSidebar?.()
-          }}
-        >
-          ⚙
+          ⋯
         </button>
       </nav>
     )
@@ -769,20 +738,6 @@ export function TeamBuddySidebar({
       <nav className={styles.tbSidebarNavGroup} aria-label={t('navAriaLabel')}>
         <button
           type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'management' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
-          onClick={() => onSelectPage('management')}
-        >
-          <span>{t('tabManagement')}</span>
-        </button>
-        <button
-          type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'workflow' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
-          onClick={() => onSelectPage('workflow')}
-        >
-          <span>{t('tabWorkflow')}</span>
-        </button>
-        <button
-          type="button"
           className={`${styles.tbSidebarNavBtn} ${nav.page === 'tasks' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
           onClick={() => onSelectPage('tasks')}
         >
@@ -803,18 +758,45 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'runs' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
-          onClick={() => onSelectPage('runs')}
+          className={`${styles.tbSidebarNavBtn} ${!moreNavExpanded && isMoreNavPageActive ? styles.tbSidebarNavBtnActive : ''}`}
+          aria-expanded={moreNavExpanded}
+          onClick={() => setMoreNavExpanded(v => !v)}
         >
-          <span>{t('tabRuns')}</span>
+          <span>{t('tabMore')}</span>
+          <ChevronIcon collapsed={!moreNavExpanded} />
         </button>
-        <button
-          type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'settings' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
-          onClick={() => onSelectPage('settings')}
-        >
-          <span>{t('tabSettings')}</span>
-        </button>
+        {moreNavExpanded && (
+          <div className={styles.tbSidebarMoreGroup}>
+            <button
+              type="button"
+              className={`${styles.tbSidebarNavBtn} ${nav.page === 'management' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              onClick={() => onSelectPage('management')}
+            >
+              <span>{t('tabManagement')}</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.tbSidebarNavBtn} ${nav.page === 'workflow' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              onClick={() => onSelectPage('workflow')}
+            >
+              <span>{t('tabWorkflow')}</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.tbSidebarNavBtn} ${nav.page === 'runs' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              onClick={() => onSelectPage('runs')}
+            >
+              <span>{t('tabRuns')}</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.tbSidebarNavBtn} ${nav.page === 'settings' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              onClick={() => onSelectPage('settings')}
+            >
+              <span>{t('tabSettings')}</span>
+            </button>
+          </div>
+        )}
       </nav>
 
       <div className={styles.tbSidebarSectionHead}>
