@@ -1711,12 +1711,11 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(workModeSelect.value).toBe('office')
     expect(wfSelect.value).toBe('freeform')
 
-    // Office mode options: freeform, parallel-research, triad-contract + custom global (NO software-delivery)
+    // Office mode options: freeform, triad-contract + custom global (NO software-delivery, NO hidden parallel-research)
     const officeOptionValues = Array.from(wfSelect.options).map(o => o.value)
-    expect(officeOptionValues).toEqual(['freeform', 'parallel-research', 'triad-contract', 'tpl-global-custom'])
+    expect(officeOptionValues).toEqual(['freeform', 'triad-contract', 'tpl-global-custom'])
 
-    // Choose parallel-research, pick directory, submit -> sends workMode: 'office'
-    fireEvent.change(wfSelect, { target: { value: 'parallel-research' } })
+    // Pick directory and submit -> sends workMode: 'office' with freeform
     fireEvent.click(screen.getByRole('button', { name: '工作区路径' }))
     await waitFor(() => expect(pickDirectory).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByRole('button', { name: '工作区路径' }).textContent).toContain('F:\\office-workspace'))
@@ -1728,7 +1727,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
           name: 'office-workspace',
           workspacePath: 'F:\\office-workspace',
           workMode: 'office',
-          workflowTemplate: 'parallel-research',
+          workflowTemplate: 'freeform',
         }),
       ),
     )

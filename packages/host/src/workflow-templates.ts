@@ -20,6 +20,8 @@ import {
 export const WORKFLOW_FILE_REL_PATH = '.team-buddy/WORKFLOW.md'
 
 const RESERVED_TEMPLATE_IDS = new Set<string>(['freeform', 'software-delivery', 'parallel-research', 'triad-contract', 'custom'])
+// Temporarily hidden from user-facing selectors while remaining resolvable for legacy projects.
+const HIDDEN_BUILTIN_TEMPLATE_IDS = new Set<string>(['parallel-research'])
 
 const FREEFORM_TEMPLATE = `# Team Collaboration Playbook (Freeform — Bounded Mesh)
 
@@ -230,7 +232,8 @@ export async function listWorkflowTemplates(templatesDir: string): Promise<Workf
     // Directory does not exist yet -> built-ins only
   }
   custom.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  return [...BUILTIN_WORKFLOW_TEMPLATE_RECORDS, ...custom]
+  const visibleBuiltins = BUILTIN_WORKFLOW_TEMPLATE_RECORDS.filter(t => !HIDDEN_BUILTIN_TEMPLATE_IDS.has(t.id))
+  return [...visibleBuiltins, ...custom]
 }
 
 export async function getWorkflowTemplate(

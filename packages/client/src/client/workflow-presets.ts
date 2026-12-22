@@ -12,7 +12,7 @@ import type {
 
 export const WORK_MODE_BUILTIN_TEMPLATES: Readonly<Record<WorkMode, readonly Exclude<BuiltinWorkflowTemplateId, 'custom'>[]>> = {
   code: ['freeform', 'software-delivery', 'triad-contract'],
-  office: ['freeform', 'parallel-research', 'triad-contract'],
+  office: ['freeform', 'triad-contract'],
 }
 
 export function resolveProjectWorkMode(settings?: Pick<TeamSettings, 'workMode' | 'workflowTemplate'>): WorkMode {
@@ -138,16 +138,6 @@ export const CLIENT_BUILTIN_WORKFLOW_RECORDS: readonly WorkflowTemplateRecord[] 
     builtin: true,
     content: CLIENT_WORKFLOW_PRESETS['software-delivery'],
     defaultHumanGateMode: 'milestones',
-    defaultHumanGateDescription: '',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'parallel-research',
-    name: 'Parallel Research & Synthesis',
-    description: 'Coordinator splits independent research tracks across specialists and synthesizes verified reports.',
-    builtin: true,
-    content: CLIENT_WORKFLOW_PRESETS['parallel-research'],
-    defaultHumanGateMode: 'exceptions_only',
     defaultHumanGateDescription: '',
     updatedAt: '2026-01-01T00:00:00.000Z',
   },
