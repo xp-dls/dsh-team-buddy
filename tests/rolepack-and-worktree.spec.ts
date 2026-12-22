@@ -231,8 +231,10 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       branchPrefix: 'tb/',
     })
     expect(nestedWt.path).toBe(resolve(nestedSubdir))
+    expect(nestedWt.branch).toBe('')
+    expect(nestedWt.base).toBe('')
 
-    // 2. Plain non-git directory stays at its own path
+    // 2. Plain non-git directory stays at its own path and must NOT stamp fake 'HEAD' branch
     const nonGitWt = await manager.ensureWorktree({
       teamId: 'team-plain',
       memberId: 'member-1',
@@ -241,6 +243,8 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       branchPrefix: 'tb/',
     })
     expect(nonGitWt.path).toBe(resolve(nonGitDir))
+    expect(nonGitWt.branch).toBe('')
+    expect(nonGitWt.base).toBe('')
 
     // 3. Shared mode on a git repo root stays at repo root
     const sharedWt = await manager.ensureWorktree({

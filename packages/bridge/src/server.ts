@@ -22,10 +22,18 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>
 }
 
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([
+  '2024-11-05',
+  '2025-03-26',
+  '2025-06-18',
+  '2025-11-25',
+])
+
 export class TeamBridgeMcpServer {
   private readonly allowedSet: ReadonlySet<string> | undefined
   private readonly fetchFn: typeof fetch
   private buffer = ''
+  private draining = false
 
   constructor(private readonly config: BridgeClientConfig) {
     this.allowedSet = config.allowedTools ? new Set(config.allowedTools) : undefined
@@ -41,40 +49,59 @@ export class TeamBridgeMcpServer {
   }
 
   private async drainBuffer(output: Writable): Promise<void> {
-    while (true) {
-      const nlIdx = this.buffer.indexOf('\n')
-      if (nlIdx === -1) break
-      const line = this.buffer.slice(0, nlIdx).trim()
-      this.buffer = this.buffer.slice(nlIdx + 1)
-      if (!line) continue
-      // Skip LSP/Content-Length headers if a client sends header-framed JSON-RPC.
-      if (line.toLowerCase().startsWith('content-length:')) continue
-      let req: JsonRpcRequest
-      try {
-        req = JSON.parse(line) as JsonRpcRequest
-      } catch {
-        continue
+    if (this.draining) return
+    this.draining = true
+    try {
+      while (true) {
+        const nlIdx = this.buffer.indexOf('\n')
+        if (nlIdx === -1) break
+        const line = this.buffer.slice(0, nlIdx).trim()
+        this.buffer = this.buffer.slice(nlIdx + 1)
+        if (!line) continue
+        // Skip LSP/Content-Length headers if a client sends header-framed JSON-RPC.
+        if (line.toLowerCase().startsWith('content-length:')) continue
+        let req: JsonRpcRequest
+        try {
+          req = JSON.parse(line) as JsonRpcRequest
+        } catch {
+          continue
+        }
+        const response = await this.handleMessage(req)
+        if (response !== undefined) {
+          output.write(`${JSON.stringify(response)}\n`)
+        }
       }
-      const response = await this.handleMessage(req)
-      if (response !== undefined) {
-        output.write(`${JSON.stringify(response)}\n`)
+    } finally {
+      this.draining = false
+      if (this.buffer.includes('\n')) {
+        void this.drainBuffer(output)
       }
     }
   }
 
   async handleMessage(req: JsonRpcRequest): Promise<Record<string, unknown> | undefined> {
-    if (req.method === 'notifications/initialized' || req.method === 'notifications/cancelled') {
+    if (!req || typeof req.method !== 'string') {
+      return undefined
+    }
+    // Per JSON-RPC 2.0, notifications (messages without `id` or `notifications/*`) MUST NOT receive a response.
+    if (req.id === undefined || req.method.startsWith('notifications/')) {
       return undefined
     }
 
-    const id = req.id ?? null
+    const id = req.id
 
     if (req.method === 'initialize') {
+      const requestedVersion =
+        typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion.trim() : ''
+      const protocolVersion =
+        requestedVersion && SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+          ? requestedVersion
+          : '2024-11-05'
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: '2024-11-05',
+          protocolVersion,
           capabilities: { tools: {} },
           serverInfo: {
             name: 'dsh-team-buddy-bridge',
@@ -88,6 +115,22 @@ export class TeamBridgeMcpServer {
       return { jsonrpc: '2.0', id, result: {} }
     }
 
+    if (req.method === 'resources/list') {
+      return { jsonrpc: '2.0', id, result: { resources: [] } }
+    }
+
+    if (req.method === 'resources/templates/list') {
+      return { jsonrpc: '2.0', id, result: { resourceTemplates: [] } }
+    }
+
+    if (req.method === 'prompts/list') {
+      return { jsonrpc: '2.0', id, result: { prompts: [] } }
+    }
+
+    if (req.method === 'logging/setLevel') {
+      return { jsonrpc: '2.0', id, result: {} }
+    }
+
     if (req.method === 'tools/list') {
       const tools = TB_TOOL_SCHEMAS
         .filter(t => !this.allowedSet || this.allowedSet.has(t.name))
@@ -95,6 +138,12 @@ export class TeamBridgeMcpServer {
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
+          annotations: {
+            readOnlyHint: !t.mutating,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
         }))
       return { jsonrpc: '2.0', id, result: { tools } }
     }

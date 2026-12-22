@@ -3,12 +3,18 @@ import type {
   HumanGateMode,
   Team,
   TeamSnapshot,
+  WorkMode,
   WorkflowTemplateId,
   WorkflowTemplateRecord,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { ProjectSpecSubTab, TeamBuddyClientApi } from '../types.js'
 import { useI18n, type TranslateFn } from '../i18n.js'
-import { CLIENT_BUILTIN_WORKFLOW_RECORDS, CLIENT_WORKFLOW_PRESETS } from '../workflow-presets.js'
+import {
+  CLIENT_BUILTIN_WORKFLOW_RECORDS,
+  CLIENT_WORKFLOW_PRESETS,
+  filterTemplatesForWorkMode,
+  resolveProjectWorkMode,
+} from '../workflow-presets.js'
 import styles from '../styles.module.css'
 
 export interface WorkflowPageProps {
@@ -59,6 +65,7 @@ export function WorkflowPage({
 
   // Sub-tab 2: Collaboration Specification (.team-buddy/WORKFLOW.md + Human Gate)
   const [editingWorkflow, setEditingWorkflow] = useState(false)
+  const [workMode, setWorkMode] = useState<WorkMode>(() => resolveProjectWorkMode(snapshot?.settings))
   const [workflowTemplate, setWorkflowTemplate] = useState<WorkflowTemplateId>(
     snapshot?.settings.workflowTemplate ?? 'freeform',
   )
@@ -88,10 +95,16 @@ export function WorkflowPage({
   const [tplStatusMsg, setTplStatusMsg] = useState<string | null>(null)
   const [tplError, setTplError] = useState<string | null>(null)
 
+  const filteredTemplates = useMemo(
+    () => filterTemplatesForWorkMode(templates, workMode),
+    [templates, workMode],
+  )
+
   const serverProjectSpecContent = snapshot?.projectSpecContent ?? ''
   const serverWorkflowSyncKey = useMemo(() => {
     if (!snapshot) return ''
     return JSON.stringify({
+      workMode: resolveProjectWorkMode(snapshot.settings),
       workflowTemplate: snapshot.settings.workflowTemplate ?? 'freeform',
       humanGateMode: snapshot.settings.humanGateMode ?? 'milestones',
       humanGateDescription: snapshot.settings.humanGateDescription ?? '',
@@ -113,6 +126,7 @@ export function WorkflowPage({
 
   const resetWorkflowFieldsFromSnapshot = () => {
     if (!snapshot) return
+    setWorkMode(resolveProjectWorkMode(snapshot.settings))
     const tplId = snapshot.settings.workflowTemplate ?? 'freeform'
     setWorkflowTemplate(tplId)
     setHumanGateMode(snapshot.settings.humanGateMode ?? 'milestones')
@@ -249,6 +263,7 @@ export function WorkflowPage({
     }
     if (
       nextId === 'triad-contract' &&
+      workMode !== 'office' &&
       !verificationCommandsText.trim() &&
       snapshot?.team.workspacePath &&
       typeof api.detectProjectVerificationCommands === 'function'
@@ -281,6 +296,23 @@ export function WorkflowPage({
     }
   }
 
+  const handleSelectWorkMode = (nextMode: WorkMode) => {
+    setWorkMode(nextMode)
+    if (workflowTemplate !== 'custom') {
+      const nextAllowed = filterTemplatesForWorkMode(templates, nextMode)
+      if (!nextAllowed.some(tpl => tpl.id === workflowTemplate)) {
+        const freeform = nextAllowed.find(tpl => tpl.id === 'freeform')
+        if (freeform) {
+          applyTemplateToEditor(freeform)
+        } else {
+          setWorkflowTemplate('freeform')
+          setWorkflowContent(CLIENT_WORKFLOW_PRESETS.freeform)
+        }
+      }
+    }
+    setWorkflowSavedMsg(null)
+  }
+
   const handleSaveCollaborationWorkflow = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!snapshot || !editingWorkflow) return
@@ -293,6 +325,7 @@ export function WorkflowPage({
         .map(line => line.trim())
         .filter(Boolean)
       await api.updateSettings(snapshot.team.id, {
+        workMode,
         workflowTemplate,
         humanGateMode,
         humanGateDescription: humanGateDescription.trim(),
@@ -487,6 +520,24 @@ export function WorkflowPage({
               </div>
 
               <div style={{ marginBottom: 10 }}>
+                <label htmlFor="tb-workflow-work-mode" className={styles.muted}>
+                  {t('settingsWorkModeLabel')}
+                </label>
+                <select
+                  id="tb-workflow-work-mode"
+                  aria-label={t('settingsWorkModeLabel')}
+                  className={styles.select}
+                  style={{ marginTop: 4 }}
+                  disabled={!editingWorkflow}
+                  value={workMode}
+                  onChange={e => handleSelectWorkMode(e.target.value as WorkMode)}
+                >
+                  <option value="code">{t('workModeCode')}</option>
+                  <option value="office">{t('workModeOffice')}</option>
+                </select>
+              </div>
+
+              <div style={{ marginBottom: 10 }}>
                 <label htmlFor="tb-workflow-template-select" className={styles.muted}>
                   {t('settingsWorkflowTemplateLabel')}
                 </label>
@@ -498,7 +549,7 @@ export function WorkflowPage({
                   value={workflowTemplate}
                   onChange={e => handleSelectTemplate(e.target.value)}
                 >
-                  {templates.map(tpl => (
+                  {filteredTemplates.map(tpl => (
                     <option key={tpl.id} value={tpl.id}>
                       {formatWorkflowTemplateLabel(t, tpl)}
                       {!tpl.builtin ? ` (${t('workflowCustomGlobalBadge')})` : ''}
@@ -643,6 +694,18 @@ export function WorkflowPage({
                     onChange={e => setHumanGateDescription(e.target.value)}
                     placeholder={t('settingsHumanGateDescPlaceholder')}
                   />
+                  {humanGateMode === 'custom' && !humanGateDescription.trim() && (
+                    <div
+                      data-tb-human-gate-empty-hint=""
+                      style={{
+                        marginTop: 6,
+                        fontSize: 12,
+                        color: 'var(--dsw-alias-state-warning-primary, #9a6700)',
+                      }}
+                    >
+                      {t('settingsHumanGateCustomEmptyHint')}
+                    </div>
+                  )}
                 </div>
 
                 <div className={styles.row}>

@@ -6,7 +6,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { TB_TOOL_NAMES, type ToolResult } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import { TB_ALL_TOOL_NAMES, TB_TOOL_NAMES, type ToolResult } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { TB_TOOL_SCHEMAS } from '@dsh-team-buddy/dsh-team-buddy/bridge'
 
 export const name = 'team-buddy-native-tools'
@@ -40,8 +40,8 @@ function getDispatcher(ctx: Context): NativeToolDispatcher | undefined {
 }
 
 export function apply(ctx: Context, config: NativeToolsConfig = {}): void {
-  const known = new Set<string>(TB_TOOL_NAMES)
-  const selected = config.only ? new Set(config.only) : known
+  const known = new Set<string>(TB_ALL_TOOL_NAMES)
+  const selected = config.only ? new Set(config.only) : new Set<string>(TB_TOOL_NAMES)
 
   for (const reqName of selected) {
     if (!known.has(reqName)) {

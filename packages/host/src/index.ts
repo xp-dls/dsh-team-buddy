@@ -38,6 +38,7 @@ import {
   type Thread,
   type ThreadKind,
   type WorkflowTemplateRecord,
+  type WorkMode,
   type WorkspaceMode,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { DshRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
@@ -53,6 +54,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export * from './storage.js'
+export * from './file-lease.js'
 export * from './rolepack-store.js'
 export * from './worktree-manager.js'
 export * from './prompt-assembler.js'
@@ -63,7 +65,7 @@ export * from './bridge-server.js'
 export * from './service.js'
 
 export class TeamBuddyHostService extends TypertRemoteService {
-  static inject = ['agents', 'agentPresets', 'tools', 'llm']
+  static inject = ['agents', 'agentPresets', 'tools', 'llm', 'agentDefaultModel']
 
   private engine!: TeamBuddyEngine
   private dshAdapter!: DshRuntimeAdapter
@@ -146,6 +148,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
     workspaceId: string
     name: string
     workspacePath: string
+    workMode?: WorkMode
     workflowTemplate?: string
     humanGateMode?: HumanGateMode
     humanGateDescription?: string
@@ -220,6 +223,15 @@ export class TeamBuddyHostService extends TypertRemoteService {
     return this.engine.setMemberState(req)
   }
 
+  @Remote('clearMemberQueue')
+  async clearMemberQueue(req: {
+    teamId: string
+    memberId: string
+    requestId?: string
+  }): Promise<{ readonly cleared: number }> {
+    return this.engine.clearMemberQueue(req)
+  }
+
   @Remote('renameMember')
   async renameMember(req: {
     teamId: string
@@ -289,9 +301,16 @@ export class TeamBuddyHostService extends TypertRemoteService {
     status?: TaskStatus
     ownerMemberId?: string
     reviewerMemberId?: string
+    wakeOwner?: boolean
     requestId?: string
   }): Promise<Task> {
     return this.engine.updateTask(req)
+  }
+
+  @Remote('deleteTask')
+  async deleteTask(req: { teamId: string; taskId: string; requestId?: string }): Promise<{ ok: true }> {
+    await this.engine.deleteTask(req)
+    return { ok: true }
   }
 
   @Remote('ensureProjectSession')
@@ -320,8 +339,31 @@ export class TeamBuddyHostService extends TypertRemoteService {
       return { sessionId }
     }
 
+    const defaultModelSvc = (
+      this.ctx as unknown as {
+        agentDefaultModel?: { currentSelection?: () => { provider?: string; model?: string; reasoningEffort?: string } }
+      }
+    ).agentDefaultModel
+    const anchorAgentOptions =
+      typeof defaultModelSvc?.currentSelection === 'function'
+        ? {
+            get provider() {
+              return defaultModelSvc.currentSelection?.()?.provider
+            },
+            get model() {
+              return defaultModelSvc.currentSelection?.()?.model
+            },
+            get reasoningEffort() {
+              return defaultModelSvc.currentSelection?.()?.reasoningEffort
+            },
+          }
+        : undefined
+
     try {
-      const resumed = await agents.resume?.({ resumeSessionId: sessionId })
+      const resumed = await agents.resume?.({
+        resumeSessionId: sessionId,
+        ...(anchorAgentOptions ? { agentOptions: anchorAgentOptions } : {}),
+      } as Parameters<NonNullable<typeof agents.resume>>[0])
       if (resumed?.agent?.id) {
         this.projectAnchorSessions.set(team.id, resumed.agent.id)
         return { sessionId: resumed.agent.id }
@@ -333,8 +375,9 @@ export class TeamBuddyHostService extends TypertRemoteService {
     try {
       const created = await agents.create?.({
         sessionId,
+        ...(anchorAgentOptions ? { agentOptions: anchorAgentOptions } : {}),
         meta: { cwd: team.workspacePath },
-      })
+      } as Parameters<NonNullable<typeof agents.create>>[0])
       const id = created?.agent?.id ?? sessionId
       this.projectAnchorSessions.set(team.id, id)
       return { sessionId: id }
@@ -350,6 +393,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
     approved: boolean
     note?: string
     mergeToMain?: boolean
+    wakeOwner?: boolean
     requestId?: string
   }): Promise<Task> {
     return this.engine.reviewTask({ ...req, reviewerActor: 'human' })

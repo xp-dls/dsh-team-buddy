@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { TeamSnapshot, WorkMode } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { DshWorkspaceChoice, TeamBuddyClientApi, TeamBuddyPage } from './types.js'
 import { I18nProvider, resolveUiLanguage, useI18n } from './i18n.js'
 import { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
@@ -11,7 +11,7 @@ import { RunsPage } from './pages/RunsPage.js'
 import { TasksPage } from './pages/TasksPage.js'
 import { ApprovalsPage } from './pages/ApprovalsPage.js'
 import { SettingsPage } from './pages/SettingsPage.js'
-import { CLIENT_BUILTIN_WORKFLOW_RECORDS } from './workflow-presets.js'
+import { CLIENT_BUILTIN_WORKFLOW_RECORDS, filterTemplatesForWorkMode } from './workflow-presets.js'
 import styles from './styles.module.css'
 
 export interface TeamBuddyAppProps {
@@ -76,6 +76,7 @@ function TeamBuddyAppInner({
   const [initNameEdited, setInitNameEdited] = useState(false)
   const [initName, setInitName] = useState(t('defaultTeamName'))
   const [initPath, setInitPath] = useState('')
+  const [initWorkMode, setInitWorkMode] = useState<WorkMode>('code')
   const [initWorkflowTemplate, setInitWorkflowTemplate] = useState('freeform')
   const [initVerificationCommandsText, setInitVerificationCommandsText] = useState('')
   const [initVerificationEdited, setInitVerificationEdited] = useState(false)
@@ -97,6 +98,7 @@ function TeamBuddyAppInner({
       setInitName(t('defaultTeamName'))
       setInitNameEdited(false)
       setInitPath('')
+      setInitWorkMode('code')
       setInitWorkflowTemplate('freeform')
       setInitVerificationCommandsText('')
       setInitVerificationEdited(false)
@@ -107,6 +109,7 @@ function TeamBuddyAppInner({
 
   useEffect(() => {
     if (initWorkflowTemplate !== 'triad-contract') return
+    if (initWorkMode === 'office') return
     if (!initPath.trim() || initVerificationEdited) return
     if (typeof api.detectProjectVerificationCommands !== 'function') return
     let cancelled = false
@@ -126,7 +129,7 @@ function TeamBuddyAppInner({
     return () => {
       cancelled = true
     }
-  }, [api, initPath, initWorkflowTemplate, initVerificationEdited])
+  }, [api, initPath, initWorkMode, initWorkflowTemplate, initVerificationEdited])
 
   useEffect(() => {
     void localStore.refreshAll()
@@ -138,12 +141,16 @@ function TeamBuddyAppInner({
 
   const activeTeamId = nav.activeTeamId || initialTeamId || data.teams[0]?.id || ''
   const activeSnapshot = data.snapshots[activeTeamId] ?? allSnapshots[0]
-  const availableWorkflowTemplates =
+  const allWorkflowTemplates =
     data.workflowTemplates.length > 0
       ? data.workflowTemplates
       : activeSnapshot?.workflowTemplates && activeSnapshot.workflowTemplates.length > 0
         ? activeSnapshot.workflowTemplates
         : CLIENT_BUILTIN_WORKFLOW_RECORDS
+  const availableWorkflowTemplates = useMemo(
+    () => filterTemplatesForWorkMode(allWorkflowTemplates, initWorkMode),
+    [allWorkflowTemplates, initWorkMode],
+  )
 
   useEffect(() => {
     if (!nav.activeTeamId && activeSnapshot) {
@@ -223,6 +230,7 @@ function TeamBuddyAppInner({
         workspaceId: selectedWsId || `ws-${Date.now()}`,
         name: initName.trim(),
         workspacePath: initPath.trim(),
+        workMode: initWorkMode,
         workflowTemplate: initWorkflowTemplate || 'freeform',
         ...(initWorkflowTemplate === 'triad-contract'
           ? {
@@ -236,6 +244,7 @@ function TeamBuddyAppInner({
       setInitName(t('defaultTeamName'))
       setInitNameEdited(false)
       setInitPath('')
+      setInitWorkMode('code')
       setInitWorkflowTemplate('freeform')
       setInitVerificationCommandsText('')
       setInitVerificationEdited(false)
@@ -346,6 +355,36 @@ function TeamBuddyAppInner({
               readOnly
             />
           )}
+        </div>
+        <div style={{ marginBottom: 12 }}>
+          <label className={styles.muted} htmlFor="tb-init-work-mode">
+            {t('newProjectWorkModeLabel')}
+          </label>
+          <select
+            id="tb-init-work-mode"
+            aria-label={t('newProjectWorkModeLabel')}
+            className={styles.select}
+            style={{ marginTop: 4 }}
+            value={initWorkMode}
+            onChange={e => {
+              const nextMode = e.target.value as WorkMode
+              setInitWorkMode(nextMode)
+              const nextAllowed = filterTemplatesForWorkMode(allWorkflowTemplates, nextMode)
+              if (!nextAllowed.some(tpl => tpl.id === initWorkflowTemplate)) {
+                setInitWorkflowTemplate('freeform')
+              }
+              if (nextMode === 'office') {
+                setInitVerificationCommandsText('')
+                setInitRequireValidatorTests(false)
+                setInitVerificationEdited(false)
+              } else {
+                setInitVerificationEdited(false)
+              }
+            }}
+          >
+            <option value="code">{t('workModeCode')}</option>
+            <option value="office">{t('workModeOffice')}</option>
+          </select>
         </div>
         <div style={{ marginBottom: 12 }}>
           <label className={styles.muted} htmlFor="tb-init-workflow-template">

@@ -17,12 +17,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import YAML from 'yaml'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type AgentHandle, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import {
   classifyRuntimeError,
   DSH_COMPAT_RANGE,
@@ -87,11 +87,11 @@ function getCordisService<T>(ctx: Context | undefined, name: string): T | undefi
  * `@deepseek-ai/dsh-tool-fs` is a single plugin, so read-only vs write access is enforced
  * by allow-listing exact tool names via `tools.restrict()` + `tools.guard()`.
  */
-export function computeDshAllowedTools(role: LoadedRolePack): string[] {
+export function computeDshAllowedTools(role: LoadedRolePack, allowedTbTools?: readonly string[]): string[] {
   const allow = new Set<string>()
 
   if (role.config.capabilities.mcp.includes(RESERVED_MCP_TEAM_NAME)) {
-    for (const tb of TB_TOOL_NAMES) allow.add(tb)
+    for (const tb of allowedTbTools ?? TB_TOOL_NAMES) allow.add(tb)
   }
 
   for (const s of DSH_SKILL_TOOLS) allow.add(s)
@@ -115,6 +115,46 @@ export function computeDshAllowedTools(role: LoadedRolePack): string[] {
   }
 
   return [...allow].sort()
+}
+
+/**
+ * Determine whether a tool execution name is permitted by the DSH member guard.
+ * Blocks conflicting host-level DSH team tools unconditionally, permits allow-listed
+ * native/tb_* tools, and accepts external MCP tool prefixes registered for this role
+ * regardless of whether `@deepseek-ai/dsh-mcp-client` prefixes them with `mcp__` or `<serverName>`.
+ */
+export function isDshToolAllowedByGuard(
+  toolName: string,
+  allowSet: ReadonlySet<string>,
+  safeMember: string,
+  externalMcpNames: readonly string[] = [],
+): boolean {
+  if (DSH_CONFLICTING_TEAM_TOOLS.has(toolName)) {
+    return false
+  }
+  if (allowSet.has(toolName)) {
+    return true
+  }
+  const memberMcpPrefix = `tb-${safeMember}-`
+  if (
+    toolName.startsWith(memberMcpPrefix) ||
+    toolName.startsWith(`mcp__${memberMcpPrefix}`) ||
+    toolName.startsWith(`mcp_${memberMcpPrefix}`)
+  ) {
+    return true
+  }
+  for (const name of externalMcpNames) {
+    if (!name || name === RESERVED_MCP_TEAM_NAME) continue
+    if (
+      toolName.startsWith(`mcp__${name}__`) ||
+      toolName.startsWith(`mcp_${name}_`) ||
+      toolName.startsWith(`${name}__`) ||
+      toolName.startsWith(`${name}:`)
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 export function buildDshMemberPreset(req: MaterializeRequest): PresetDefinition {
@@ -202,7 +242,7 @@ export function buildDshMemberPreset(req: MaterializeRequest): PresetDefinition 
           {
             id: 'team-buddy-tools',
             name: `${PLUGIN_PACKAGE_NAME}/tools`,
-            config: { only: [...TB_TOOL_NAMES] },
+            config: { only: [...(req.allowedTbTools ?? TB_TOOL_NAMES)] },
           },
         ]
       : []),
@@ -251,8 +291,25 @@ interface DshLiveSession extends RuntimeSession {
   binding: RuntimeRef
   sessionOrigin: SessionOrigin
   activeRunId?: string
+  turnFailed: boolean
+  latestAssistantText: string
   readonly startedAt: string
   lastActivityAt: string
+}
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const part of content) {
+    if (typeof part === 'string') {
+      parts.push(part)
+    } else if (part && typeof part === 'object' && (part as { type?: unknown }).type === 'text') {
+      const text = (part as { text?: unknown }).text
+      if (typeof text === 'string' && text.length > 0) parts.push(text)
+    }
+  }
+  return parts.join('\n')
 }
 
 export class DshRuntimeAdapter implements RuntimeAdapter {
@@ -372,11 +429,84 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     return undefined
   }
 
+  private async resolveDshAgentOptions(rawModelOverride: string): Promise<{
+    readonly agentOptions?: AgentOptions
+    readonly explicitSelection?: { readonly provider: string; readonly model: string }
+  }> {
+    let explicitSelection: { readonly provider: string; readonly model: string } | undefined
+    if (rawModelOverride) {
+      try {
+        explicitSelection = await this.resolveDshModelSelection(rawModelOverride)
+      } catch {
+        explicitSelection = undefined
+      }
+    }
+    if (explicitSelection) {
+      return {
+        agentOptions: {
+          provider: explicitSelection.provider,
+          model: explicitSelection.model,
+        },
+        explicitSelection,
+      }
+    }
+
+    const defaultModelSvc = getCordisService<{
+      currentSelection?: () =>
+        | {
+            readonly provider?: string
+            readonly model?: string
+            readonly reasoningEffort?: AgentOptions['reasoningEffort']
+          }
+        | undefined
+    }>(this.deps.ctx, 'agentDefaultModel')
+
+    if (typeof defaultModelSvc?.currentSelection === 'function') {
+      try {
+        const current = defaultModelSvc.currentSelection()
+        if (current?.provider && current?.model) {
+          return {
+            agentOptions: {
+              get provider() {
+                return defaultModelSvc.currentSelection?.()?.provider
+              },
+              get model() {
+                return defaultModelSvc.currentSelection?.()?.model
+              },
+              get reasoningEffort() {
+                return defaultModelSvc.currentSelection?.()?.reasoningEffort
+              },
+            },
+          }
+        }
+      } catch {
+        // Fall through to model discovery fallback below.
+      }
+    }
+
+    try {
+      const discovered = await this.listModels()
+      const picked = discovered.find(m => m.isDefault && m.provider && m.modelId) ?? discovered.find(m => m.provider && m.modelId)
+      if (picked?.provider && picked.modelId) {
+        return {
+          agentOptions: {
+            provider: picked.provider,
+            model: picked.modelId,
+          },
+        }
+      }
+    } catch {
+      // No model available via llm discovery; let DSH report a clear error if unconfigured.
+    }
+
+    return {}
+  }
+
   async materialize(req: MaterializeRequest): Promise<MaterializedRuntime> {
     const dshDir = join(req.runtimeDir, 'dsh')
     await mkdir(dshDir, { recursive: true })
     const preset = buildDshMemberPreset(req)
-    const allowedTools = computeDshAllowedTools(req.role)
+    const allowedTools = computeDshAllowedTools(req.role, req.allowedTbTools)
     const skillDirs = [
       ...new Set([
         ...(req.role.config.skills.inheritWorkspaceSkills ? [join(req.team.workspacePath, '.agents', 'skills')] : []),
@@ -440,7 +570,13 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
           ? 'workspace-write'
           : 'read-only'
 
+    const rawModelOverride = (req.member.modelOverride || req.role.config.runtime.model?.dsh || '').trim()
+    const { agentOptions, explicitSelection } = await this.resolveDshAgentOptions(rawModelOverride)
+
     const setup = async (agentCtx: Context, agent: Agent) => {
+      if (typeof (agentCtx as unknown as { on?: unknown }).on === 'function') {
+        installModelSelection(agentCtx)
+      }
       await ctx.agentPresets.mount(agentCtx, preset.id)
 
       // Dual-layer tool enforcement: restrict inherited Host tools + execution guard.
@@ -450,12 +586,16 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       if (effectiveAllow.length > 0) {
         agentCtx.tools.restrict({ allow: effectiveAllow })
       }
+      const safeMember = memberDirName(req.member.id)
+      const externalMcpNames = req.role.config.capabilities.mcp.filter(
+        name => name !== RESERVED_MCP_TEAM_NAME && Object.prototype.hasOwnProperty.call(req.role.mcp.mcpServers, name),
+      )
       agentCtx.tools.guard(execution => {
         if (scope && execution.agent !== scope) return undefined
         if (DSH_CONFLICTING_TEAM_TOOLS.has(execution.name)) {
           return `Tool "${execution.name}" is blocked for Team Buddy members; use tb_* tools instead.`
         }
-        if (!allowSet.has(execution.name) && !execution.name.startsWith(`tb-${memberDirName(req.member.id)}-`)) {
+        if (!isDshToolAllowedByGuard(execution.name, allowSet, safeMember, externalMcpNames)) {
           return `Tool "${execution.name}" is not allowed by RolePack "${req.role.id}".`
         }
         return undefined
@@ -472,13 +612,18 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     let sessionOrigin: SessionOrigin
     if (req.resumeBinding?.sessionId) {
       try {
-        handle = await ctx.agents.resume({ resumeSessionId: sessionId, setup })
+        handle = await ctx.agents.resume({
+          resumeSessionId: sessionId,
+          ...(agentOptions ? { agentOptions } : {}),
+          setup,
+        })
         sessionOrigin = 'resumed'
       } catch {
         // Fallback to a fresh DSH native session if the prior session cannot be resumed.
         const fallbackSessionId = `tb-session-${randomUUID()}` as SessionId
         handle = await ctx.agents.create({
           sessionId: fallbackSessionId,
+          ...(agentOptions ? { agentOptions } : {}),
           meta: { cwd: worktreePath, agentPreset: preset.id },
           setup,
         })
@@ -487,6 +632,7 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     } else {
       handle = await ctx.agents.create({
         sessionId,
+        ...(agentOptions ? { agentOptions } : {}),
         meta: { cwd: worktreePath, agentPreset: preset.id },
         setup,
       })
@@ -495,20 +641,18 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
 
     const skillMount = mountMemberSkillRoots(handle.agent.ctx, ctx.agentPresets, { skillDirs })
 
-    const rawModelOverride = (req.member.modelOverride || req.role.config.runtime.model?.dsh || '').trim()
-    if (rawModelOverride) {
+    if (explicitSelection) {
       try {
-        const selection = await this.resolveDshModelSelection(rawModelOverride)
         const modelController = (
           handle.agent as unknown as {
             model?: { select?: (sel: { readonly provider: string; readonly model: string }) => void }
           }
         ).model
-        if (selection && typeof modelController?.select === 'function') {
-          modelController.select(selection)
+        if (typeof modelController?.select === 'function') {
+          modelController.select(explicitSelection)
         }
       } catch {
-        // Non-fatal: fall back to DSH default model if override cannot be resolved.
+        // Non-fatal: agentOptions already carries the resolved provider/model fallback.
       }
     }
 
@@ -527,11 +671,83 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       state: 'idle',
       binding,
       sessionOrigin,
+      turnFailed: false,
+      latestAssistantText: '',
       startedAt: now,
       lastActivityAt: now,
     }
 
+    const emitTurnError = (err: unknown) => {
+      if (live.turnFailed) return
+      live.turnFailed = true
+      live.state = 'error'
+      live.activeRunId = undefined
+      queue.push({ type: 'error', error: classifyRuntimeError(err, 'internal') })
+    }
+
+    const emitTurnCompleted = () => {
+      if (!live.activeRunId || live.turnFailed) return
+      const finalText = live.latestAssistantText
+      live.activeRunId = undefined
+      live.latestAssistantText = ''
+      queue.push({ type: 'message.final', text: finalText })
+    }
+
     cleanupListeners.push(
+      ctx.on('session/event', (session: Session, event: SessionEvent) => {
+        if (session !== handle.agent.session && session?.id !== handle.agent.id) return
+        if (!live.activeRunId) return
+        live.lastActivityAt = new Date().toISOString()
+
+        if (event.type === 'assistant/message') {
+          const text = extractMessageText(event.data.message?.content)
+          if (text) {
+            live.latestAssistantText = live.latestAssistantText ? `${live.latestAssistantText}\n${text}` : text
+          }
+          const usage = event.data.usage
+          if (usage && (usage.inputTokens > 0 || usage.outputTokens > 0)) {
+            queue.push({
+              type: 'usage',
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+            })
+          }
+          return
+        }
+
+        if (event.type === 'tool/call') {
+          const rawArgs = typeof event.data.arguments === 'string' ? event.data.arguments : ''
+          queue.push({
+            type: 'tool.call',
+            id: String(event.data.callId),
+            name: event.data.name,
+            inputDigest: rawArgs.slice(0, 160),
+          })
+          return
+        }
+
+        if (event.type === 'tool/result') {
+          const resultSummary = extractMessageText(event.data.message.content) || event.data.error?.reason || ''
+          queue.push({
+            type: 'tool.result',
+            id: String(event.data.message.toolCallId),
+            ok: !event.data.message.isError,
+            ...(resultSummary ? { summary: resultSummary.slice(0, 200) } : {}),
+          })
+          return
+        }
+
+        if (event.type === 'turn/end') {
+          const reason = event.data.reason
+          if (reason.kind === 'error') {
+            emitTurnError(reason.error?.message ? new Error(reason.error.message) : reason.error)
+          } else if (reason.kind === 'aborted') {
+            emitTurnError(new Error('DSH agent turn aborted'))
+          } else if (reason.kind === 'completed' || reason.kind === 'max-tokens') {
+            emitTurnCompleted()
+          }
+        }
+      }),
       ctx.on('agent/status', (payload: { agent: Agent; status: string }) => {
         if (payload.agent !== handle.agent) return
         live.lastActivityAt = new Date().toISOString()
@@ -539,15 +755,13 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
         live.state = nextState
         queue.push({ type: 'status', state: nextState })
         if (nextState === 'idle') {
-          live.activeRunId = undefined
-          queue.push({ type: 'message.final', text: '' })
+          // Only finalize if a run is still open and did not already fail or finish via turn/end.
+          emitTurnCompleted()
         }
       }),
       ctx.on('agent/error', (payload: { agent: Agent; error: unknown }) => {
         if (payload.agent !== handle.agent) return
-        live.state = 'error'
-        live.activeRunId = undefined
-        queue.push({ type: 'error', error: classifyRuntimeError(payload.error, 'internal') })
+        emitTurnError(payload.error)
       }),
     )
 
@@ -561,6 +775,8 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
   async deliver(session: RuntimeSession, batch: DeliveryBatch, mode: 'queue' | 'steer'): Promise<DeliveryReceipt> {
     const live = this.requireLive(session.id)
     live.activeRunId = batch.runId
+    live.turnFailed = false
+    live.latestAssistantText = ''
     live.lastActivityAt = new Date().toISOString()
     live.state = 'running'
     live.queue.push({ type: 'status', state: 'running' })
@@ -577,8 +793,14 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
   async cancel(session: RuntimeSession): Promise<void> {
     const live = this.sessions.get(session.id)
     if (!live) return
-    const agent = live.handle.agent as Agent & { abort?: () => void; stop?: () => Promise<void> }
-    if (typeof agent.abort === 'function') {
+    const agent = live.handle.agent as Agent & {
+      cancel?: (cause: { readonly kind: 'user' }) => void
+      abort?: () => void
+      stop?: () => Promise<void>
+    }
+    if (typeof agent.cancel === 'function') {
+      agent.cancel({ kind: 'user' })
+    } else if (typeof agent.abort === 'function') {
       agent.abort()
     } else if (typeof agent.stop === 'function') {
       await agent.stop()

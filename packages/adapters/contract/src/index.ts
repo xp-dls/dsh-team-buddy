@@ -36,6 +36,8 @@ export interface MaterializeRequest {
   readonly memberRootDir: string
   readonly runtimeDir: string
   readonly stableInstructions: string
+  /** Optional explicit `tb_*` tool allow-list (defaults to core `TB_TOOL_NAMES`). */
+  readonly allowedTbTools?: readonly string[]
   readonly bridge?: BridgeConnectionSpec
   readonly resolveSecret: (key: string) => string | undefined
 }

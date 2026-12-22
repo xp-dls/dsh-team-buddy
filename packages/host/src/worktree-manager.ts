@@ -392,13 +392,25 @@ export class WorktreeManager {
     customWorktreeRoot?: string
   }): Promise<WorktreeRecord> {
     const resolvedWs = resolve(params.workspacePath)
+    const isGitRoot = await this.isGitRepoRoot(resolvedWs)
+    const hasHead = isGitRoot ? await this.hasHeadCommit(resolvedWs) : false
+
+    if (!isGitRoot || !hasHead) {
+      return {
+        teamId: params.teamId,
+        memberId: params.memberId,
+        mode: params.mode,
+        path: resolvedWs,
+        branch: '',
+        base: '',
+        state: 'ready',
+        managedExcludeEntries: [],
+      }
+    }
+
     const base = await this.resolveHeadBranch(resolvedWs)
 
-    if (
-      params.mode === 'shared' ||
-      !(await this.isGitRepoRoot(resolvedWs)) ||
-      !(await this.hasHeadCommit(resolvedWs))
-    ) {
+    if (params.mode === 'shared') {
       return {
         teamId: params.teamId,
         memberId: params.memberId,

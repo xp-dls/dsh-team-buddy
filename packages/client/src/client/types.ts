@@ -22,6 +22,7 @@ import type {
   TeamSnapshot,
   Thread,
   ThreadKind,
+  WorkMode,
   WorkflowTemplateRecord,
   WorkspaceMode,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
@@ -53,6 +54,7 @@ export interface TeamBuddyClientApi {
     workspaceId: string
     name: string
     workspacePath: string
+    workMode?: WorkMode
     workflowTemplate?: string
     humanGateMode?: HumanGateMode
     humanGateDescription?: string
@@ -74,6 +76,7 @@ export interface TeamBuddyClientApi {
     modelOverride?: string
   }): Promise<Member>
   setMemberState(req: { teamId: string; memberId: string; state: 'idle' | 'paused' | 'archived' }): Promise<Member>
+  clearMemberQueue?(req: { teamId: string; memberId: string }): Promise<{ readonly cleared: number }>
   renameMember(req: { teamId: string; memberId: string; displayName: string }): Promise<Member>
   deleteMember(req: { teamId: string; memberId: string }): Promise<void>
   rebuildMemberSession(teamId: string, memberId: string): Promise<Member>
@@ -95,13 +98,16 @@ export interface TeamBuddyClientApi {
     status?: TaskStatus
     ownerMemberId?: string
     reviewerMemberId?: string
+    wakeOwner?: boolean
   }): Promise<Task>
+  deleteTask?(req: { teamId: string; taskId: string }): Promise<void>
   reviewTask(req: {
     teamId: string
     taskId: string
     approved: boolean
     note?: string
     mergeToMain?: boolean
+    wakeOwner?: boolean
   }): Promise<Task>
   mergeTaskToMain?(req: { teamId: string; taskId: string }): Promise<Task>
   saveRolePack(req: {

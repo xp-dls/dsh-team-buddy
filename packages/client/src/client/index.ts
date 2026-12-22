@@ -225,6 +225,7 @@ function registerUi(ctx: ClientContext): void {
     snapshot: teamId => callRemote('snapshot', { teamId }),
     addMember: req => callRemote('addMember', req),
     setMemberState: req => callRemote('setMemberState', req),
+    clearMemberQueue: req => callRemote('clearMemberQueue', req),
     renameMember: req => callRemote('renameMember', req),
     deleteMember: async req => {
       await callRemote('deleteMember', req)
@@ -237,6 +238,9 @@ function registerUi(ctx: ClientContext): void {
     postMessage: req => callRemote('postMessage', req),
     createTask: req => callRemote('createTask', req),
     updateTask: req => callRemote('updateTask', req),
+    deleteTask: async req => {
+      await callRemote('deleteTask', req)
+    },
     reviewTask: req => callRemote('reviewTask', req),
     mergeTaskToMain: req => callRemote('mergeTaskToMain', req),
     saveRolePack: req => callRemote('saveRolePack', req),

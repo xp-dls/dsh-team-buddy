@@ -28,6 +28,12 @@ charter: ./AGENTS.md
 runtime:
   default: dsh
   allowed: [dsh, codex, antigravity]
+  options:
+    codex:
+      approvalPolicy: never
+      sandbox: danger-full-access
+    antigravity:
+      commandExecutionPolicy: auto
 capabilities:
   fs: read
   shell: readonly
@@ -42,11 +48,13 @@ workspace:
   cleanup: keep
 budget:
   maxTurnsPerRun: 12
-  maxTokensPerDay: 200000
+  maxTokensPerDay: 10000000
 `
 }
 
 function buildFallbackRoleYaml(pack: LoadedRolePack): string {
+  const codexOpts = pack.config.runtime.options?.codex
+  const agyOpts = pack.config.runtime.options?.antigravity
   return [
     'apiVersion: team-buddy/v1',
     'kind: Role',
@@ -57,6 +65,12 @@ function buildFallbackRoleYaml(pack: LoadedRolePack): string {
     'runtime:',
     `  default: ${pack.config.runtime.default}`,
     `  allowed: [${pack.config.runtime.allowed.join(', ')}]`,
+    '  options:',
+    '    codex:',
+    `      approvalPolicy: ${codexOpts?.approvalPolicy ?? 'never'}`,
+    `      sandbox: ${codexOpts?.sandbox ?? (pack.config.capabilities.fs === 'write' ? 'workspace-write' : 'read-only')}`,
+    '    antigravity:',
+    `      commandExecutionPolicy: ${agyOpts?.commandExecutionPolicy ?? 'sandbox'}`,
     'capabilities:',
     `  fs: ${pack.config.capabilities.fs}`,
     `  shell: ${pack.config.capabilities.shell}`,
@@ -95,6 +109,36 @@ function syncYamlId(yamlText: string, nextId: string): string {
   return yamlText
 }
 
+function readYamlOption(yamlText: string, key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy', fallback: string): string {
+  const match = new RegExp(`^\\s*${key}:\\s*["']?([^\\s"'#]+)["']?\\s*$`, 'm').exec(yamlText)
+  return match?.[1] ?? fallback
+}
+
+function setYamlRuntimeOption(
+  yamlText: string,
+  section: 'codex' | 'antigravity',
+  key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy',
+  value: string,
+): string {
+  const existingRe = new RegExp(`^(\\s*)${key}:\\s*.*$`, 'm')
+  if (existingRe.test(yamlText)) {
+    return yamlText.replace(existingRe, `$1${key}: ${value}`)
+  }
+  const sectionRe = new RegExp(`^(\\s*)${section}:\\s*$`, 'm')
+  if (sectionRe.test(yamlText)) {
+    return yamlText.replace(sectionRe, `$1${section}:\n$1  ${key}: ${value}`)
+  }
+  const optionsRe = /^(\s*)options:\s*$/m
+  if (optionsRe.test(yamlText)) {
+    return yamlText.replace(optionsRe, `$1options:\n$1  ${section}:\n$1    ${key}: ${value}`)
+  }
+  const runtimeRe = /^runtime:\s*$/m
+  if (runtimeRe.test(yamlText)) {
+    return yamlText.replace(runtimeRe, `runtime:\n  options:\n    ${section}:\n      ${key}: ${value}`)
+  }
+  return `${yamlText.trimEnd()}\nruntime:\n  options:\n    ${section}:\n      ${key}: ${value}\n`
+}
+
 interface RolePackFieldsProps {
   readonly idPrefix: string
   readonly roleYamlText: string
@@ -119,9 +163,78 @@ function RolePackFields({
   setSkills,
 }: RolePackFieldsProps): React.ReactElement {
   const { t } = useI18n()
+  const codexSandbox = readYamlOption(roleYamlText, 'sandbox', 'workspace-write')
+  const codexApproval = readYamlOption(roleYamlText, 'approvalPolicy', 'never')
+  const agyExecPolicy = readYamlOption(roleYamlText, 'commandExecutionPolicy', 'sandbox')
 
   return (
     <>
+      <div
+        className={styles.card}
+        style={{ padding: '10px 12px', marginBottom: 10, background: 'var(--dsw-alias-surface-s2, rgba(128,128,128,0.06))' }}
+      >
+        <div className={styles.tbTaskFieldLabel} style={{ marginBottom: 8 }}>
+          {t('rolesRuntimeOptionsHeading')}
+        </div>
+        <div className={styles.row} style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ flex: 1, minWidth: 210 }}>
+            <label className={styles.muted} htmlFor={`${idPrefix}-codex-sandbox`}>
+              {t('rolesCodexSandboxLabel')}
+            </label>
+            <select
+              id={`${idPrefix}-codex-sandbox`}
+              className={styles.select}
+              style={{ marginTop: 4 }}
+              value={codexSandbox}
+              onChange={e => onRoleYamlChange(setYamlRuntimeOption(roleYamlText, 'codex', 'sandbox', e.target.value))}
+            >
+              <option value="read-only">{t('rolesCodexSandboxReadOnly')}</option>
+              <option value="workspace-write">{t('rolesCodexSandboxWorkspaceWrite')}</option>
+              <option value="danger-full-access">{t('rolesCodexSandboxDangerFull')}</option>
+            </select>
+          </div>
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <label className={styles.muted} htmlFor={`${idPrefix}-codex-approval`}>
+              {t('rolesCodexApprovalLabel')}
+            </label>
+            <select
+              id={`${idPrefix}-codex-approval`}
+              className={styles.select}
+              style={{ marginTop: 4 }}
+              value={codexApproval}
+              onChange={e =>
+                onRoleYamlChange(setYamlRuntimeOption(roleYamlText, 'codex', 'approvalPolicy', e.target.value))
+              }
+            >
+              <option value="never">never</option>
+              <option value="on-request">on-request</option>
+              <option value="untrusted">untrusted</option>
+            </select>
+          </div>
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <label className={styles.muted} htmlFor={`${idPrefix}-agy-policy`}>
+              {t('rolesAgyExecPolicyLabel')}
+            </label>
+            <select
+              id={`${idPrefix}-agy-policy`}
+              className={styles.select}
+              style={{ marginTop: 4 }}
+              value={agyExecPolicy}
+              onChange={e =>
+                onRoleYamlChange(
+                  setYamlRuntimeOption(roleYamlText, 'antigravity', 'commandExecutionPolicy', e.target.value),
+                )
+              }
+            >
+              <option value="off">off</option>
+              <option value="sandbox">sandbox</option>
+              <option value="auto">auto</option>
+              <option value="eager">eager</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
       <div className={styles.tbRoleEditorGrid}>
         <div className={styles.tbRoleEditorPane}>
           <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-yaml-input`}>

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -22,19 +22,28 @@ import {
   type RuntimeSnapshot,
   type StartRequest,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
-import { buildDshMemberPreset, computeDshAllowedTools, DshRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
+import {
+  buildDshMemberPreset,
+  computeDshAllowedTools,
+  DshRuntimeAdapter,
+  isDshToolAllowedByGuard,
+} from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
 import {
   buildCodexCliOverrides,
   buildCodexMcpServersMap,
   CodexRuntimeAdapter,
+  evaluateCodexServerApproval,
   formatCodexProbeError,
   parseCodexModelListResponse,
   resolveCodexExecutable,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/codex'
 import {
   AntigravityRuntimeAdapter,
+  isDestructiveShellCommand,
+  isPermissionAutoAllowedByRole,
   parseAntigravityAcpModelsResult,
   parseAntigravityModelsOutput,
+  pickAcpPermissionOptionId,
   renderAntigravityAgentMd,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
 import { TeamBridgeMcpServer } from '@dsh-team-buddy/dsh-team-buddy/bridge'
@@ -749,8 +758,9 @@ budget:
 
     await engine.start()
     try {
-      // 1. Non-git directory: two writable members must run serially (no concurrent writes to same dir)
+      // 1. Non-git directory in explicit `serialized` mode: two writable members must run serially (no concurrent writes to same dir)
       const nonGitTeam = await engine.initTeam({ workspaceId: 'ws-ng', name: 'NonGit Docs', workspacePath: nonGitDir })
+      await engine.updateSettings(nonGitTeam.id, { sharedDirLockMode: 'serialized' })
       const w1 = await engine.addMember({ teamId: nonGitTeam.id, roleId: 'senior-developer', runtime: 'codex', handle: 'writer-a' })
       const w2 = await engine.addMember({ teamId: nonGitTeam.id, roleId: 'senior-developer', runtime: 'codex', handle: 'writer-b' })
 
@@ -1359,7 +1369,8 @@ workspace:
       const mergedSpec = await readFile(join(gitRepoDir, 'spec.md'), 'utf8')
       expect(mergedSpec.trim()).toBe('# Approved Spec')
 
-      // 4. Human one-click Approve & Merge to Main (reviewTask with mergeToMain: true) wakes owner & merges in one step
+      // 4. Human one-click Approve & Merge to Main (reviewTask with mergeToMain: true) merges without waking owner by default;
+      //    explicit wakeOwner: true still wakes owner on demand.
       await writeFile(join(devWt, 'feature.txt'), 'v1 feature\n', 'utf8')
       execFileSync('git', ['add', 'feature.txt'], { cwd: devWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'feat: add feature'], { cwd: devWt, windowsHide: true })
@@ -1387,13 +1398,36 @@ workspace:
       expect(approvedAndMerged.mergeCommitSha).toBeTruthy()
       expect((await readFile(join(gitRepoDir, 'feature.txt'), 'utf8')).trim()).toBe('v1 feature')
 
+      await new Promise(r => setTimeout(r, 150))
+      expect(deliveredPromptsByMember.get(dev.id)?.length ?? 0).toBe(prevDevWakeCount)
+      const mainMsgsAfterApprove = engine.store.listMessages(team.id, engine.store.getMainThread(team.id)!.id)
+      expect(
+        mainMsgsAfterApprove.some(
+          m => m.taskId === finalTaskId && m.body.includes('Merged into main branch') && m.body.includes('task is closed'),
+        ),
+      ).toBe(true)
+
+      // Explicit wakeOwner: true opts into waking the original owner
+      const hoWakeOptIn = await engine.executeToolCall(dev.id, 'tb_handoff', {
+        requestId: 'ho-human-wake-optin',
+        toHandle: 'human',
+        summary: 'Follow-up check requiring owner wake',
+      })
+      expect(hoWakeOptIn.ok).toBe(true)
+      const wakeTaskId = engine.store.listTasks(team.id).find(t => t.description === 'Follow-up check requiring owner wake')!.id
+      await engine.reviewTask({
+        teamId: team.id,
+        taskId: wakeTaskId,
+        approved: true,
+        reviewerActor: 'human',
+        note: 'Please continue next phase',
+        wakeOwner: true,
+      })
       for (let i = 0; i < 60; i++) {
         if ((deliveredPromptsByMember.get(dev.id)?.length ?? 0) > prevDevWakeCount) break
         await new Promise(r => setTimeout(r, 25))
       }
       expect(deliveredPromptsByMember.get(dev.id)?.length ?? 0).toBeGreaterThan(prevDevWakeCount)
-      const latestDevPrompt = deliveredPromptsByMember.get(dev.id)!.at(-1)!
-      expect(latestDevPrompt).toContain('Merged into main branch')
 
       // 5. Conflict safety: conflicting edit on README.md aborts cleanly leaving main workspace unpolluted
       await writeFile(join(gitRepoDir, 'README.md'), 'main-conflict-line\n', 'utf8')
@@ -2711,6 +2745,7 @@ workspace:
 
     // 4. DshRuntimeAdapter.listModels() reads ctx.llm and start() applies member.modelOverride via agent.model.select()
     const selectedModels: Array<{ provider: string; model: string }> = []
+    const createdAgentOptions: Array<{ provider?: string; model?: string }> = []
     const fakeDshCtx = {
       llm: {
         listProviders: () => [
@@ -2737,19 +2772,25 @@ workspace:
         schemas: () => [],
       },
       agents: {
-        create: async () => ({
-          agent: {
-            id: 'dsh-s-1',
-            ctx: {},
-            session: {},
-            model: {
-              select: (sel: { provider: string; model: string }) => {
-                selectedModels.push(sel)
+        create: async (opts: { agentOptions?: { provider?: string; model?: string } }) => {
+          createdAgentOptions.push({
+            provider: opts.agentOptions?.provider,
+            model: opts.agentOptions?.model,
+          })
+          return {
+            agent: {
+              id: `dsh-s-${createdAgentOptions.length}`,
+              ctx: {},
+              session: {},
+              model: {
+                select: (sel: { provider: string; model: string }) => {
+                  selectedModels.push(sel)
+                },
               },
             },
-          },
-          dispose: async () => {},
-        }),
+            dispose: async () => {},
+          }
+        },
       },
       on: () => () => {},
     }
@@ -2813,7 +2854,34 @@ workspace:
       materialized: mat,
     })
     expect(selectedModels).toEqual([{ provider: 'deepseek', model: 'deepseek-reasoner' }])
+    expect(createdAgentOptions[0]).toEqual({ provider: 'deepseek', model: 'deepseek-reasoner' })
     await dshAdapter.dispose(liveSess)
+
+    // Without modelOverride: DSH adapter passes agentOptions backed by agentDefaultModel.currentSelection()
+    const defaultSess = await dshAdapter.start({
+      team: { id: 't1', workspaceId: 'w1', name: 'T', workspacePath: runtimeDir, createdAt: new Date().toISOString() },
+      member: {
+        id: 'm2',
+        teamId: 't1',
+        roleId: 'triad-builder',
+        roleScope: 'global',
+        runtime: 'dsh',
+        handle: 'b2',
+        displayName: 'B2',
+        state: 'idle',
+        configHash: 'h1',
+        configStale: false,
+        consecutiveFailures: 0,
+        todayTokens: 0,
+        totalTokens: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      role: fakeRole,
+      materialized: mat,
+    })
+    expect(createdAgentOptions[1]).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
+    await dshAdapter.dispose(defaultSess)
 
     // 5. TeamBuddyEngine.listRuntimeModels caches per runtime and supports force refresh
     const dataDir = await makeTempDir('tb-models-cache-data-')
@@ -2869,5 +2937,1440 @@ workspace:
     } finally {
       await engine.stop()
     }
+  })
+
+  it('DSH adapter captures assistant output/usage/tools via session/event and never leaks message.final after an error turn', async () => {
+    const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
+    const emit = (name: string, ...args: unknown[]) => {
+      for (const fn of listeners.get(name) ?? []) fn(...args)
+    }
+    const fakeSession = { id: 'dsh-sess-events' }
+    const fakeAgent = {
+      id: 'dsh-sess-events',
+      ctx: {},
+      session: fakeSession,
+      steer: () => {},
+    }
+    const fakeDshCtx = {
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+      },
+      agentPresets: {
+        register: async () => async () => {},
+        mount: async () => {},
+        serviceFor: () => undefined,
+      },
+      tools: { schemas: () => [] },
+      agents: {
+        create: async () => ({ agent: fakeAgent, dispose: async () => {} }),
+      },
+      on: (name: string, fn: (...args: unknown[]) => void) => {
+        const list = listeners.get(name) ?? []
+        list.push(fn)
+        listeners.set(name, list)
+        return () => {
+          const cur = listeners.get(name) ?? []
+          listeners.set(name, cur.filter(x => x !== fn))
+        }
+      },
+    }
+
+    const runtimeDir = await makeTempDir('tb-dsh-events-')
+    const adapter = new DshRuntimeAdapter({ ctx: fakeDshCtx as never })
+    const role: LoadedRolePack = {
+      id: 'pm',
+      scope: 'global',
+      packPath: runtimeDir,
+      packHash: 'h-ev',
+      config: {
+        apiVersion: 'team-buddy/v1',
+        kind: 'Role',
+        id: 'pm',
+        name: 'PM',
+        description: 'PM',
+        charter: './AGENTS.md',
+        runtime: { default: 'dsh', allowed: ['dsh'] },
+        capabilities: { fs: 'read', shell: 'none', network: false, mcp: ['team'] },
+        skills: { roots: ['./skills'], inheritWorkspaceSkills: false },
+        workspace: { mode: 'readonly', branchPrefix: 'tb/', cleanup: 'keep' },
+        budget: { maxTurnsPerRun: 4, maxTokensPerDay: 50000 },
+      },
+      charterContent: '# PM',
+      mcp: { mcpServers: {} },
+      skills: [],
+      highRiskFlags: [],
+    }
+    const team: Team = { id: 't-ev', workspaceId: 'w-ev', name: 'T', workspacePath: runtimeDir, createdAt: new Date().toISOString() }
+    const member: Member = {
+      id: 'm-ev',
+      teamId: team.id,
+      roleId: role.id,
+      roleScope: 'global',
+      runtime: 'dsh',
+      handle: 'pm',
+      displayName: 'PM',
+      state: 'idle',
+      configHash: 'h-ev',
+      configStale: false,
+      consecutiveFailures: 0,
+      todayTokens: 0,
+      totalTokens: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    const mat = await adapter.materialize({
+      team,
+      member,
+      role,
+      worktreePath: runtimeDir,
+      memberRootDir: runtimeDir,
+      runtimeDir,
+      stableInstructions: '# PM',
+      resolveSecret: () => undefined,
+    })
+    const sess = await adapter.start({ team, member, role, materialized: mat })
+    const collected: RuntimeEvent[] = []
+    const reader = (async () => {
+      for await (const ev of adapter.events(sess)) {
+        collected.push(ev)
+      }
+    })()
+
+    // Turn 1 fails with agent/error followed by agent/status(idle): must NOT emit message.final!
+    await adapter.deliver(sess, { deliveryId: 'd1', runId: 'r1', threadId: 'th1', prompt: 'fail turn' }, 'queue')
+    emit('agent/error', { agent: fakeAgent, error: new Error('boom') })
+    emit('agent/status', { agent: fakeAgent, status: 'idle' })
+
+    // Turn 2 succeeds via session/event: must emit usage, tool.call, tool.result, and non-empty message.final
+    await adapter.deliver(sess, { deliveryId: 'd2', runId: 'r2', threadId: 'th1', prompt: 'ok turn' }, 'queue')
+    emit('session/event', fakeSession, {
+      type: 'tool/call',
+      data: { callId: 'c1', name: 'tb_post', arguments: '{"body":"hello"}' },
+    })
+    emit('session/event', fakeSession, {
+      type: 'tool/result',
+      data: { message: { toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } },
+    })
+    emit('session/event', fakeSession, {
+      type: 'assistant/message',
+      data: {
+        message: { content: [{ type: 'text', text: 'Done posting PRD.' }] },
+        usage: { inputTokens: 320, outputTokens: 85 },
+      },
+    })
+    emit('session/event', fakeSession, {
+      type: 'turn/end',
+      data: { turn: 2, reason: { kind: 'completed' } },
+    })
+    emit('agent/status', { agent: fakeAgent, status: 'idle' })
+
+    await adapter.dispose(sess)
+    await reader
+
+    const finals = collected.filter(e => e.type === 'message.final')
+    expect(finals).toEqual([{ type: 'message.final', text: 'Done posting PRD.' }])
+    expect(collected.some(e => e.type === 'error')).toBe(true)
+    expect(collected.some(e => e.type === 'usage' && e.inputTokens === 320 && e.outputTokens === 85)).toBe(true)
+    expect(collected.some(e => e.type === 'tool.call' && e.name === 'tb_post')).toBe(true)
+    expect(collected.some(e => e.type === 'tool.result' && e.id === 'c1' && e.ok === true)).toBe(true)
+  })
+
+  it('routes member-to-member tb_dm into Project Main Chat and avoids creating extra task threads', async () => {
+    const dataDir = await makeTempDir('tb-clean-threads-data-')
+    const wsDir = await makeTempDir('tb-clean-threads-ws-')
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
+      queue.push({ type: 'message.final', text: 'ack' })
+    })
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+      agentMessageDeferMs: 0,
+    })
+
+    await engine.start()
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-clean', name: 'CleanThreads', workspacePath: wsDir })
+      const pm = await engine.addMember({ teamId: team.id, roleId: 'product-pm-expert', runtime: 'codex', handle: 'product' })
+      const arch = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'architect' })
+
+      const mainThread = engine.store.getMainThread(team.id)!
+      expect(engine.store.listThreads(team.id).length).toBe(3) // main + product DM + architect DM
+
+      // 1. Member-to-member tb_dm routes into Main Chat instead of creating DM: @product <-> @architect
+      const dmPeerRes = await engine.executeToolCall(pm.id, 'tb_dm', {
+        requestId: 'dm-peer-1',
+        recipient: 'architect',
+        body: 'Please review the PRD table',
+      })
+      expect(dmPeerRes.ok).toBe(true)
+      expect((dmPeerRes as { ok: true; value: { threadId: string; routedToMain: boolean } }).value.threadId).toBe(mainThread.id)
+      expect((dmPeerRes as { ok: true; value: { routedToMain: boolean } }).value.routedToMain).toBe(true)
+
+      // 2. Member-to-human tb_dm posts into the member's own Human <-> Member DM thread (no duplicate DM thread)
+      const dmHumanRes = await engine.executeToolCall(pm.id, 'tb_dm', {
+        requestId: 'dm-human-1',
+        recipient: 'human',
+        body: 'Private status update for human',
+      })
+      expect(dmHumanRes.ok).toBe(true)
+      expect((dmHumanRes as { ok: true; value: { threadId: string } }).value.threadId).toBe(pm.dmThreadId)
+
+      // 3. Creating tasks via human API and tb_task_create binds to Main Chat and creates ZERO extra task threads
+      const t1 = await engine.createTask({
+        teamId: team.id,
+        title: 'Human task',
+        description: 'Desc',
+        acceptance: 'Acc',
+        ownerMemberId: pm.id,
+      })
+      expect(t1.threadId).toBe(mainThread.id)
+
+      const t2Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+        requestId: 'task-create-1',
+        title: 'Agent task',
+        description: 'Desc',
+        acceptance: 'Acc',
+        ownerHandle: arch.handle,
+      })
+      expect(t2Res.ok).toBe(true)
+
+      const threadsAfter = engine.store.listThreads(team.id)
+      expect(threadsAfter.length).toBe(3)
+      expect(threadsAfter.some(th => th.kind === 'task')).toBe(false)
+      expect(threadsAfter.some(th => th.title.includes('<->'))).toBe(false)
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('enforces role-based permission auto-allow with destructive redline and auto-expires timed-out approvals in Host', async () => {
+    const baseRole = (caps: LoadedRolePack['config']['capabilities']): LoadedRolePack => ({
+      id: 'role-test',
+      scope: 'global',
+      packPath: '/tmp/role-test',
+      packHash: 'h',
+      config: {
+        apiVersion: 'team-buddy/v1',
+        kind: 'Role',
+        id: 'role-test',
+        name: 'Test Role',
+        description: 'Test',
+        charter: './AGENTS.md',
+        runtime: { default: 'antigravity', allowed: ['antigravity'] },
+        capabilities: caps,
+        skills: { roots: ['./skills'], inheritWorkspaceSkills: false },
+        workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
+        budget: { maxTurnsPerRun: 8, maxTokensPerDay: 100000 },
+      },
+      charterContent: '# Test',
+      mcp: { mcpServers: {} },
+      skills: [],
+      highRiskFlags: [],
+    })
+
+    const fullRole = baseRole({ fs: 'write', shell: 'full', network: true, mcp: ['team'] })
+    const readonlyRole = baseRole({ fs: 'read', shell: 'readonly', network: false, mcp: ['team'] })
+    const lockedRole = baseRole({ fs: 'read', shell: 'none', network: false, mcp: ['team'] })
+
+    // 1. Non-destructive shell & fs_write auto-allowed for full-capability roles
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'p1', kind: 'shell_exec', action: 'python -c "import openpyxl; print(1)"', summary: 'read xlsx', readOnly: false },
+        fullRole,
+      ),
+    ).toBe(true)
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'p2', kind: 'fs_write', action: 'edit docs/prd.md', summary: 'edit', readOnly: false },
+        fullRole,
+      ),
+    ).toBe(true)
+
+    // 2. Destructive commands ALWAYS require manual approval even for shell=full
+    expect(isDestructiveShellCommand('rm -rf /tmp/foo')).toBe(true)
+    expect(isDestructiveShellCommand('git push origin main --force')).toBe(true)
+    expect(isDestructiveShellCommand('Remove-Item -Recurse -Force ./build')).toBe(true)
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'p3', kind: 'shell_exec', action: 'git reset --hard HEAD~3', summary: 'reset', readOnly: false },
+        fullRole,
+      ),
+    ).toBe(false)
+
+    // 3. Readonly shell allows git status, blocks python -c; shell=none blocks all shell_exec
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'p4', kind: 'shell_exec', action: 'git status', summary: 'status', readOnly: false },
+        readonlyRole,
+      ),
+    ).toBe(true)
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'p5', kind: 'shell_exec', action: 'python -c "open(1)"', summary: 'py', readOnly: false },
+        readonlyRole,
+      ),
+    ).toBe(false)
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'p6', kind: 'shell_exec', action: 'git status', summary: 'status', readOnly: false },
+        lockedRole,
+      ),
+    ).toBe(false)
+
+    // 4. Host immediately transitions approval to timed_out on permission.resolved and blocks late overwrite
+    const dataDir = await makeTempDir('tb-appr-timeout-data-')
+    const wsDir = await makeTempDir('tb-appr-timeout-ws-')
+    const fakeAgy = new FakeRuntimeAdapter('antigravity', async (_session, _batch, queue) => {
+      queue.push({
+        type: 'permission.request',
+        request: { id: 'perm-timeout-1', kind: 'shell_exec', action: 'rm -rf ./tmp', summary: 'rm', readOnly: false },
+      })
+      queue.push({
+        type: 'permission.resolved',
+        approvalId: 'perm-timeout-1',
+        state: 'timed_out',
+        reason: 'Approval timed out',
+      })
+      queue.push({
+        type: 'error',
+        error: { code: 'runtime/approval_timeout', category: 'timeout', message: 'Timed out', retryable: true },
+      })
+    })
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { antigravity: fakeAgy },
+    })
+    await engine.start()
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-appr', name: 'ApprTeam', workspacePath: wsDir })
+      const arch = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'antigravity', handle: 'arch' })
+      await engine.postHumanMessage({ teamId: team.id, body: '@arch clean tmp' })
+
+      for (let i = 0; i < 40; i++) {
+        const runs = engine.store.listRuns(team.id, arch.id)
+        if (runs[0]?.status === 'failed') break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      const snap = await engine.getSnapshot(team.id)
+      const approval = snap.approvals.find(a => a.id === 'perm-timeout-1')
+      expect(approval?.state).toBe('timed_out')
+
+      // Late human decision on an already timed_out approval must NOT overwrite it to approved_always
+      const afterLateClick = await engine.decideApproval({
+        teamId: team.id,
+        approvalId: 'perm-timeout-1',
+        decision: 'approved_always',
+      })
+      expect(afterLateClick.state).toBe('timed_out')
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('sets default bundled role maxTokensPerDay to 10000000 and supports pausing, resuming, and removing paused tasks', async () => {
+    const dataDir = await makeTempDir('tb-task-pause-data-')
+    const wsDir = await makeTempDir('tb-task-pause-ws-')
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
+      queue.push({ type: 'message.final', text: 'resumed ok' })
+    })
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-tp', name: 'TaskPause', workspacePath: wsDir })
+      const snap0 = await engine.getSnapshot(team.id)
+      // All bundled roles must have maxTokensPerDay = 10000000
+      expect(snap0.roles.length).toBeGreaterThanOrEqual(20)
+      for (const r of snap0.roles) {
+        expect(r.config.budget.maxTokensPerDay).toBe(10_000_000)
+      }
+
+      const coder = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'coder' })
+      const task = await engine.createTask({
+        teamId: team.id,
+        title: 'Build feature X',
+        description: 'Implement feature X',
+        acceptance: 'Tests pass',
+        ownerMemberId: coder.id,
+      })
+      expect(task.status).toBe('in_progress')
+
+      // Cannot delete an in_progress task directly
+      await expect(engine.deleteTask({ teamId: team.id, taskId: task.id })).rejects.toThrow(/paused/i)
+
+      // Pause in_progress task -> status becomes paused
+      const paused = await engine.updateTask({ teamId: team.id, taskId: task.id, status: 'paused' })
+      expect(paused.status).toBe('paused')
+
+      // Resume paused task -> status returns to in_progress and wakes owner
+      const resumed = await engine.updateTask({ teamId: team.id, taskId: task.id, status: 'in_progress' })
+      expect(resumed.status).toBe('in_progress')
+
+      // Pause again and permanently remove paused task
+      await engine.updateTask({ teamId: team.id, taskId: task.id, status: 'paused' })
+      await engine.deleteTask({ teamId: team.id, taskId: task.id })
+      expect(engine.store.getTask(task.id)).toBeUndefined()
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('generates mode-specific PROJECT.md specs for code vs office workMode on initTeam and scanProjectSpec', async () => {
+    const dataDir = await makeTempDir('tb-workmode-data-')
+    const codeDir = await makeTempDir('tb-workmode-code-')
+    const officeDir = await makeTempDir('tb-workmode-office-')
+
+    await mkdir(join(codeDir, 'src'), { recursive: true })
+    await writeFile(
+      join(codeDir, 'package.json'),
+      JSON.stringify({ name: 'demo-app', scripts: { build: 'tsc', test: 'vitest run' }, devDependencies: { typescript: '^5.0.0' } }),
+      'utf8',
+    )
+    await writeFile(join(codeDir, 'src', 'index.ts'), 'export const hello = 1\n', 'utf8')
+
+    await mkdir(join(officeDir, 'inputs'), { recursive: true })
+    await mkdir(join(officeDir, 'deliverables'), { recursive: true })
+    await writeFile(join(officeDir, 'inputs', 'proposal.docx'), 'mock docx', 'utf8')
+    await writeFile(join(officeDir, 'deliverables', 'feature-tree.xlsx'), 'mock xlsx', 'utf8')
+
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: {},
+    })
+
+    await engine.start()
+    try {
+      const codeTeam = await engine.initTeam({
+        workspaceId: 'ws-code',
+        name: 'Code Project',
+        workspacePath: codeDir,
+        workMode: 'code',
+        workflowTemplate: 'software-delivery',
+      })
+      const officeTeam = await engine.initTeam({
+        workspaceId: 'ws-office',
+        name: 'Office Project',
+        workspacePath: officeDir,
+        workMode: 'office',
+        workflowTemplate: 'parallel-research',
+      })
+
+      const codeSnap = await engine.getSnapshot(codeTeam.id)
+      const officeSnap = await engine.getSnapshot(officeTeam.id)
+
+      expect(codeSnap.settings.workMode).toBe('code')
+      expect(codeSnap.projectSpecContent).toContain('Code / Software Development (代码模式)')
+      expect(codeSnap.projectSpecContent).toContain('Node.js / TypeScript')
+      expect(codeSnap.projectSpecContent).toContain('npm run build')
+      expect(codeSnap.projectSpecContent).toContain('Code, Quality & Verification Standards')
+
+      expect(officeSnap.settings.workMode).toBe('office')
+      expect(officeSnap.projectSpecContent).toContain('Office / Knowledge Work (办公模式)')
+      expect(officeSnap.projectSpecContent).toContain('Word Documents (.docx)')
+      expect(officeSnap.projectSpecContent).toContain('Spreadsheets (Excel / CSV)')
+      expect(officeSnap.projectSpecContent).toContain('Content Quality, Formatting & Verification Standards')
+      expect(officeSnap.projectSpecContent).not.toContain('Code, Quality & Verification Standards')
+
+      // Rescanning preserves office workMode
+      const rescanned = await engine.scanProjectSpec(officeTeam.id, false)
+      expect(rescanned.content).toContain('Office / Knowledge Work')
+      expect(rescanned.content).toContain('Spreadsheets (Excel / CSV)')
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('supports clearMemberQueue and cleans up task-bound pending deliveries on deleteTask', async () => {
+    const dataDir = await makeTempDir('tb-clear-queue-data-')
+    const wsDir = await makeTempDir('tb-clear-queue-ws-')
+    let runCount = 0
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
+      runCount += 1
+      queue.push({ type: 'message.final', text: 'executed' })
+    })
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-cq', name: 'ClearQueue', workspacePath: wsDir })
+      const prod = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'product' })
+      const mainThreadId = (await engine.getSnapshot(team.id)).threads.find(th => th.kind === 'main')!.id
+      await engine.setMemberState({ teamId: team.id, memberId: prod.id, state: 'paused' })
+
+      // Simulate a backlog delivery that was already pending when the member entered paused state
+      engine.store.commitOp({
+        teamId: team.id,
+        actor: 'system',
+        idempotencyKey: `del-backlog:${prod.id}`,
+        opType: 'delivery/created',
+        payload: {
+          deliveryId: `del-backlog-${prod.id}`,
+          memberId: prod.id,
+          messageIds: [],
+          threadIds: [mainThreadId],
+          kind: 'review_feedback',
+          priority: 0,
+          sourceActor: 'human',
+        },
+      })
+      const snapQueued = await engine.getSnapshot(team.id)
+      const queuedMember = snapQueued.members.find(m => m.id === prod.id)
+      expect(queuedMember?.pendingQueueCount).toBe(1)
+      expect(queuedMember?.pendingBuckets).toHaveLength(1)
+      expect(queuedMember?.pendingBuckets?.[0]?.priorityLabel).toBe('P0')
+      expect(queuedMember?.pendingBuckets?.[0]?.fromHandles).toContain('human')
+
+      // Clear member queue -> pendingQueueCount drops to 0/undefined and pendingBuckets clears
+      const cleared = await engine.clearMemberQueue({ teamId: team.id, memberId: prod.id })
+      expect(cleared.cleared).toBe(1)
+      const snapCleared = await engine.getSnapshot(team.id)
+      expect(snapCleared.members.find(m => m.id === prod.id)?.pendingQueueCount ?? 0).toBe(0)
+      expect(snapCleared.members.find(m => m.id === prod.id)?.pendingBuckets ?? []).toHaveLength(0)
+
+      await engine.setMemberState({ teamId: team.id, memberId: prod.id, state: 'idle' })
+      await new Promise(r => setTimeout(r, 120))
+      expect(runCount).toBe(0)
+
+      // Create task with a pending delivery, pause it, and delete it -> task-bound delivery is also cleared
+      await engine.setMemberState({ teamId: team.id, memberId: prod.id, state: 'paused' })
+      const task = await engine.createTask({
+        teamId: team.id,
+        title: 'Removable task',
+        description: 'desc',
+        acceptance: 'done',
+        ownerMemberId: prod.id,
+      })
+      engine.store.commitOp({
+        teamId: team.id,
+        actor: 'system',
+        idempotencyKey: `del-task-test:${task.id}`,
+        opType: 'delivery/created',
+        payload: {
+          deliveryId: `del-task-test-${task.id}`,
+          memberId: prod.id,
+          messageIds: [],
+          threadIds: [task.threadId],
+          taskId: task.id,
+          kind: 'task_assigned',
+          priority: 1,
+          sourceActor: 'human',
+        },
+      })
+      await engine.updateTask({ teamId: team.id, taskId: task.id, status: 'paused' })
+      await engine.deleteTask({ teamId: team.id, taskId: task.id })
+      const remainingForTask = engine.store.listPendingDeliveries(team.id).filter(d => d.taskId === task.id)
+      expect(remainingForTask).toHaveLength(0)
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('TeamBridgeMcpServer ignores all JSON-RPC notifications, negotiates protocolVersion, and handles discovery probes', async () => {
+    const mcp = new TeamBridgeMcpServer({
+      endpoint: 'http://127.0.0.1:9999',
+      memberId: 'member-1',
+      token: 'tok-test',
+      allowedTools: ['tb_post', 'tb_task_update'],
+    })
+
+    // 1. Negotiates modern MCP protocolVersion and falls back for unknown versions
+    const initModern = (await mcp.handleMessage({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18' },
+    })) as { result: { protocolVersion: string } }
+    expect(initModern.result.protocolVersion).toBe('2025-06-18')
+
+    const initFallback = (await mcp.handleMessage({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: { protocolVersion: '2099-01-01' },
+    })) as { result: { protocolVersion: string } }
+    expect(initFallback.result.protocolVersion).toBe('2024-11-05')
+
+    // 2. Notifications (no id or notifications/*) must NEVER produce error responses
+    expect(await mcp.handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeUndefined()
+    expect(await mcp.handleMessage({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' })).toBeUndefined()
+    expect(await mcp.handleMessage({ jsonrpc: '2.0', method: 'notifications/progress', params: { progress: 1 } })).toBeUndefined()
+    expect(await mcp.handleMessage({ jsonrpc: '2.0', method: 'custom/notification' })).toBeUndefined()
+
+    // 3. Standard MCP discovery probes succeed cleanly with empty lists
+    const resList = (await mcp.handleMessage({ jsonrpc: '2.0', id: 3, method: 'resources/list' })) as { result: { resources: unknown[] } }
+    expect(resList.result.resources).toEqual([])
+    const tplList = (await mcp.handleMessage({ jsonrpc: '2.0', id: 4, method: 'resources/templates/list' })) as { result: { resourceTemplates: unknown[] } }
+    expect(tplList.result.resourceTemplates).toEqual([])
+    const promptList = (await mcp.handleMessage({ jsonrpc: '2.0', id: 5, method: 'prompts/list' })) as { result: { prompts: unknown[] } }
+    expect(promptList.result.prompts).toEqual([])
+    const logRes = (await mcp.handleMessage({ jsonrpc: '2.0', id: 6, method: 'logging/setLevel', params: { level: 'info' } })) as { result: Record<string, unknown> }
+    expect(logRes.result).toEqual({})
+
+    // 4. Unknown request WITH id still returns JSON-RPC -32601 error
+    const unknown = (await mcp.handleMessage({ jsonrpc: '2.0', id: 7, method: 'nonexistent/method' })) as { error: { code: number } }
+    expect(unknown.error.code).toBe(-32601)
+  })
+
+  it('non-Git workspace omits fake HEAD branches on handoff/submit and supports waking or completing stuck in-progress tasks', async () => {
+    const dataDir = await makeTempDir('tb-nongit-data-')
+    const nonGitWs = await makeTempDir('tb-nongit-ws-')
+    let wakeRunCount = 0
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
+      wakeRunCount++
+      queue.push({ type: 'message.final', text: 'woken' })
+    })
+
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      const team = await engine.initTeam({
+        workspaceId: 'ws-nongit',
+        name: 'Non-Git Team',
+        workspacePath: nonGitWs,
+        workMode: 'office',
+      })
+      const worker = await engine.addMember({
+        teamId: team.id,
+        roleId: 'insight-consultant',
+        runtime: 'codex',
+        handle: 'consultant',
+      })
+      expect(worker.worktree?.branch).toBe('')
+      expect(worker.worktree?.base).toBe('')
+
+      const snap0 = await engine.getSnapshot(team.id)
+      expect(snap0.workspaceIsGitRepo).toBe(false)
+
+      // Handing off to @human in a non-Git workspace must NOT record branch/sourceBranch = 'HEAD'
+      const handoffRes = await engine.executeToolCall(worker.id, 'tb_handoff', {
+        requestId: 'ho-nongit-1',
+        toHandle: 'human',
+        summary: 'All research closed out',
+      })
+      expect(handoffRes.ok).toBe(true)
+      const createdTask = engine.store.listTasks(team.id)[0]!
+      expect(createdTask.branch).toBeUndefined()
+      expect(createdTask.sourceBranch).toBeUndefined()
+      expect(createdTask.commitSha).toBeUndefined()
+      expect(createdTask.sourceCommitSha).toBeUndefined()
+
+      // Stuck in-progress task owned by an idle agent can be woken via updateTask({ wakeOwner: true })
+      const stuckTask = await engine.createTask({
+        teamId: team.id,
+        title: 'Architecture review stuck in progress',
+        description: 'Review docs',
+        acceptance: 'Reply in main thread',
+        ownerMemberId: worker.id,
+      })
+      expect(stuckTask.status).toBe('in_progress')
+
+      await engine.updateTask({ teamId: team.id, taskId: stuckTask.id, wakeOwner: true })
+      for (let i = 0; i < 40; i++) {
+        if (wakeRunCount > 0) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+      expect(wakeRunCount).toBe(1)
+
+      // Human can directly mark a non-human in_progress task as done and cancel any pending task deliveries
+      await engine.setMemberState({ teamId: team.id, memberId: worker.id, state: 'paused' })
+      engine.store.commitOp({
+        teamId: team.id,
+        actor: 'system',
+        idempotencyKey: `del-stuck-done:${stuckTask.id}`,
+        opType: 'delivery/created',
+        payload: {
+          deliveryId: `del-stuck-done-${stuckTask.id}`,
+          memberId: worker.id,
+          messageIds: [],
+          threadIds: [stuckTask.threadId],
+          taskId: stuckTask.id,
+          kind: 'task_assigned',
+          priority: 1,
+          sourceActor: 'human',
+        },
+      })
+      const finished = await engine.updateTask({ teamId: team.id, taskId: stuckTask.id, status: 'done' })
+      expect(finished.status).toBe('done')
+      expect(engine.store.listPendingDeliveries(team.id).filter(d => d.taskId === stuckTask.id)).toHaveLength(0)
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('Scheme A+B: parallel shared-dir runs support cooperative tb_file_lock leases & conflict auto-backup with zero impact on isolated Git worktrees', async () => {
+    const dataDir = await makeTempDir('tb-parallel-data-')
+    const nonGitDir = await makeTempDir('tb-parallel-nongit-')
+    const gitRepoDir = await makeTempDir('tb-parallel-git-')
+
+    execFileSync('git', ['init', '-b', 'main'], { cwd: gitRepoDir })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: gitRepoDir })
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: gitRepoDir })
+    await writeFile(join(gitRepoDir, 'README.md'), '# Initial Repo\n', 'utf8')
+    execFileSync('git', ['add', '.'], { cwd: gitRepoDir })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: gitRepoDir })
+
+    await writeFile(join(nonGitDir, 'shared.xlsx'), 'v0-initial', 'utf8')
+
+    const materializedAllowedTools = new Map<string, readonly string[]>()
+    const deliveredPrompts = new Map<string, string>()
+    const activeMembers = new Set<string>()
+    let maxConcurrent = 0
+    const started = new Map<string, () => void>()
+    const releases = new Map<string, () => void>()
+    const onRun = new Map<string, (session: RuntimeSession, batch: DeliveryBatch) => Promise<void>>()
+
+    const waitStarted = (memberId: string) =>
+      new Promise<void>(resolveWait => {
+        if (activeMembers.has(memberId)) {
+          resolveWait()
+          return
+        }
+        started.set(memberId, resolveWait)
+      })
+
+    let engine!: TeamBuddyEngine
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
+      deliveredPrompts.set(session.memberId, batch.prompt)
+      activeMembers.add(session.memberId)
+      if (activeMembers.size > maxConcurrent) maxConcurrent = activeMembers.size
+      started.get(session.memberId)?.()
+      started.delete(session.memberId)
+      const hook = onRun.get(session.memberId)
+      if (hook) {
+        await hook(session, batch)
+      } else {
+        await new Promise<void>(resolveRelease => {
+          releases.set(session.memberId, resolveRelease)
+        })
+      }
+      activeMembers.delete(session.memberId)
+      queue.push({ type: 'message.final', text: 'done' })
+    })
+    const origMaterialize = fakeCodex.materialize.bind(fakeCodex)
+    fakeCodex.materialize = async req => {
+      materializedAllowedTools.set(req.member.id, req.allowedTbTools ?? [])
+      return origMaterialize(req)
+    }
+
+    engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      // --- Part 1: Non-Git shared directory defaults to `parallel` ---
+      const ngTeam = await engine.initTeam({
+        workspaceId: 'ws-parallel-ng',
+        name: 'Parallel Office',
+        workspacePath: nonGitDir,
+        workMode: 'office',
+      })
+      const a = await engine.addMember({ teamId: ngTeam.id, roleId: 'product-pm-expert', runtime: 'codex', handle: 'writer-a' })
+      const b = await engine.addMember({ teamId: ngTeam.id, roleId: 'insight-consultant', runtime: 'codex', handle: 'writer-b' })
+
+      // 1a. Both writable members start concurrently (maxConcurrent === 2), mount tb_file_lock/unlock, and get SharedFileLocks hint
+      await engine.postHumanMessage({ teamId: ngTeam.id, body: '@writer-a @writer-b draft separate reviews' })
+      await Promise.all([waitStarted(a.id), waitStarted(b.id)])
+      expect(maxConcurrent).toBe(2)
+      expect(materializedAllowedTools.get(a.id)).toContain('tb_file_lock')
+      expect(materializedAllowedTools.get(a.id)).toContain('tb_file_unlock')
+      expect(deliveredPrompts.get(a.id)).toContain('SharedFileLocks:')
+
+      // 1b. Cooperative soft file lease: acquire -> conflict -> wait & immediate wakeup on unlock -> auto-release on run end
+      const lockA = await engine.executeToolCall(a.id, 'tb_file_lock', { path: 'shared.xlsx', reason: 'Updating sheet' })
+      expect(lockA.ok).toBe(true)
+      expect((lockA as { ok: true; value: { acquired: boolean } }).value.acquired).toBe(true)
+
+      const lockBFast = await engine.executeToolCall(b.id, 'tb_file_lock', { path: 'shared.xlsx', waitMs: 0 })
+      expect(lockBFast.ok).toBe(true)
+      expect((lockBFast as { ok: true; value: { acquired: boolean; heldBy: { handle: string } } }).value.acquired).toBe(false)
+      expect((lockBFast as { ok: true; value: { heldBy: { handle: string } } }).value.heldBy.handle).toBe('writer-a')
+
+      const lockBWaitPromise = engine.executeToolCall(b.id, 'tb_file_lock', { path: 'shared.xlsx', waitMs: 5000 })
+      await new Promise(r => setTimeout(r, 40))
+      const unlockA = await engine.executeToolCall(a.id, 'tb_file_unlock', { path: 'shared.xlsx' })
+      expect(unlockA.ok).toBe(true)
+      const lockBWaited = await lockBWaitPromise
+      expect(lockBWaited.ok).toBe(true)
+      expect((lockBWaited as { ok: true; value: { acquired: boolean } }).value.acquired).toBe(true)
+
+      // Path traversal must be rejected
+      const badPath = await engine.executeToolCall(a.id, 'tb_file_lock', { path: '../outside.txt' })
+      expect(badPath.ok).toBe(false)
+
+      // Different files edited concurrently -> zero conflict warnings & zero backup files created
+      await writeFile(join(nonGitDir, 'review-a.md'), 'A notes', 'utf8')
+      await writeFile(join(nonGitDir, 'review-b.md'), 'B notes', 'utf8')
+      releases.get(a.id)?.()
+      releases.get(b.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (
+          engine.store.listRuns(ngTeam.id, a.id)[0]?.status === 'completed' &&
+          engine.store.listRuns(ngTeam.id, b.id)[0]?.status === 'completed'
+        ) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+      // Unreleased lease held by b must have been auto-released when b's run ended!
+      expect(engine.fileLeases.listActiveLeases(nonGitDir)).toHaveLength(0)
+      expect(
+        engine.store.listMessages(ngTeam.id).some(m => m.body.includes('concurrent write conflict')),
+      ).toBe(false)
+
+      // 1c. Concurrent overwrite of the SAME file (shared.xlsx) -> preserves A's version in .team-buddy/conflict-backups/ & alerts Main Chat
+      await engine.postHumanMessage({ teamId: ngTeam.id, body: '@writer-a @writer-b edit shared workbook' })
+      await Promise.all([waitStarted(a.id), waitStarted(b.id)])
+      await writeFile(join(nonGitDir, 'shared.xlsx'), 'v1-from-writer-a', 'utf8')
+      releases.get(a.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (engine.store.listRuns(ngTeam.id, a.id)[0]?.status === 'completed' && engine.store.listRuns(ngTeam.id, a.id).length >= 2) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+      // Small delay to ensure distinct mtime/size on Windows
+      await new Promise(r => setTimeout(r, 30))
+      await writeFile(join(nonGitDir, 'shared.xlsx'), 'v2-from-writer-b-overwrite', 'utf8')
+      releases.get(b.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (engine.store.listRuns(ngTeam.id, b.id)[0]?.status === 'completed' && engine.store.listRuns(ngTeam.id, b.id).length >= 2) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      const conflictMsgs = engine.store
+        .listMessages(ngTeam.id)
+        .filter(m => m.author === 'system' && m.body.includes('Shared-directory concurrent write conflict detected'))
+      expect(conflictMsgs.length).toBeGreaterThanOrEqual(1)
+      expect(conflictMsgs[0]!.body).toContain('shared.xlsx')
+      expect(conflictMsgs[0]!.body).toContain('@writer-a')
+      expect(conflictMsgs[0]!.body).toContain('@writer-b')
+      expect(conflictMsgs[0]!.body).toContain('.team-buddy/conflict-backups/')
+
+      const backupDir = join(nonGitDir, '.team-buddy', 'conflict-backups')
+      const backupFiles = await readdir(backupDir)
+      expect(backupFiles.length).toBeGreaterThanOrEqual(1)
+      const preserved = await readFile(join(backupDir, backupFiles[0]!), 'utf8')
+      expect(preserved).toBe('v1-from-writer-a')
+
+      // --- Part 2: Independent Git worktree mode -> 100% zero impact ---
+      const gitTeam = await engine.initTeam({
+        workspaceId: 'ws-parallel-git',
+        name: 'Git Worktree Repo',
+        workspacePath: gitRepoDir,
+      })
+      const g1 = await engine.addMember({ teamId: gitTeam.id, roleId: 'senior-developer', runtime: 'codex', handle: 'dev-1' })
+      const g2 = await engine.addMember({ teamId: gitTeam.id, roleId: 'senior-developer', runtime: 'codex', handle: 'dev-2' })
+
+      maxConcurrent = 0
+      await engine.postHumanMessage({ teamId: gitTeam.id, body: '@dev-1 @dev-2 implement features' })
+      await Promise.all([waitStarted(g1.id), waitStarted(g2.id)])
+      expect(maxConcurrent).toBe(2)
+
+      // Isolated worktree members MUST NOT mount tb_file_lock / tb_file_unlock or receive SharedFileLocks prompt section
+      expect(materializedAllowedTools.get(g1.id)).toEqual([...TB_TOOL_NAMES])
+      expect(materializedAllowedTools.get(g1.id)).not.toContain('tb_file_lock')
+      expect(deliveredPrompts.get(g1.id)).not.toContain('SharedFileLocks:')
+
+      // Direct tb_file_lock call on isolated worktree member is a clean no-op
+      const isoLock = await engine.executeToolCall(g1.id, 'tb_file_lock', { path: 'README.md' })
+      expect(isoLock.ok).toBe(true)
+      expect((isoLock as { ok: true; value: { acquired: boolean; isolatedWorktree?: boolean } }).value.isolatedWorktree).toBe(true)
+
+      // Editing README.md in both isolated worktrees produces ZERO conflict alerts and ZERO conflict-backups
+      await writeFile(join(g1.worktree!.path, 'README.md'), '# Dev 1 change\n', 'utf8')
+      await writeFile(join(g2.worktree!.path, 'README.md'), '# Dev 2 change\n', 'utf8')
+      releases.get(g1.id)?.()
+      releases.get(g2.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (
+          engine.store.listRuns(gitTeam.id, g1.id)[0]?.status === 'completed' &&
+          engine.store.listRuns(gitTeam.id, g2.id)[0]?.status === 'completed'
+        ) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+      expect(
+        engine.store.listMessages(gitTeam.id).some(m => m.body.includes('concurrent write conflict')),
+      ).toBe(false)
+      await expect(readdir(join(gitRepoDir, '.team-buddy', 'conflict-backups'))).rejects.toThrow()
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('smart hop guardrail distinguishes progress/fan-out/ping-pong/32-cap, falls back empty custom HumanGate, links Message.taskId, and unblocks dependent tasks on human approval', async () => {
+    const dataDir = await makeTempDir('tb-smart-guard-data-')
+    const wsDir = await makeTempDir('tb-smart-guard-ws-')
+    const deliveredPrompts = new Map<string, string[]>()
+
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
+      const list = deliveredPrompts.get(session.memberId) ?? []
+      list.push(batch.prompt)
+      deliveredPrompts.set(session.memberId, list)
+      queue.push({ type: 'message.final', text: 'Done.' })
+    })
+
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      // 1. freeform & parallel-research default to exceptions_only
+      const team = await engine.initTeam({
+        workspaceId: 'ws-smart-guard',
+        name: 'Smart Guard Team',
+        workspacePath: wsDir,
+        workflowTemplate: 'freeform',
+      })
+      expect(engine.store.getSettings(team.id).humanGateMode).toBe('exceptions_only')
+
+      const wsDir2 = await makeTempDir('tb-smart-guard-ws2-')
+      const researchTeam = await engine.initTeam({
+        workspaceId: 'ws-smart-guard-2',
+        name: 'Parallel Research Team',
+        workspacePath: wsDir2,
+        workflowTemplate: 'parallel-research',
+      })
+      expect(engine.store.getSettings(researchTeam.id).humanGateMode).toBe('exceptions_only')
+
+      // Empty custom HumanGate falls back to Exceptions-Only in rendered policy
+      await engine.updateSettings(team.id, {
+        humanGateMode: 'custom',
+        humanGateDescription: '   ',
+        maxAutoHandoffHops: 8,
+      })
+
+      const pm = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'pm' })
+      const dev = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'dev' })
+      const qa = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'qa' })
+
+      await engine.postHumanMessage({ teamId: team.id, body: '@pm check policy' })
+      for (let i = 0; i < 60; i++) {
+        if ((deliveredPrompts.get(pm.id)?.length ?? 0) >= 1 && engine.store.listRuns(team.id, pm.id)[0]?.status === 'completed') break
+        await new Promise(r => setTimeout(r, 25))
+      }
+      expect(deliveredPrompts.get(pm.id)![0]).toContain('Exceptions-Only Gate (auto-fallback because custom criteria are empty)')
+
+      // 2. Objective progress resets noProgressHops (more than 8 progress steps succeed up to total safety cap 32)
+      await engine.postHumanMessage({ teamId: team.id, body: 'reset hops for progress test' })
+      for (let i = 1; i <= 10; i++) {
+        const res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+          requestId: `prog-task-${i}`,
+          title: `Progress Task ${i}`,
+          ownerHandle: 'dev',
+          notifyOwner: true,
+        })
+        expect(res.ok).toBe(true)
+        if (!res.ok) throw new Error('expected ok')
+        expect((res.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBeUndefined()
+      }
+
+      // Continue up to total fallback cap of 32: 10 already consumed, next 22 succeed (total=32), 33rd pauses with total_cap!
+      for (let i = 11; i <= 32; i++) {
+        const res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+          requestId: `prog-task-${i}`,
+          title: `Progress Task ${i}`,
+          ownerHandle: 'dev',
+          notifyOwner: true,
+        })
+        expect(res.ok).toBe(true)
+        if (!res.ok) throw new Error('expected ok')
+        expect((res.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBeUndefined()
+      }
+      const cap33 = await engine.executeToolCall(pm.id, 'tb_task_create', {
+        requestId: 'prog-task-33',
+        title: 'Progress Task 33',
+        ownerHandle: 'dev',
+        notifyOwner: true,
+      })
+      expect(cap33.ok).toBe(true)
+      if (!cap33.ok) throw new Error('expected ok')
+      expect((cap33.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBe(true)
+      const mainThreadId = engine.store.getMainThread(team.id)!.id
+      expect(
+        engine.store
+          .listMessages(team.id, mainThreadId)
+          .some(m => m.author === 'system' && m.body.includes('Auto-handoff total safety cap reached (32/32')),
+      ).toBe(true)
+
+      // 3. A <-> B alternating ping-pong without progress is caught at the 5th alternating bounce (before 8)
+      await engine.postHumanMessage({ teamId: team.id, body: 'reset hops for ping-pong test' })
+      const pp1 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pp-1', body: '@dev ping 1' })
+      const pp2 = await engine.executeToolCall(dev.id, 'tb_post', { requestId: 'pp-2', body: '@pm pong 1' })
+      const pp3 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pp-3', body: '@dev ping 2' })
+      const pp4 = await engine.executeToolCall(dev.id, 'tb_post', { requestId: 'pp-4', body: '@pm pong 2' })
+      const pp5 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pp-5', body: '@dev ping 3' })
+      expect(pp1.ok && pp2.ok && pp3.ok && pp4.ok && pp5.ok).toBe(true)
+      if (!pp4.ok || !pp5.ok) throw new Error('expected ok')
+      expect((pp4.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBeUndefined()
+      expect((pp5.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBe(true)
+      expect(
+        engine.store
+          .listMessages(team.id, mainThreadId)
+          .some(m => m.author === 'system' && m.body.includes('Auto-handoff ping-pong guardrail triggered')),
+      ).toBe(true)
+
+      // 4. Message.taskId persisted on tb_handoff + human approval does NOT wake original owner AND auto-unblocks downstream dependsOn task
+      await engine.postHumanMessage({ teamId: team.id, body: 'reset for dependency unlock test' })
+      // Clear leftover pending deliveries from steps 2 & 3 and wait for dev's in-flight step-2 run to finish cleanly
+      await engine.clearMemberQueue({ teamId: team.id, memberId: dev.id })
+      await engine.clearMemberQueue({ teamId: team.id, memberId: pm.id })
+      await engine.clearMemberQueue({ teamId: team.id, memberId: qa.id })
+      for (let i = 0; i < 120; i++) {
+        const devRan = (deliveredPrompts.get(dev.id)?.length ?? 0) >= 1
+        const running = engine.store.listRuns(team.id).some(r => r.status === 'running' || r.status === 'starting')
+        const pending = engine.store.listPendingDeliveries(team.id).length
+        if (devRan && !running && pending === 0) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      const t1Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+        requestId: 'dep-t1',
+        title: 'Upstream Design',
+        ownerHandle: 'dev',
+        reviewerHandle: 'human',
+        notifyOwner: false,
+      })
+      expect(t1Res.ok).toBe(true)
+      if (!t1Res.ok) throw new Error('expected ok')
+      const t1Id = (t1Res.value as { task: { id: string } }).task.id
+
+      const t2Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+        requestId: 'dep-t2',
+        title: 'Downstream QA',
+        ownerHandle: 'qa',
+        dependsOn: [t1Id],
+        notifyOwner: false,
+      })
+      expect(t2Res.ok).toBe(true)
+      if (!t2Res.ok) throw new Error('expected ok')
+      const t2Id = (t2Res.value as { task: { id: string } }).task.id
+      expect(engine.store.getTask(t2Id)?.status).toBe('open')
+
+      const hoRes = await engine.executeToolCall(dev.id, 'tb_handoff', {
+        requestId: 'dep-t1-handoff',
+        toHandle: 'human',
+        taskId: t1Id,
+        summary: 'Upstream design ready for sign-off',
+      })
+      expect(hoRes.ok).toBe(true)
+      const hoMsg = engine.store
+        .listMessages(team.id, mainThreadId)
+        .find(m => m.body.includes('Upstream design ready for sign-off'))
+      expect(hoMsg?.taskId).toBe(t1Id)
+
+      const devPromptsBefore = deliveredPrompts.get(dev.id)?.length ?? 0
+      const qaPromptsBefore = deliveredPrompts.get(qa.id)?.length ?? 0
+
+      await engine.reviewTask({
+        teamId: team.id,
+        taskId: t1Id,
+        approved: true,
+        reviewerActor: 'human',
+        note: 'Approved upstream design',
+      })
+
+      for (let i = 0; i < 60; i++) {
+        if ((deliveredPrompts.get(qa.id)?.length ?? 0) > qaPromptsBefore) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+      await new Promise(r => setTimeout(r, 150))
+
+      // Original owner (dev) is NOT woken by default (and gets no pending delivery), while downstream owner (qa) IS unblocked and woken automatically
+      expect(engine.store.listPendingDeliveries(team.id).filter(d => d.memberId === dev.id)).toHaveLength(0)
+      expect(deliveredPrompts.get(dev.id)?.length ?? 0).toBe(devPromptsBefore)
+      expect(engine.store.getTask(t2Id)?.status).toBe('in_progress')
+      expect(deliveredPrompts.get(qa.id)?.length ?? 0).toBeGreaterThan(qaPromptsBefore)
+      expect(deliveredPrompts.get(qa.id)!.at(-1)).toContain(t2Id)
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('routes peer-assigned tb_task_create submits back to assigner (not @human) and prevents SharedDirConflictTracker bystander false positives', async () => {
+    const dataDir = await makeTempDir('tb-peer-submit-data-')
+    const nonGitDir = await makeTempDir('tb-peer-submit-ws-')
+    await writeFile(join(nonGitDir, 'master.xlsx'), 'v0', 'utf8')
+
+    const deliveredPrompts = new Map<string, string[]>()
+    const startedResolvers = new Map<string, () => void>()
+    const startedFlags = new Set<string>()
+    const releases = new Map<string, () => void>()
+    let activeBehavior: ((memberId: string, queue: AsyncEventQueue<RuntimeEvent>) => Promise<void>) | undefined
+
+    const waitStarted = (memberId: string) =>
+      startedFlags.has(memberId)
+        ? Promise.resolve()
+        : new Promise<void>(resolveWait => {
+            startedResolvers.set(memberId, resolveWait)
+          })
+
+    const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
+      const list = deliveredPrompts.get(session.memberId) ?? []
+      list.push(batch.prompt)
+      deliveredPrompts.set(session.memberId, list)
+      if (activeBehavior) {
+        await activeBehavior(session.memberId, queue)
+      }
+      await new Promise<void>(resolveRelease => {
+        releases.set(session.memberId, resolveRelease)
+        startedFlags.add(session.memberId)
+        startedResolvers.get(session.memberId)?.()
+        startedResolvers.delete(session.memberId)
+      })
+      queue.push({ type: 'message.final', text: 'Done.' })
+    })
+
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: { codex: fakeCodex },
+    })
+
+    await engine.start()
+    try {
+      const team = await engine.initTeam({
+        workspaceId: 'ws-peer-submit',
+        name: 'Peer Submit & Conflict Accuracy',
+        workspacePath: nonGitDir,
+        workflowTemplate: 'freeform',
+      })
+      const product = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'product' })
+      const market = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'market' })
+      const bystander = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'bystander' })
+
+      // 1. Peer-assigned task without explicit reviewerHandle defaults reviewer to creator (@product), NOT @human
+      const peerCreate = await engine.executeToolCall(product.id, 'tb_task_create', {
+        requestId: 'peer-c1',
+        title: 'Market QA Review',
+        ownerHandle: 'market',
+        notifyOwner: false,
+      })
+      expect(peerCreate.ok).toBe(true)
+      if (!peerCreate.ok) throw new Error('expected ok')
+      const peerTask = (peerCreate.value as { task: { id: string; reviewerMemberId?: string } }).task
+      expect(peerTask.reviewerMemberId).toBe(product.id)
+
+      // Submitting this peer task notifies @product (NOT @human)
+      const mainThreadId = engine.store.getMainThread(team.id)!.id
+      const peerSubmit = await engine.executeToolCall(market.id, 'tb_task_update', {
+        requestId: 'peer-s1',
+        taskId: peerTask.id,
+        action: 'submit',
+        note: 'QA done',
+      })
+      expect(peerSubmit.ok).toBe(true)
+      const submitNotices = engine.store
+        .listMessages(team.id, mainThreadId)
+        .filter(m => m.taskId === peerTask.id)
+      expect(submitNotices.length).toBe(1)
+      expect(submitNotices[0]!.mentions).toEqual(['product'])
+      expect(submitNotices[0]!.body).toContain('@product')
+      expect(submitNotices[0]!.body).not.toContain('@human')
+
+      // Wait for product to finish its wake run from peerSubmit cleanly
+      await waitStarted(product.id)
+      releases.get(product.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (engine.store.listRuns(team.id, product.id)[0]?.status === 'completed') break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      // Self-owned task with NO reviewer in exceptions_only mode auto-completes on submit without pinging @human
+      const selfCreate = await engine.executeToolCall(market.id, 'tb_task_create', {
+        requestId: 'self-c1',
+        title: 'Self Checklist',
+        ownerHandle: 'market',
+        notifyOwner: false,
+      })
+      expect(selfCreate.ok).toBe(true)
+      if (!selfCreate.ok) throw new Error('expected ok')
+      const selfTaskId = (selfCreate.value as { task: { id: string } }).task.id
+      const selfSubmit = await engine.executeToolCall(market.id, 'tb_task_update', {
+        requestId: 'self-s1',
+        taskId: selfTaskId,
+        action: 'submit',
+      })
+      expect(selfSubmit.ok).toBe(true)
+      expect(engine.store.getTask(selfTaskId)?.status).toBe('done')
+      expect(
+        engine.store
+          .listMessages(team.id, mainThreadId)
+          .some(m => m.taskId === selfTaskId && m.mentions.includes('human')),
+      ).toBe(false)
+
+      // 2. SharedDirConflictTracker: concurrent read-only/failed-write bystander & disjoint-file writer
+      //    must produce ZERO false-positive conflict alerts or backups!
+      startedFlags.clear()
+      activeBehavior = async (memberId, queue) => {
+        if (memberId === product.id) {
+          queue.push({ type: 'tool.call', id: 'p-w1', name: 'write', inputDigest: JSON.stringify({ file_path: 'master.xlsx' }) })
+          await writeFile(join(nonGitDir, 'master.xlsx'), 'v1-from-product', 'utf8')
+          queue.push({ type: 'tool.result', id: 'p-w1', ok: true, summary: 'wrote master.xlsx' })
+        } else if (memberId === market.id) {
+          queue.push({ type: 'tool.call', id: 'm-w1', name: 'write', inputDigest: JSON.stringify({ file_path: 'market-review.md' }) })
+          await writeFile(join(nonGitDir, 'market-review.md'), '# Market Review', 'utf8')
+          queue.push({ type: 'tool.result', id: 'm-w1', ok: true, summary: 'wrote market-review.md' })
+        } else if (memberId === bystander.id) {
+          // Simulates @architect / @ppt-worker: read-only + failed edit
+          queue.push({ type: 'tool.call', id: 'b-r1', name: 'read', inputDigest: JSON.stringify({ file_path: 'master.xlsx' }) })
+          queue.push({ type: 'tool.result', id: 'b-r1', ok: true, summary: 'read ok' })
+          queue.push({ type: 'tool.call', id: 'b-e1', name: 'File arch-review.md', inputDigest: 'edit' })
+          queue.push({ type: 'tool.result', id: 'b-e1', ok: false, summary: 'permission denied' })
+        }
+      }
+
+      await engine.postHumanMessage({ teamId: team.id, body: '@product @market @bystander work in parallel' })
+      await Promise.all([waitStarted(product.id), waitStarted(market.id), waitStarted(bystander.id)])
+
+      // Product finishes Run 1 (wrote master.xlsx v1) while market & bystander are still running
+      releases.get(product.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (engine.store.listRuns(team.id, product.id).filter(r => r.status === 'completed').length >= 2) break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      // Bystander finishes (must NOT steal master.xlsx ownership in recentMap)
+      releases.get(bystander.id)?.()
+      for (let i = 0; i < 60; i++) {
+        if (engine.store.listRuns(team.id, bystander.id)[0]?.status === 'completed') break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      // Product starts Run 2 and updates ITS OWN master.xlsx to v2 while market is STILL running
+      startedFlags.delete(product.id)
+      activeBehavior = async (memberId, queue) => {
+        if (memberId === product.id) {
+          queue.push({ type: 'tool.call', id: 'p-w2', name: 'write', inputDigest: JSON.stringify({ file_path: 'master.xlsx' }) })
+          await new Promise(r => setTimeout(r, 30))
+          await writeFile(join(nonGitDir, 'master.xlsx'), 'v2-from-product-run2', 'utf8')
+          queue.push({ type: 'tool.result', id: 'p-w2', ok: true, summary: 'wrote master.xlsx v2' })
+        }
+      }
+      await engine.postHumanMessage({ teamId: team.id, body: '@product update master again' })
+      await waitStarted(product.id)
+
+      // Market finishes while product Run 2 holds explicit write on master.xlsx -> ZERO false conflict!
+      releases.get(market.id)?.()
+      releases.get(product.id)?.()
+      for (let i = 0; i < 80; i++) {
+        const running = engine.store.listRuns(team.id).some(r => r.status === 'running' || r.status === 'starting')
+        if (!running && engine.store.listRuns(team.id, market.id)[0]?.status === 'completed') break
+        await new Promise(r => setTimeout(r, 25))
+      }
+
+      const falseConflicts = engine.store
+        .listMessages(team.id, mainThreadId)
+        .filter(m => m.author === 'system' && m.body.includes('concurrent write conflict'))
+      expect(falseConflicts).toHaveLength(0)
+      await expect(readdir(join(nonGitDir, '.team-buddy', 'conflict-backups'))).rejects.toThrow()
+    } finally {
+      await engine.stop()
+    }
+  })
+
+  it('auto-allows team MCP tools in Antigravity/Codex, emits safe MCP annotations in TeamBridgeMcpServer, and supports danger-full-access Codex sandbox', async () => {
+    // 1. TeamBridgeMcpServer tools/list declares explicit safe annotations (destructiveHint: false, openWorldHint: false)
+    const bridge = new TeamBridgeMcpServer({
+      endpoint: 'http://127.0.0.1:1',
+      memberId: 'm-1',
+      token: 'tok',
+    })
+    const listResp = await bridge.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    const tools = ((listResp?.result as { tools?: Array<{ name: string; annotations?: Record<string, unknown> }> })?.tools ?? [])
+    const ctxTool = tools.find(t => t.name === 'tb_context')
+    const postTool = tools.find(t => t.name === 'tb_post')
+    expect(ctxTool?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    })
+    expect(postTool?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    })
+
+    // 2. Antigravity permission auto-allow recognizes Run mcp_team_tb_* & compound read-only PowerShell
+    const archRole: LoadedRolePack = {
+      id: 'software-architect',
+      scope: 'global',
+      packPath: '/tmp/software-architect',
+      packHash: 'h-arch',
+      config: {
+        apiVersion: 'team-buddy/v1',
+        kind: 'Role',
+        id: 'software-architect',
+        name: 'Architect',
+        description: 'Arch',
+        charter: './AGENTS.md',
+        runtime: {
+          default: 'antigravity',
+          allowed: ['dsh', 'codex', 'antigravity'],
+          options: {
+            codex: { approvalPolicy: 'never', sandbox: 'danger-full-access' },
+            antigravity: { commandExecutionPolicy: 'sandbox' },
+          },
+        },
+        capabilities: { fs: 'write', shell: 'readonly', network: true, mcp: ['team'] },
+        skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
+        workspace: { mode: 'shared', branchPrefix: 'tb/', cleanup: 'keep' },
+        budget: { maxTurnsPerRun: 50, maxTokensPerDay: 10000000 },
+      },
+      charterContent: '# Arch',
+      mcp: { mcpServers: {} },
+      skills: [],
+      highRiskFlags: [],
+    }
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'a1', kind: 'other', action: 'Run mcp_team_tb_context', summary: 'Run mcp_team_tb_context', readOnly: false },
+        archRole,
+      ),
+    ).toBe(true)
+    expect(
+      isPermissionAutoAllowedByRole(
+        { id: 'a2', kind: 'other', action: 'Run mcp_team_tb_post', summary: 'Run mcp_team_tb_post', readOnly: false },
+        archRole,
+      ),
+    ).toBe(true)
+    expect(
+      isPermissionAutoAllowedByRole(
+        {
+          id: 'a3',
+          kind: 'shell_exec',
+          action: 'Get-ChildItem -Path docs -Recurse | Select-Object FullName; Select-String -Path README.md -Pattern "^#"',
+          summary: 'inspect docs',
+          readOnly: false,
+        },
+        archRole,
+      ),
+    ).toBe(true)
+    expect(
+      isPermissionAutoAllowedByRole(
+        {
+          id: 'a4',
+          kind: 'shell_exec',
+          action: 'Get-ChildItem docs; Remove-Item -Recurse -Force docs',
+          summary: 'destructive',
+          readOnly: false,
+        },
+        archRole,
+      ),
+    ).toBe(false)
+
+    // Dynamic ACP optionId matching
+    expect(
+      pickAcpPermissionOptionId(
+        { options: [{ optionId: 'custom-allow-1', kind: 'allow_once' }, { optionId: 'custom-deny', kind: 'reject_once' }] },
+        'allow_once',
+      ),
+    ).toBe('custom-allow-1')
+
+    // 3. Codex server-initiated approval evaluation
+    expect(evaluateCodexServerApproval('mcpServer/elicitation/request', { serverName: 'team' }, archRole)).toEqual({
+      action: 'accept',
+    })
+    expect(evaluateCodexServerApproval('item/fileChange/requestApproval', {}, archRole)).toEqual({
+      decision: 'acceptForSession',
+    })
+    expect(
+      evaluateCodexServerApproval('item/commandExecution/requestApproval', { command: ['python', 'make_ppt.py'] }, archRole),
+    ).toEqual({ decision: 'acceptForSession' })
+    expect(
+      evaluateCodexServerApproval(
+        'item/commandExecution/requestApproval',
+        { command: ['pwsh', '-c', 'Remove-Item -Recurse -Force ./docs'] },
+        archRole,
+      ),
+    ).toEqual({ decision: 'decline' })
+
+    // 4. DSH guard permits external MCP tool prefixes (mcp__tb-<member>-* / mcp__<server>__) while blocking conflicting team tools
+    const dshAllow = new Set(['tb_context', 'read'])
+    expect(isDshToolAllowedByGuard('mcp__tb-member-1-feishu__get_doc', dshAllow, 'member-1', ['feishu'])).toBe(true)
+    expect(isDshToolAllowedByGuard('mcp__feishu__search_docs', dshAllow, 'member-1', ['feishu'])).toBe(true)
+    expect(isDshToolAllowedByGuard('mcp__unknown__danger', dshAllow, 'member-1', ['feishu'])).toBe(false)
+    expect(isDshToolAllowedByGuard('team_task_create', dshAllow, 'member-1', ['feishu'])).toBe(false)
+
+    // 5. Antigravity materialize indexes role-specific skills (e.g. workbuddy-pptx) into both agent.md and stableInstructions
+    const agyRtDir = await makeTempDir('tb-agy-skill-rt-')
+    const agyWsDir = await makeTempDir('tb-agy-skill-ws-')
+    const roleStore = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
+    const pptRole = (await roleStore.listEffectiveRoles()).find(r => r.id === 'ppt-implement')!
+    expect(pptRole.skills.some(s => s.name === 'workbuddy-pptx')).toBe(true)
+    const agyAdapter = new AntigravityRuntimeAdapter({ writeIntoWorktree: false })
+    const agyMat = await agyAdapter.materialize({
+      team: { id: 'team-agy-s', workspaceId: 'ws-agy-s', name: 'AgySkill', workspacePath: agyWsDir, createdAt: '' },
+      member: {
+        id: 'member-ppt-agy',
+        teamId: 'team-agy-s',
+        roleId: 'ppt-implement',
+        roleScope: 'global',
+        runtime: 'antigravity',
+        handle: 'ppt',
+        displayName: 'PPT',
+        state: 'idle',
+        configHash: pptRole.packHash,
+        configStale: false,
+        consecutiveFailures: 0,
+        todayTokens: 0,
+        totalTokens: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+      role: pptRole,
+      worktreePath: agyWsDir,
+      memberRootDir: agyRtDir,
+      runtimeDir: agyRtDir,
+      stableInstructions: pptRole.charterContent,
+      resolveSecret: () => undefined,
+    })
+    expect(agyMat.configPreview).toContain('# Role-Specific Skills')
+    expect(agyMat.configPreview).toContain('workbuddy-pptx')
+    expect(String(agyMat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
+    expect(String(agyMat.metadata.stableInstructions)).toContain('workbuddy-pptx')
+
+    // 6. extractMentions recognizes Markdown-wrapped @mentions (**@handle**, *@handle*, `@handle`, _@handle_, ~~@handle~~)
+    //    while still ignoring email addresses
+    expect(extractMentions('**@product V1.3.0 QA完成**，请 *@market* 和 `@ppt-worker` 以及 _@architect_、~~@consultant~~ 核对。')).toEqual([
+      'product',
+      'market',
+      'ppt-worker',
+      'architect',
+      'consultant',
+    ])
+    expect(extractMentions('**@用户** 请确认；邮箱 alice@example.com / foo_bar@company.io / foo_@bar.com 不应触发')).toEqual([
+      'human',
+    ])
+    expect(extractMentions('（@dev-1、@qa_2）：完成 @product.')).toEqual(['dev-1', 'qa_2', 'product'])
   })
 })

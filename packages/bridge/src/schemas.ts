@@ -69,14 +69,15 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
   },
   {
     name: 'tb_dm',
-    description: 'Send a private direct message to a teammate (@handle or memberId) or "human".',
+    description:
+      'Send a private direct message to "human" (in your own Human <-> Member private chat). Teammate-to-teammate messages must happen in Project Main Chat via tb_post/tb_handoff; passing a teammate handle here automatically routes to Project Main Chat.',
     mutating: true,
     inputSchema: {
       type: 'object',
       required: ['requestId', 'recipient', 'body'],
       properties: {
         requestId: { type: 'string', minLength: 1 },
-        recipient: { type: 'string', minLength: 1, description: 'Teammate handle, memberId, or "human".' },
+        recipient: { type: 'string', minLength: 1, description: '"human" for private Human <-> Member chat (teammates route to Project Main Chat).' },
         body: { type: 'string', minLength: 1 },
       },
       additionalProperties: false,
@@ -89,7 +90,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'review', 'done'] },
+        status: { type: 'string', enum: ['open', 'in_progress', 'paused', 'blocked', 'review', 'done'] },
       },
       additionalProperties: false,
     },
@@ -147,7 +148,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
         requestId: { type: 'string', minLength: 1 },
         taskId: { type: 'string', minLength: 1 },
         action: { type: 'string', enum: ['update', 'submit', 'approve', 'request_changes'] },
-        status: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'review', 'done'] },
+        status: { type: 'string', enum: ['open', 'in_progress', 'paused', 'blocked', 'review', 'done'] },
         stage: { type: 'string' },
         artifacts: { type: 'array', items: { type: 'string' } },
         branch: { type: 'string' },
@@ -413,6 +414,36 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
           items: { type: 'string' },
           description: 'Optional related file paths or references.',
         },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_file_lock',
+    description:
+      'Acquire a cooperative short-lived file lease on a shared workspace file (e.g. a shared Excel workbook or master spec) before modifying it in a shared/non-Git directory. Automatically released when your run finishes or TTL expires. Not needed for brand-new member-owned files.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['path'],
+      properties: {
+        path: { type: 'string', minLength: 1, description: 'Workspace-relative file path to lock.' },
+        reason: { type: 'string', maxLength: 240, description: 'Optional brief note explaining the planned edit.' },
+        ttlMs: { type: 'integer', minimum: 10000, maximum: 900000, description: 'Lease TTL in milliseconds (default 300000).' },
+        waitMs: { type: 'integer', minimum: 0, maximum: 30000, description: 'Optional max time to wait (ms) if another teammate currently holds the lease (default 0).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'tb_file_unlock',
+    description: 'Release a cooperative file lease previously acquired via `tb_file_lock`.',
+    mutating: true,
+    inputSchema: {
+      type: 'object',
+      required: ['path'],
+      properties: {
+        path: { type: 'string', minLength: 1, description: 'Workspace-relative file path to unlock.' },
       },
       additionalProperties: false,
     },

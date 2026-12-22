@@ -27,6 +27,7 @@ import {
   okResult,
   RESERVED_MCP_TEAM_NAME,
   sanitizePathSegment,
+  TB_ALL_TOOL_NAMES,
   TB_TOOL_NAMES,
   TeamBuddyError,
   teamDirName,
@@ -68,6 +69,7 @@ import {
   type VerificationCommandResult,
   type VerificationEvidence,
   type WorkflowTemplateRecord,
+  type WorkMode,
   type WorkspaceMode,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type {
@@ -76,6 +78,7 @@ import type {
   RuntimeSession,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
 import { TeamBridgeServer } from './bridge-server.js'
+import { SharedDirConflictTracker, SharedFileLeaseManager } from './file-lease.js'
 import {
   buildDynamicDeliveryPrompt,
   buildStableInstructions,
@@ -85,6 +88,7 @@ import {
 import {
   formatQueuedNextPromptSection,
   planMemberDeliveryBuckets,
+  toQueuedBucketPreview,
   type MemberQueuePlan,
   type PlannedDeliveryBucket,
 } from './queue-planner.js'
@@ -214,12 +218,29 @@ interface DirLockState {
   readonly readerMemberIds: Set<string>
 }
 
+interface TeamHopGuardState {
+  noProgressHops: number
+  totalAutoHops: number
+  readonly countedRunIds: Set<string>
+  readonly recentPairs: Array<{ readonly pairKey: string; readonly senderId: string; readonly recipientId: string }>
+}
+
+type HopGuardrailReason = 'ok' | 'no_progress' | 'ping_pong' | 'total_cap'
+
+interface HopCheckResult {
+  readonly allowed: boolean
+  readonly reason: HopGuardrailReason
+  readonly currentHops: number
+  readonly maxHops: number
+}
+
 function normalizeDirLockKey(targetPath: string): string {
   const abs = resolve(targetPath).replace(/[\\/]+$/, '')
   return process.platform === 'win32' ? abs.toLowerCase() : abs
 }
 
-const MENTION_REGEX = /(?:^|[\s(（【\[])@([\p{L}\p{N}._-]{1,48})/gu
+const MENTION_REGEX =
+  /(?:^|[\s(（【\[「『《*`~'"，,：:；;、/—>]|(?<=^|\s)_)@([\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,46}[\p{L}\p{N}])?)/gu
 
 export function isHumanHandle(raw: string): boolean {
   return HUMAN_MENTION_ALIASES.has(raw.trim().replace(/^@/, '').toLowerCase())
@@ -241,6 +262,8 @@ export class TeamBuddyEngine {
   readonly rolePacks: RolePackStore
   readonly worktrees: WorktreeManager
   readonly bridgeServer: TeamBridgeServer
+  readonly fileLeases = new SharedFileLeaseManager()
+  private readonly conflictTracker = new SharedDirConflictTracker()
 
   private readonly dataDir: string
   private readonly bridgeScriptPath: string
@@ -255,8 +278,10 @@ export class TeamBuddyEngine {
   private readonly dirLocks = new Map<string, DirLockState>()
   private readonly memberDirLock = new Map<string, { readonly dirKey: string; readonly mode: 'read' | 'write' }>()
   private readonly memberWaitingDirLockBy = new Map<string, string>()
-  private readonly teamAutoHandoffHops = new Map<string, number>()
+  private readonly teamHopGuards = new Map<string, TeamHopGuardState>()
   private readonly memoryWriteRequestIds = new Set<string>()
+  private static readonly MAX_TOTAL_AUTO_HOPS = 32
+  private static readonly PING_PONG_THRESHOLD = 4
   private readonly queueClaimIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
   private readonly verifyRunIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
   private readonly blackboardPostIdempotency = new Map<string, Readonly<Record<string, unknown>>>()
@@ -367,7 +392,7 @@ export class TeamBuddyEngine {
         th =>
           th.kind === 'dm' &&
           (th.id === m.dmThreadId ||
-            th.participants.includes(m.id) ||
+            (th.participants.includes(HUMAN_ACTOR_ID) && th.participants.includes(m.id)) ||
             th.title.toLowerCase() === m.handle.toLowerCase()),
       )
       if (!existing) {
@@ -414,6 +439,8 @@ export class TeamBuddyEngine {
     this.dirLocks.clear()
     this.memberDirLock.clear()
     this.memberWaitingDirLockBy.clear()
+    this.fileLeases.clear()
+    this.conflictTracker.clear()
     await this.scheduleTail.catch(() => undefined)
     for (const [memberId] of [...this.activeSessions.entries()]) {
       await this.disposeMemberSession(memberId)
@@ -578,7 +605,9 @@ export class TeamBuddyEngine {
 
   async scanProjectSpec(teamId: string, persist = false): Promise<ProjectSpecScanResult> {
     const team = this.requireTeam(teamId)
-    const result = await scanWorkspaceAndGenerateProjectSpec(team.workspacePath, team.name)
+    const settings = this.store.getSettings(teamId)
+    const workMode: WorkMode = settings.workMode === 'office' ? 'office' : 'code'
+    const result = await scanWorkspaceAndGenerateProjectSpec(team.workspacePath, team.name, workMode)
     if (persist) {
       await writeProjectSpecContent(team.workspacePath, result.content)
       this.emitChange(team.id, ['settings'])
@@ -592,6 +621,7 @@ export class TeamBuddyEngine {
     workspaceId: string
     name: string
     workspacePath: string
+    workMode?: WorkMode
     workflowTemplate?: string
     humanGateMode?: HumanGateMode
     humanGateDescription?: string
@@ -653,6 +683,7 @@ export class TeamBuddyEngine {
     })
     if (initResult.created) {
       await this.seedGlobalMembersIntoTeam(initResult.team.id)
+      const resolvedWorkMode: WorkMode = params.workMode === 'office' ? 'office' : 'code'
       const chosenTemplate = params.workflowTemplate?.trim() || 'freeform'
       const resolvedTpl =
         chosenTemplate !== 'custom' ? await getWorkflowTemplate(this.workflowTemplatesDir, chosenTemplate) : undefined
@@ -681,6 +712,7 @@ export class TeamBuddyEngine {
           : DEFAULT_TEAM_SETTINGS.maxDebateRounds
 
       await this.updateSettings(initResult.team.id, {
+        workMode: resolvedWorkMode,
         workflowTemplate: chosenTemplate,
         humanGateMode: resolvedHumanGateMode,
         humanGateDescription: resolvedHumanGateDesc,
@@ -694,14 +726,24 @@ export class TeamBuddyEngine {
       // unless the workspace already has an existing project specification on disk.
       const existingSpec = await readProjectSpecContent(initResult.team.workspacePath)
       if (!existingSpec.trim()) {
-        const scanned = await scanWorkspaceAndGenerateProjectSpec(initResult.team.workspacePath, initResult.team.name)
+        const scanned = await scanWorkspaceAndGenerateProjectSpec(
+          initResult.team.workspacePath,
+          initResult.team.name,
+          resolvedWorkMode,
+        )
         await writeProjectSpecContent(initResult.team.workspacePath, scanned.content)
       }
     } else if (initResult.restored) {
       await this.ensureMemberDmThreads(initResult.team.id)
       const existingSpec = await readProjectSpecContent(initResult.team.workspacePath)
       if (!existingSpec.trim()) {
-        const scanned = await scanWorkspaceAndGenerateProjectSpec(initResult.team.workspacePath, initResult.team.name)
+        const restoredSettings = this.store.getSettings(initResult.team.id)
+        const restoredMode: WorkMode = restoredSettings.workMode === 'office' ? 'office' : 'code'
+        const scanned = await scanWorkspaceAndGenerateProjectSpec(
+          initResult.team.workspacePath,
+          initResult.team.name,
+          restoredMode,
+        )
         await writeProjectSpecContent(initResult.team.workspacePath, scanned.content)
       }
     }
@@ -1063,7 +1105,51 @@ export class TeamBuddyEngine {
       })
     })
     this.emitChange(params.teamId, ['members'])
+    if (params.state === 'idle') {
+      void this.schedulePendingDeliveries(params.teamId, { triggerByHuman: true })
+    }
     return this.store.getMember(member.id)!
+  }
+
+  async clearMemberQueue(params: {
+    teamId: string
+    memberId: string
+    requestId?: string
+  }): Promise<{ readonly cleared: number }> {
+    const team = this.requireTeam(params.teamId)
+    const member = this.requireMember(params.memberId)
+    if (member.teamId !== team.id) {
+      throw new TeamBuddyError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
+    }
+    const pending = this.store.listPendingDeliveries(team.id).filter(d => d.memberId === member.id)
+    if (pending.length === 0) {
+      return { cleared: 0 }
+    }
+    for (const del of pending) {
+      const hold = this.deferredDeliveries.get(del.id)
+      if (hold) {
+        clearTimeout(hold.timer)
+        this.deferredDeliveries.delete(del.id)
+      }
+    }
+    const stamp = Date.now()
+    await this.enqueueWrite(() => {
+      for (const del of pending) {
+        this.store.commitOp({
+          teamId: team.id,
+          actor: HUMAN_ACTOR_ID,
+          idempotencyKey: params.requestId ? `${params.requestId}:${del.id}` : `clear-queue:${member.id}:${del.id}:${stamp}`,
+          opType: 'delivery/updated',
+          payload: {
+            deliveryId: del.id,
+            state: 'failed',
+            lastError: 'Cleared by human',
+          },
+        })
+      }
+    })
+    this.emitChange(team.id, ['members', 'runs'])
+    return { cleared: pending.length }
   }
 
   async renameMember(params: {
@@ -1268,27 +1354,181 @@ export class TeamBuddyEngine {
     status?: TaskStatus
     ownerMemberId?: string
     reviewerMemberId?: string
+    wakeOwner?: boolean
     requestId?: string
   }): Promise<Task> {
-    this.requireTeam(params.teamId)
+    const team = this.requireTeam(params.teamId)
     const existing = this.store.getTask(params.taskId)
-    if (!existing) throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+    if (!existing || existing.teamId !== team.id) {
+      throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+    }
+    const isPausing = params.status === 'paused' && existing.status !== 'paused'
+    const isResuming = existing.status === 'paused' && params.status === 'in_progress'
+    const isWakingOwner = params.wakeOwner === true
+    const effectiveStatus =
+      params.status !== undefined
+        ? params.status
+        : isWakingOwner && (existing.status === 'paused' || existing.status === 'blocked')
+          ? 'in_progress'
+          : undefined
+    const isCompleting = effectiveStatus === 'done' && existing.status !== 'done'
+    const nextOwnerId = params.ownerMemberId !== undefined ? params.ownerMemberId : existing.ownerMemberId
+    const shouldWake = (isResuming || isWakingOwner) && !isPausing && !isCompleting
+
+    const relatedPending = isCompleting
+      ? this.store.listPendingDeliveries(team.id).filter(d => d.taskId === existing.id)
+      : []
+    for (const del of relatedPending) {
+      const hold = this.deferredDeliveries.get(del.id)
+      if (hold) {
+        clearTimeout(hold.timer)
+        this.deferredDeliveries.delete(del.id)
+      }
+    }
+
+    if (shouldWake) {
+      this.resetTeamHopGuard(team.id)
+    }
+
+    let resumeNoticeWake = false
+    await this.enqueueWrite(() => {
+      const opKey = params.requestId ?? `task-update:${params.taskId}:${Date.now()}:${randomUUID().slice(0, 6)}`
+      if (effectiveStatus !== undefined || params.ownerMemberId !== undefined || params.reviewerMemberId !== undefined) {
+        this.store.commitOp({
+          teamId: params.teamId,
+          actor: HUMAN_ACTOR_ID,
+          idempotencyKey: opKey,
+          opType: 'task/updated',
+          payload: {
+            taskId: params.taskId,
+            ...(effectiveStatus !== undefined ? { status: effectiveStatus } : {}),
+            ...(params.ownerMemberId !== undefined ? { ownerMemberId: params.ownerMemberId } : {}),
+            ...(params.reviewerMemberId !== undefined ? { reviewerMemberId: params.reviewerMemberId } : {}),
+          },
+        })
+      }
+
+      for (const del of relatedPending) {
+        this.store.commitOp({
+          teamId: team.id,
+          actor: HUMAN_ACTOR_ID,
+          idempotencyKey: `${opKey}:done-del:${del.id}`,
+          opType: 'delivery/updated',
+          payload: {
+            deliveryId: del.id,
+            state: 'failed',
+            lastError: 'Task marked done by human',
+          },
+        })
+      }
+
+      if (shouldWake && nextOwnerId && nextOwnerId !== HUMAN_ACTOR_ID) {
+        const owner = this.store.getMember(nextOwnerId)
+        if (owner && owner.state !== 'paused' && owner.state !== 'archived') {
+          const hasPendingForTask = this.store
+            .listPendingDeliveries(team.id)
+            .some(d => d.memberId === owner.id && d.taskId === existing.id)
+          if (hasPendingForTask) {
+            resumeNoticeWake = true
+          } else {
+            const mainThreadId = this.store.getMainThread(team.id)?.id ?? existing.threadId
+            const messageId = `msg-${randomUUID()}`
+            const body = isResuming
+              ? `@${owner.handle} Task "${existing.title}" (\`${existing.id}\`) has been resumed by @${HUMAN_ACTOR_ID}. Please continue working on it.`
+              : `@${owner.handle} Task "${existing.title}" (\`${existing.id}\`) was woken by @${HUMAN_ACTOR_ID}. Please continue working on it or update its status.`
+            this.store.commitOp({
+              teamId: team.id,
+              actor: HUMAN_ACTOR_ID,
+              idempotencyKey: `task-wake-msg:${existing.id}:${Date.now()}:${randomUUID().slice(0, 6)}`,
+              opType: 'message/posted',
+              payload: {
+                messageId,
+                threadId: mainThreadId,
+                author: HUMAN_ACTOR_ID,
+                body,
+                mentions: [owner.handle],
+                taskId: existing.id,
+              },
+            })
+            this.store.commitOp({
+              teamId: team.id,
+              actor: 'system',
+              idempotencyKey: `task-wake-del:${messageId}:${owner.id}`,
+              opType: 'delivery/created',
+              payload: {
+                deliveryId: `del-${randomUUID()}`,
+                memberId: owner.id,
+                messageIds: [messageId],
+                threadIds: [mainThreadId],
+                taskId: existing.id,
+                kind: 'task_assigned',
+                priority: 0,
+                sourceActor: HUMAN_ACTOR_ID,
+              },
+            })
+            resumeNoticeWake = true
+          }
+        }
+      }
+    })
+
+    if (isPausing && existing.ownerMemberId && existing.ownerMemberId !== HUMAN_ACTOR_ID) {
+      const owner = this.store.getMember(existing.ownerMemberId)
+      if (owner?.activeRunId) {
+        await this.cancelRun(team.id, owner.activeRunId).catch(() => undefined)
+      }
+    }
+
+    this.emitChange(params.teamId, shouldWake ? ['tasks', 'messages', 'members'] : ['tasks', 'members'])
+    if (resumeNoticeWake) {
+      void this.schedulePendingDeliveries(team.id, { triggerByHuman: true })
+    }
+    if (isCompleting) {
+      await this.unlockReadyDependentTasks(team, existing.id, HUMAN_ACTOR_ID)
+    }
+    return this.store.getTask(params.taskId)!
+  }
+
+  async deleteTask(params: { teamId: string; taskId: string; requestId?: string }): Promise<void> {
+    const team = this.requireTeam(params.teamId)
+    const existing = this.store.getTask(params.taskId)
+    if (!existing || existing.teamId !== team.id) {
+      throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+    }
+    if (existing.status !== 'paused') {
+      throw new TeamBuddyError('task/must-be-paused', 'Only paused tasks can be removed; pause the task first')
+    }
+    const relatedPending = this.store.listPendingDeliveries(team.id).filter(d => d.taskId === params.taskId)
+    for (const del of relatedPending) {
+      const hold = this.deferredDeliveries.get(del.id)
+      if (hold) {
+        clearTimeout(hold.timer)
+        this.deferredDeliveries.delete(del.id)
+      }
+    }
     await this.enqueueWrite(() => {
       this.store.commitOp({
-        teamId: params.teamId,
+        teamId: team.id,
         actor: HUMAN_ACTOR_ID,
-        idempotencyKey: params.requestId ?? `task-update:${params.taskId}:${Date.now()}:${randomUUID().slice(0, 6)}`,
-        opType: 'task/updated',
-        payload: {
-          taskId: params.taskId,
-          ...(params.status !== undefined ? { status: params.status } : {}),
-          ...(params.ownerMemberId !== undefined ? { ownerMemberId: params.ownerMemberId } : {}),
-          ...(params.reviewerMemberId !== undefined ? { reviewerMemberId: params.reviewerMemberId } : {}),
-        },
+        idempotencyKey: params.requestId ?? `task-delete:${params.taskId}`,
+        opType: 'task/deleted',
+        payload: { taskId: params.taskId },
       })
+      for (const del of relatedPending) {
+        this.store.commitOp({
+          teamId: team.id,
+          actor: HUMAN_ACTOR_ID,
+          idempotencyKey: `${params.requestId ?? `task-delete:${params.taskId}`}:del:${del.id}`,
+          opType: 'delivery/updated',
+          payload: {
+            deliveryId: del.id,
+            state: 'failed',
+            lastError: 'Task removed by human',
+          },
+        })
+      }
     })
-    this.emitChange(params.teamId, ['tasks'])
-    return this.store.getTask(params.taskId)!
+    this.emitChange(team.id, ['tasks', 'threads', 'members'])
   }
 
   async postHumanMessage(params: {
@@ -1306,7 +1546,7 @@ export class TeamBuddyEngine {
     const messageId = `msg-${randomUUID()}`
     const mentions = extractMentions(params.body)
     const recipients = this.resolveMessageRecipients(team.id, threadId, 'human', mentions)
-    this.teamAutoHandoffHops.set(team.id, 0)
+    this.resetTeamHopGuard(team.id)
 
     await this.enqueueWrite(() => {
       this.store.commitOp({
@@ -1364,7 +1604,7 @@ export class TeamBuddyEngine {
   }): Promise<Task> {
     const team = this.requireTeam(params.teamId)
     const taskId = `task-${randomUUID()}`
-    const threadId = `thread-${taskId}`
+    const threadId = this.store.getMainThread(team.id)?.id ?? `thread-main-${team.id}`
     await this.enqueueWrite(() => {
       this.store.commitOp({
         teamId: team.id,
@@ -1396,6 +1636,7 @@ export class TeamBuddyEngine {
     reviewerActor: string
     note?: string
     mergeToMain?: boolean
+    wakeOwner?: boolean
     requestId?: string
   }): Promise<Task> {
     const team = this.requireTeam(params.teamId)
@@ -1405,7 +1646,7 @@ export class TeamBuddyEngine {
     }
 
     if (params.reviewerActor === HUMAN_ACTOR_ID) {
-      this.teamAutoHandoffHops.set(params.teamId, 0)
+      this.resetTeamHopGuard(params.teamId)
     }
 
     let mergeResult: { targetBranch: string; sourceRef: string; mergeCommitSha: string } | undefined
@@ -1428,6 +1669,9 @@ export class TeamBuddyEngine {
       ownerMember.state !== 'archived' &&
       ownerMember.state !== 'paused' &&
       ownerMember.state !== 'error'
+    // Approved reviews close the task without waking the original owner by default
+    // (prevents redundant post-approval handoff loops); callers may opt in via `wakeOwner: true`.
+    const shouldWakeOwner = canWakeOwner && (!params.approved || params.wakeOwner === true)
 
     const reviewerMember =
       params.reviewerActor !== HUMAN_ACTOR_ID ? this.store.getMember(params.reviewerActor) : undefined
@@ -1458,14 +1702,23 @@ export class TeamBuddyEngine {
       })
       if (r.committed && mainThreadId) {
         const noticeId = `msg-${randomUUID()}`
-        const ownerMention = ownerMember ? `@${ownerMember.handle}` : beforeTask.ownerMemberId === HUMAN_ACTOR_ID ? `@${HUMAN_ACTOR_ID}` : ''
+        const ownerMention =
+          shouldWakeOwner && ownerMember
+            ? `@${ownerMember.handle}`
+            : !params.approved && beforeTask.ownerMemberId === HUMAN_ACTOR_ID
+              ? `@${HUMAN_ACTOR_ID}`
+              : ''
         const mergeLine = mergeResult
           ? `\nMerged into main branch \`${mergeResult.targetBranch}\` (merge commit \`${mergeResult.mergeCommitSha.slice(0, 12)}\`).`
           : ''
         const nextActionHint = params.approved
           ? mergeResult
-            ? 'Deliverables have been merged into the main branch. Proceed with any remaining workflow wrap-up or handoff if needed.'
-            : 'Please proceed to the next workflow stage and hand off (`tb_handoff`) to the next teammate as defined in WORKFLOW.md.'
+            ? shouldWakeOwner
+              ? 'Deliverables have been merged into the main branch. Only continue if there is an explicit follow-up; do NOT initiate another handoff or @human confirmation if all work is complete.'
+              : 'Deliverables have been merged into the main branch and the task is closed.'
+            : shouldWakeOwner
+              ? 'Review approved. Only continue if there is an uncompleted downstream stage or explicit follow-up; if all work is complete, do NOT initiate another `tb_handoff` or `@human` confirmation.'
+              : 'Task approved and closed.'
           : 'Please address the review feedback on your branch, `git commit` the fixes, and re-submit for review.'
         const body = [
           `${ownerMention ? `${ownerMention} ` : ''}Task "${beforeTask.title}" (\`${beforeTask.id}\`) was **${params.approved ? 'APPROVED' : 'REQUESTED CHANGES'}** by ${reviewerLabel}.${mergeLine}`,
@@ -1484,11 +1737,17 @@ export class TeamBuddyEngine {
             threadId: mainThreadId,
             author: params.reviewerActor,
             body,
-            mentions: ownerMember ? [ownerMember.handle.toLowerCase()] : beforeTask.ownerMemberId === HUMAN_ACTOR_ID ? [HUMAN_ACTOR_ID] : [],
+            mentions:
+              shouldWakeOwner && ownerMember
+                ? [ownerMember.handle.toLowerCase()]
+                : !params.approved && beforeTask.ownerMemberId === HUMAN_ACTOR_ID
+                  ? [HUMAN_ACTOR_ID]
+                  : [],
+            taskId: beforeTask.id,
           },
         })
 
-        if (canWakeOwner && ownerMember) {
+        if (shouldWakeOwner && ownerMember) {
           this.store.commitOp({
             teamId: team.id,
             actor: 'system',
@@ -1557,8 +1816,11 @@ export class TeamBuddyEngine {
         })
       }
     }
-    if (receipt.committed && canWakeOwner) {
+    if (receipt.committed && shouldWakeOwner) {
       void this.schedulePendingDeliveries(team.id, { triggerByHuman: params.reviewerActor === HUMAN_ACTOR_ID })
+    }
+    if (receipt.committed && params.approved) {
+      await this.unlockReadyDependentTasks(team, beforeTask.id, params.reviewerActor)
     }
     return this.store.getTask(params.taskId)!
   }
@@ -1585,7 +1847,7 @@ export class TeamBuddyEngine {
       )
     }
 
-    this.teamAutoHandoffHops.set(team.id, 0)
+    this.resetTeamHopGuard(team.id)
     const mergeResult = await this.worktrees.mergeCommitIntoMainWorkspace({
       workspacePath: team.workspacePath,
       sourceCommitSha,
@@ -1619,6 +1881,7 @@ export class TeamBuddyEngine {
             author: HUMAN_ACTOR_ID,
             body: `Task "${task.title}" (\`${task.id}\`) merged into main branch \`${mergeResult.targetBranch}\` (source \`${sourceBranch ?? sourceCommitSha?.slice(0, 12)}\`, merge commit \`${mergeResult.mergeCommitSha.slice(0, 12)}\`).`,
             mentions: [],
+            taskId: task.id,
           },
         })
       }
@@ -1636,7 +1899,44 @@ export class TeamBuddyEngine {
       branch: mergeResult.targetBranch,
       commitSha: mergeResult.mergeCommitSha,
     })
+    if (task.status === 'review') {
+      await this.unlockReadyDependentTasks(team, task.id, HUMAN_ACTOR_ID)
+    }
     return this.store.getTask(task.id)!
+  }
+
+  private async expireStaleApprovals(teamId: string): Promise<boolean> {
+    const nowMs = Date.now()
+    const pending = this.store.listApprovals(teamId, true)
+    if (pending.length === 0) return false
+    const runsById = new Map(this.store.listRuns(teamId).map(r => [r.id, r]))
+    const expired = pending.filter(a => {
+      const expiresMs = Date.parse(a.expiresAt)
+      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return true
+      const run = runsById.get(a.runId)
+      if (run && run.status !== 'running' && run.status !== 'starting' && run.status !== 'queued') {
+        return true
+      }
+      return false
+    })
+    if (expired.length === 0) return false
+    await this.enqueueWrite(() => {
+      for (const item of expired) {
+        this.store.commitOp({
+          teamId,
+          actor: 'system',
+          idempotencyKey: `approval-timeout:${item.id}`,
+          opType: 'approval/decided',
+          payload: {
+            approvalId: item.id,
+            state: 'timed_out',
+            decidedBy: 'system',
+          },
+        })
+      }
+    })
+    this.emitChange(teamId, ['approvals', 'members'])
+    return true
   }
 
   async decideApproval(params: {
@@ -1646,9 +1946,13 @@ export class TeamBuddyEngine {
     decidedBy?: string
     requestId?: string
   }): Promise<Approval> {
+    await this.expireStaleApprovals(params.teamId)
     const approvals = this.store.listApprovals(params.teamId)
     const target = approvals.find(a => a.id === params.approvalId)
     if (!target) throw new TeamBuddyError('approval/not-found', `Approval "${params.approvalId}" not found`)
+    if (target.state !== 'pending') {
+      return target
+    }
 
     await this.enqueueWrite(() => {
       this.store.commitOp({
@@ -1716,7 +2020,7 @@ export class TeamBuddyEngine {
   }
 
   async resumeScheduling(teamId: string): Promise<void> {
-    this.teamAutoHandoffHops.set(teamId, 0)
+    this.resetTeamHopGuard(teamId)
     await this.updateSettings(teamId, { emergencyStopped: false })
     void this.schedulePendingDeliveries(teamId)
   }
@@ -1953,7 +2257,15 @@ export class TeamBuddyEngine {
       }
     }
 
-    const pendingAll = this.store.listPendingDeliveries(teamId).filter(d => !this.deferredDeliveries.has(d.id))
+    const pausedTaskIds = new Set(
+      this.store
+        .listTasks(teamId)
+        .filter(t => t.status === 'paused')
+        .map(t => t.id),
+    )
+    const pendingAll = this.store
+      .listPendingDeliveries(teamId)
+      .filter(d => !this.deferredDeliveries.has(d.id) && (!d.taskId || !pausedTaskIds.has(d.taskId)))
     const pendingByMember = new Map<string, Delivery[]>()
     for (const del of pendingAll) {
       const list = pendingByMember.get(del.memberId) ?? []
@@ -1963,18 +2275,22 @@ export class TeamBuddyEngine {
     const members = this.store.listMembers(teamId).map(m => {
       const waitingBy = this.memberWaitingDirLockBy.get(m.id)
       const memberPending = pendingByMember.get(m.id) ?? []
-      const pendingQueueCount =
-        memberPending.length > 0 ? this.planPendingBucketsForMember(teamId, m.id, memberPending).allBuckets.length : 0
+      const plan =
+        memberPending.length > 0 ? this.planPendingBucketsForMember(teamId, m.id, memberPending) : undefined
+      const pendingBuckets = plan ? plan.allBuckets.map(toQueuedBucketPreview) : []
+      const pendingQueueCount = pendingBuckets.length
       return {
         ...m,
         ...(waitingBy ? { waitingDirLockBy: waitingBy } : {}),
-        ...(pendingQueueCount > 0 ? { pendingQueueCount } : {}),
+        ...(pendingQueueCount > 0 ? { pendingQueueCount, pendingBuckets } : {}),
       }
     })
+    await this.expireStaleApprovals(teamId)
     const settings = this.store.getSettings(teamId)
     const projectSpecContent = await readProjectSpecContent(team.workspacePath)
     const workflowContent = await readTeamWorkflowContent(team.workspacePath, settings, this.workflowTemplatesDir)
     const workflowTemplates = await listWorkflowTemplates(this.workflowTemplatesDir)
+    const workspaceIsGitRepo = await this.worktrees.isGitRepoRoot(team.workspacePath)
 
     return {
       version: this.store.getChangeVersion(),
@@ -1991,6 +2307,7 @@ export class TeamBuddyEngine {
       projectSpecContent,
       workflowContent,
       workflowTemplates,
+      workspaceIsGitRepo,
       tokenUsage: this.store.getTeamTokenUsage(teamId),
       health,
     }
@@ -2014,6 +2331,8 @@ export class TeamBuddyEngine {
       'tb_handoff',
       'tb_verify_run',
       'tb_blackboard_post',
+      'tb_file_lock',
+      'tb_file_unlock',
     ].includes(toolName)
     if (isWrite && !member.activeRunId) {
       return { allowed: false, reason: 'Mutating tb_* tool calls require an active run' }
@@ -2283,28 +2602,128 @@ export class TeamBuddyEngine {
         'Save your deliverables via `git add` and `git commit` on your worktree branch before submitting or handing off so downstream teammates and reviewers can inspect or merge the commit.',
       )
     }
+    if (!commitState.isGitRepo) {
+      return { isGitRepo: false }
+    }
+    const fallbackBranch =
+      member.worktree.branch && member.worktree.branch.toUpperCase() !== 'HEAD' ? member.worktree.branch : undefined
+    const resolvedBranch = commitState.branch || fallbackBranch
     return {
-      isGitRepo: commitState.isGitRepo,
-      branch: commitState.branch ?? member.worktree.branch,
+      isGitRepo: true,
+      ...(resolvedBranch ? { branch: resolvedBranch } : {}),
       ...(commitState.commitSha ? { commitSha: commitState.commitSha } : {}),
     }
   }
 
+  private getOrCreateHopGuard(teamId: string): TeamHopGuardState {
+    let state = this.teamHopGuards.get(teamId)
+    if (!state) {
+      state = { noProgressHops: 0, totalAutoHops: 0, countedRunIds: new Set(), recentPairs: [] }
+      this.teamHopGuards.set(teamId, state)
+    }
+    return state
+  }
+
+  private resetTeamHopGuard(teamId: string): void {
+    this.teamHopGuards.set(teamId, {
+      noProgressHops: 0,
+      totalAutoHops: 0,
+      countedRunIds: new Set(),
+      recentPairs: [],
+    })
+  }
+
+  private recordTeamProgress(teamId: string): void {
+    const state = this.getOrCreateHopGuard(teamId)
+    state.noProgressHops = 0
+    state.recentPairs.length = 0
+  }
+
+  private isPingPongLoop(
+    recentPairs: readonly { readonly pairKey: string; readonly senderId: string; readonly recipientId: string }[],
+    nextPairKey: string,
+    nextSenderId: string,
+  ): boolean {
+    const threshold = TeamBuddyEngine.PING_PONG_THRESHOLD
+    if (recentPairs.length < threshold) return false
+    const tail = recentPairs.slice(-threshold)
+    for (let i = 0; i < tail.length; i++) {
+      const entry = tail[i]!
+      if (entry.pairKey !== nextPairKey) return false
+      if (i > 0 && entry.senderId === tail[i - 1]!.senderId) return false
+    }
+    return tail[tail.length - 1]!.senderId !== nextSenderId
+  }
+
   private tryConsumeAutoHandoffHop(
     teamId: string,
-    recipientCount: number,
-  ): { allowed: boolean; currentHops: number; maxHops: number } {
+    recipientIds: readonly string[],
+    opts?: { readonly senderId?: string; readonly senderRunId?: string; readonly hadProgress?: boolean },
+  ): HopCheckResult {
     const settings = this.store.getSettings(teamId)
     const maxHops = settings.maxAutoHandoffHops
-    const currentHops = this.teamAutoHandoffHops.get(teamId) ?? 0
-    if (recipientCount <= 0 || maxHops <= 0) {
-      return { allowed: true, currentHops, maxHops }
+    const state = this.getOrCreateHopGuard(teamId)
+    const hadProgress = opts?.hadProgress === true
+
+    if (recipientIds.length === 0 || maxHops <= 0) {
+      if (hadProgress) {
+        state.noProgressHops = 0
+        state.recentPairs.length = 0
+      }
+      return { allowed: true, reason: 'ok', currentHops: state.noProgressHops, maxHops }
     }
-    if (currentHops >= maxHops) {
-      return { allowed: false, currentHops, maxHops }
+
+    const senderRunId = opts?.senderRunId
+    if (senderRunId && state.countedRunIds.has(senderRunId)) {
+      // Fan-out within the same agent run counts as a single hop wave.
+      if (hadProgress) {
+        state.noProgressHops = 0
+        state.recentPairs.length = 0
+      }
+      return { allowed: true, reason: 'ok', currentHops: state.noProgressHops, maxHops }
     }
-    this.teamAutoHandoffHops.set(teamId, currentHops + 1)
-    return { allowed: true, currentHops: currentHops + 1, maxHops }
+
+    const totalCap = Math.max(TeamBuddyEngine.MAX_TOTAL_AUTO_HOPS, maxHops)
+    if (state.totalAutoHops >= totalCap) {
+      return { allowed: false, reason: 'total_cap', currentHops: state.totalAutoHops, maxHops: totalCap }
+    }
+
+    if (hadProgress) {
+      state.noProgressHops = 0
+      state.recentPairs.length = 0
+      state.totalAutoHops += 1
+      if (senderRunId) state.countedRunIds.add(senderRunId)
+      return { allowed: true, reason: 'ok', currentHops: 0, maxHops }
+    }
+
+    if (state.noProgressHops >= maxHops) {
+      return { allowed: false, reason: 'no_progress', currentHops: state.noProgressHops, maxHops }
+    }
+
+    const senderId = opts?.senderId
+    if (senderId && recipientIds.length === 1) {
+      const targetId = recipientIds[0]!
+      const pairKey = senderId < targetId ? `${senderId}|${targetId}` : `${targetId}|${senderId}`
+      if (this.isPingPongLoop(state.recentPairs, pairKey, senderId)) {
+        return {
+          allowed: false,
+          reason: 'ping_pong',
+          currentHops: state.recentPairs.length,
+          maxHops: TeamBuddyEngine.PING_PONG_THRESHOLD,
+        }
+      }
+      state.recentPairs.push({ pairKey, senderId, recipientId: targetId })
+      if (state.recentPairs.length > 8) {
+        state.recentPairs.splice(0, state.recentPairs.length - 8)
+      }
+    } else if (recipientIds.length > 1) {
+      state.recentPairs.length = 0
+    }
+
+    state.noProgressHops += 1
+    state.totalAutoHops += 1
+    if (senderRunId) state.countedRunIds.add(senderRunId)
+    return { allowed: true, reason: 'ok', currentHops: state.noProgressHops, maxHops }
   }
 
   private commitHopGuardrailAlert(
@@ -2314,7 +2733,14 @@ export class TeamBuddyEngine {
     currentHops: number,
     maxHops: number,
     requestKey: string,
+    reason: HopGuardrailReason = 'no_progress',
   ): void {
+    const body =
+      reason === 'ping_pong'
+        ? `@${HUMAN_ACTOR_ID} Auto-handoff ping-pong guardrail triggered (${currentHops} consecutive back-and-forth exchanges without task progress at @${actorHandle}). Further automatic teammate wakeups are paused to break the loop. Post a reply to reset and continue.`
+        : reason === 'total_cap'
+          ? `@${HUMAN_ACTOR_ID} Auto-handoff total safety cap reached (${currentHops}/${maxHops} automatic teammate wakeups since last human checkpoint at @${actorHandle}). Further automatic teammate wakeups are paused. Post a reply to reset and continue.`
+          : `@${HUMAN_ACTOR_ID} Auto-handoff guardrail reached (${currentHops}/${maxHops} consecutive agent-to-agent wakeups without task progress at @${actorHandle}). Further automatic teammate wakeups are paused to prevent runaway loops. Post a reply to reset the hop counter and continue.`
     this.store.commitOp({
       teamId,
       actor: 'system',
@@ -2324,10 +2750,122 @@ export class TeamBuddyEngine {
         messageId: `msg-${randomUUID()}`,
         threadId,
         author: 'system',
-        body: `@${HUMAN_ACTOR_ID} Auto-handoff guardrail reached (${currentHops}/${maxHops} consecutive agent-to-agent wakeups at @${actorHandle}). Further automatic teammate wakeups are paused to prevent runaway loops. Post a reply to reset the hop counter and continue.`,
+        body,
         mentions: [HUMAN_ACTOR_ID],
       },
     })
+  }
+
+  private async unlockReadyDependentTasks(team: Team, completedTaskId: string, actorId: string): Promise<void> {
+    const readyTasks = this.store
+      .listTasks(team.id)
+      .filter(
+        t =>
+          t.id !== completedTaskId &&
+          t.status === 'open' &&
+          Array.isArray(t.dependsOn) &&
+          t.dependsOn.includes(completedTaskId) &&
+          t.dependsOn.every(depId => this.store.getTask(depId)?.status === 'done'),
+      )
+    if (readyTasks.length === 0) return
+
+    const mainThreadId = this.store.getMainThread(team.id)?.id
+    let unlockedAny = false
+    for (const depTask of readyTasks) {
+      const owner =
+        depTask.ownerMemberId && depTask.ownerMemberId !== HUMAN_ACTOR_ID
+          ? this.store.getMember(depTask.ownerMemberId)
+          : undefined
+      const canWake =
+        owner !== undefined &&
+        owner.state !== 'archived' &&
+        owner.state !== 'paused' &&
+        owner.state !== 'error'
+      if (!canWake || !owner) continue
+
+      if (actorId !== HUMAN_ACTOR_ID) {
+        const actorMember = this.store.getMember(actorId)
+        const hopCheck = this.tryConsumeAutoHandoffHop(team.id, [owner.id], {
+          senderId: actorId,
+          senderRunId: actorMember?.activeRunId,
+          hadProgress: true,
+        })
+        if (!hopCheck.allowed) {
+          if (mainThreadId) {
+            await this.enqueueWrite(() => {
+              this.commitHopGuardrailAlert(
+                team.id,
+                mainThreadId,
+                actorMember?.handle ?? actorId,
+                hopCheck.currentHops,
+                hopCheck.maxHops,
+                `dep-unlock:${completedTaskId}:${depTask.id}`,
+                hopCheck.reason,
+              )
+            })
+            this.emitChange(team.id, ['messages', 'threads'])
+          }
+          break
+        }
+      }
+
+      const targetThreadId = mainThreadId ?? depTask.threadId
+      const noticeId = `msg-${randomUUID()}`
+      const unlockKey = `dep-unlock:${completedTaskId}:${depTask.id}`
+      const committed = await this.enqueueWrite(() => {
+        const upd = this.store.commitOp({
+          teamId: team.id,
+          actor: 'system',
+          idempotencyKey: unlockKey,
+          opType: 'task/updated',
+          payload: {
+            taskId: depTask.id,
+            status: 'in_progress',
+          },
+        })
+        if (upd.committed && targetThreadId) {
+          this.store.commitOp({
+            teamId: team.id,
+            actor: 'system',
+            idempotencyKey: `${unlockKey}:notice`,
+            opType: 'message/posted',
+            payload: {
+              messageId: noticeId,
+              threadId: targetThreadId,
+              author: 'system',
+              body: `@${owner.handle} Prerequisite task \`${completedTaskId}\` is now done. Task "${depTask.title}" (\`${depTask.id}\`) is unblocked and ready for you to start.`,
+              mentions: [owner.handle.toLowerCase()],
+              taskId: depTask.id,
+            },
+          })
+          this.store.commitOp({
+            teamId: team.id,
+            actor: 'system',
+            idempotencyKey: `del-create:${noticeId}:${owner.id}`,
+            opType: 'delivery/created',
+            payload: {
+              deliveryId: `del-${randomUUID()}`,
+              memberId: owner.id,
+              messageIds: [noticeId],
+              threadIds: [targetThreadId],
+              taskId: depTask.id,
+              kind: 'task_assigned',
+              priority: actorId === HUMAN_ACTOR_ID ? 1 : 2,
+              sourceActor: actorId,
+            },
+          })
+        }
+        return upd.committed
+      })
+      if (committed) {
+        unlockedAny = true
+      }
+    }
+
+    if (unlockedAny) {
+      this.emitChange(team.id, ['tasks', 'messages', 'threads'])
+      void this.schedulePendingDeliveries(team.id, { triggerByHuman: actorId === HUMAN_ACTOR_ID })
+    }
   }
 
   async executeToolCall(
@@ -2417,7 +2955,11 @@ export class TeamBuddyEngine {
           const messageId = `msg-${randomUUID()}`
           const mentions = extractMentions(body)
           const recipients = this.resolveMessageRecipients(team.id, threadId, member.id, mentions)
-          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, recipients.length)
+          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, recipients, {
+            senderId: member.id,
+            senderRunId: member.activeRunId,
+            hadProgress: false,
+          })
 
           const createdDeliveries: Array<{ readonly deliveryId: string; readonly recipientId: string }> = []
           const receipt = await this.enqueueWrite(() => {
@@ -2459,7 +3001,15 @@ export class TeamBuddyEngine {
                   createdDeliveries.push({ deliveryId, recipientId: targetId })
                 }
               } else {
-                this.commitHopGuardrailAlert(team.id, threadId, member.handle, hopCheck.currentHops, hopCheck.maxHops, messageId)
+                this.commitHopGuardrailAlert(
+                  team.id,
+                  threadId,
+                  member.handle,
+                  hopCheck.currentHops,
+                  hopCheck.maxHops,
+                  messageId,
+                  hopCheck.reason,
+                )
               }
             }
             return r
@@ -2502,15 +3052,30 @@ export class TeamBuddyEngine {
           if (!isHuman && !targetMember) {
             return errResult('member/not-found', `DM recipient "${recipientRaw}" not found`)
           }
-          const targetId = isHuman ? 'human' : targetMember!.id
-          const pair = [member.id, targetId].sort()
-          const threadId = `thread-dm-${pair[0]}-${pair[1]}`
+          const targetId = isHuman ? HUMAN_ACTOR_ID : targetMember!.id
+          // Member-to-member collaboration ALWAYS happens in the Project Main Chat;
+          // private DM threads exist strictly between Human <-> each Member.
+          const mainThread = this.store.getMainThread(team.id)
+          const threadId = isHuman
+            ? member.dmThreadId && member.dmThreadId !== '__deleted__'
+              ? member.dmThreadId
+              : `thread-dm-${member.id}`
+            : mainThread?.id ?? `thread-main-${team.id}`
+          const routedBody = isHuman
+            ? body
+            : new RegExp(`@${targetMember!.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(body)
+              ? body
+              : `@${targetMember!.handle} ${body}`
           const messageId = `msg-${randomUUID()}`
-          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, !isHuman ? 1 : 0)
+          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, !isHuman ? [targetId] : [], {
+            senderId: member.id,
+            senderRunId: member.activeRunId,
+            hadProgress: false,
+          })
 
           let dmDeliveryId: string | undefined
           const receipt = await this.enqueueWrite(() => {
-            if (!this.store.getThread(threadId)) {
+            if (isHuman && !this.store.getThread(threadId)) {
               this.store.commitOp({
                 teamId: team.id,
                 actor: member.id,
@@ -2519,8 +3084,8 @@ export class TeamBuddyEngine {
                 payload: {
                   threadId,
                   kind: 'dm',
-                  title: `DM: @${member.handle} <-> ${isHuman ? '@human' : `@${targetMember!.handle}`}`,
-                  participants: pair,
+                  title: member.handle,
+                  participants: [HUMAN_ACTOR_ID, member.id],
                 },
               })
             }
@@ -2533,8 +3098,8 @@ export class TeamBuddyEngine {
                 messageId,
                 threadId,
                 author: member.id,
-                body,
-                mentions: isHuman ? ['human'] : [targetMember!.handle],
+                body: routedBody,
+                mentions: isHuman ? [HUMAN_ACTOR_ID] : [targetMember!.handle],
                 ...(member.activeRunId ? { runId: member.activeRunId } : {}),
               },
             })
@@ -2558,7 +3123,15 @@ export class TeamBuddyEngine {
                   },
                 })
               } else {
-                this.commitHopGuardrailAlert(team.id, threadId, member.handle, hopCheck.currentHops, hopCheck.maxHops, messageId)
+                this.commitHopGuardrailAlert(
+                  team.id,
+                  threadId,
+                  member.handle,
+                  hopCheck.currentHops,
+                  hopCheck.maxHops,
+                  messageId,
+                  hopCheck.reason,
+                )
               }
             }
             return r
@@ -2580,6 +3153,7 @@ export class TeamBuddyEngine {
             messageId,
             threadId,
             recipient: targetId,
+            routedToMain: !isHuman,
             committed: receipt.committed,
             ...(!isHuman && !hopCheck.allowed ? { wakeupPausedByGuardrail: true } : {}),
           })
@@ -2609,7 +3183,14 @@ export class TeamBuddyEngine {
           if (reviewerRes.error) return errResult('member/not-found', reviewerRes.error)
 
           const ownerMemberId = ownerRes.actorId ?? (kind === 'review_merge' ? member.id : undefined)
-          const reviewerMemberId = reviewerRes.actorId
+          // When an agent assigns a sub-task to another teammate without specifying a reviewer,
+          // default reviewer to the assigning teammate so routine peer submissions go back to the
+          // assigner instead of falling into the @human confirmation queue.
+          const reviewerMemberId =
+            reviewerRes.actorId ??
+            (ownerMemberId && ownerMemberId !== member.id && ownerMemberId !== HUMAN_ACTOR_ID
+              ? member.id
+              : undefined)
           if (ownerMemberId && reviewerMemberId && ownerMemberId === reviewerMemberId) {
             return errResult('task/self-review-forbidden', 'Task reviewer cannot be the same member as the task owner')
           }
@@ -2631,7 +3212,7 @@ export class TeamBuddyEngine {
                 : 'open'
 
           const taskId = `task-${randomUUID()}`
-          const threadId = `thread-${taskId}`
+          const threadId = this.store.getMainThread(team.id)?.id ?? `thread-main-${team.id}`
           const notifyTarget =
             args.notifyOwner === true
               ? kind === 'review_merge'
@@ -2643,7 +3224,15 @@ export class TeamBuddyEngine {
             notifyTarget.id !== member.id &&
             notifyTarget.state !== 'paused' &&
             notifyTarget.state !== 'archived'
-          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, shouldWake ? 1 : 0)
+          const hopCheck = this.tryConsumeAutoHandoffHop(
+            team.id,
+            shouldWake && notifyTarget ? [notifyTarget.id] : [],
+            {
+              senderId: member.id,
+              senderRunId: member.activeRunId,
+              hadProgress: true,
+            },
+          )
 
           const receipt = await this.enqueueWrite(() => {
             const r = this.store.commitOp({
@@ -2685,6 +3274,7 @@ export class TeamBuddyEngine {
                   author: member.id,
                   body: `@${notifyTarget.handle} ${kind === 'review_merge' ? 'Review & merge task' : 'Task'} "${title}" (\`${taskId}\`)${gitNote} has been assigned to you.${artifacts.length > 0 ? `\nArtifacts: ${artifacts.join(', ')}` : ''}`,
                   mentions: [notifyTarget.handle.toLowerCase()],
+                  taskId,
                   ...(member.activeRunId ? { runId: member.activeRunId } : {}),
                 },
               })
@@ -2707,7 +3297,15 @@ export class TeamBuddyEngine {
                   },
                 })
               } else {
-                this.commitHopGuardrailAlert(team.id, threadId, member.handle, hopCheck.currentHops, hopCheck.maxHops, noticeId)
+                this.commitHopGuardrailAlert(
+                  team.id,
+                  threadId,
+                  member.handle,
+                  hopCheck.currentHops,
+                  hopCheck.maxHops,
+                  noticeId,
+                  hopCheck.reason,
+                )
               }
             }
             return r
@@ -2771,8 +3369,44 @@ export class TeamBuddyEngine {
 
           if (action === 'submit') {
             const gitState = await this.assertWorktreeCommittedForSync(member)
-            const branch = args.branch ? String(args.branch) : gitState.branch ?? member.worktree?.branch
-            const commitSha = args.commitSha ? String(args.commitSha) : gitState.commitSha
+            const branch = args.branch
+              ? String(args.branch).trim() || undefined
+              : gitState.isGitRepo
+                ? gitState.branch
+                : undefined
+            const commitSha = args.commitSha
+              ? String(args.commitSha).trim() || undefined
+              : gitState.isGitRepo
+                ? gitState.commitSha
+                : undefined
+
+            const settings = this.store.getSettings(team.id)
+            const effectiveExceptionsOnly =
+              settings.humanGateMode === 'exceptions_only' ||
+              (settings.humanGateMode === 'custom' && !(settings.humanGateDescription ?? '').trim())
+            const reviewerMember =
+              beforeTask.reviewerMemberId && beforeTask.reviewerMemberId !== HUMAN_ACTOR_ID
+                ? this.store.getMember(beforeTask.reviewerMemberId)
+                : undefined
+            const notifyHuman =
+              beforeTask.reviewerMemberId === HUMAN_ACTOR_ID ||
+              (!beforeTask.reviewerMemberId && !effectiveExceptionsOnly)
+            const autoCompleteUnreviewed = !beforeTask.reviewerMemberId && effectiveExceptionsOnly
+            const canWakeReviewer =
+              reviewerMember !== undefined &&
+              reviewerMember.id !== member.id &&
+              reviewerMember.state !== 'archived' &&
+              reviewerMember.state !== 'paused' &&
+              reviewerMember.state !== 'error'
+            const hopCheck = this.tryConsumeAutoHandoffHop(
+              team.id,
+              canWakeReviewer && reviewerMember ? [reviewerMember.id] : [],
+              {
+                senderId: member.id,
+                senderRunId: member.activeRunId,
+                hadProgress: true,
+              },
+            )
 
             const receipt = await this.enqueueWrite(() => {
               const r = this.store.commitOp({
@@ -2789,7 +3423,18 @@ export class TeamBuddyEngine {
                   ...(artifacts !== undefined ? { artifacts } : {}),
                 },
               })
-              if (r.committed && (!beforeTask.reviewerMemberId || beforeTask.reviewerMemberId === HUMAN_ACTOR_ID)) {
+              if (r.committed && autoCompleteUnreviewed) {
+                this.store.commitOp({
+                  teamId: team.id,
+                  actor: member.id,
+                  idempotencyKey: `tool:${member.id}:${requestId}:auto-done`,
+                  opType: 'task/updated',
+                  payload: {
+                    taskId,
+                    status: 'done',
+                  },
+                })
+              } else if (r.committed && notifyHuman) {
                 const targetThreadId = beforeTask.threadId || this.store.getMainThread(team.id)?.id
                 if (targetThreadId) {
                   this.store.commitOp({
@@ -2803,15 +3448,68 @@ export class TeamBuddyEngine {
                       author: member.id,
                       body: `@${HUMAN_ACTOR_ID} Task "${beforeTask.title}" (\`${beforeTask.id}\`) has been submitted for your confirmation${branch ? ` (branch \`${branch}\`${commitSha ? ` @ \`${commitSha.slice(0, 10)}\`` : ''})` : ''}.${args.note ? `\n\n${String(args.note)}` : ''}`,
                       mentions: [HUMAN_ACTOR_ID],
+                      taskId: beforeTask.id,
                       ...(member.activeRunId ? { runId: member.activeRunId } : {}),
                     },
                   })
+                }
+              } else if (r.committed && reviewerMember) {
+                const targetThreadId = this.store.getMainThread(team.id)?.id ?? beforeTask.threadId
+                if (targetThreadId) {
+                  const noticeId = `msg-${randomUUID()}`
+                  this.store.commitOp({
+                    teamId: team.id,
+                    actor: member.id,
+                    idempotencyKey: `tool:${member.id}:${requestId}:reviewer-notice`,
+                    opType: 'message/posted',
+                    payload: {
+                      messageId: noticeId,
+                      threadId: targetThreadId,
+                      author: member.id,
+                      body: `@${reviewerMember.handle} Task "${beforeTask.title}" (\`${beforeTask.id}\`) has been submitted for your review${branch ? ` (branch \`${branch}\`${commitSha ? ` @ \`${commitSha.slice(0, 10)}\`` : ''})` : ''}.${args.note ? `\n\n${String(args.note)}` : ''}`,
+                      mentions: [reviewerMember.handle.toLowerCase()],
+                      taskId: beforeTask.id,
+                      ...(member.activeRunId ? { runId: member.activeRunId } : {}),
+                    },
+                  })
+                  if (canWakeReviewer) {
+                    if (hopCheck.allowed) {
+                      this.store.commitOp({
+                        teamId: team.id,
+                        actor: 'system',
+                        idempotencyKey: `del-create:${noticeId}:${reviewerMember.id}`,
+                        opType: 'delivery/created',
+                        payload: {
+                          deliveryId: `del-${randomUUID()}`,
+                          memberId: reviewerMember.id,
+                          messageIds: [noticeId],
+                          threadIds: [targetThreadId],
+                          taskId: beforeTask.id,
+                          kind: 'review_requested',
+                          priority: 1,
+                          sourceActor: member.id,
+                          ...(member.activeRunId ? { sourceRunId: member.activeRunId } : {}),
+                        },
+                      })
+                    } else {
+                      this.commitHopGuardrailAlert(
+                        team.id,
+                        targetThreadId,
+                        member.handle,
+                        hopCheck.currentHops,
+                        hopCheck.maxHops,
+                        noticeId,
+                        hopCheck.reason,
+                      )
+                    }
+                  }
                 }
               }
               return r
             })
             this.emitChange(team.id, ['tasks', 'messages', 'threads'])
             if (receipt.committed) {
+              this.recordTeamProgress(team.id)
               const updatedTask = this.store.getTask(taskId)
               await this.recordTeamSummary(team, {
                 kind: 'task_submitted',
@@ -2825,8 +3523,22 @@ export class TeamBuddyEngine {
                 branch,
                 commitSha,
               })
+              if (autoCompleteUnreviewed) {
+                await this.unlockReadyDependentTasks(team, taskId, member.id)
+              } else if (canWakeReviewer && reviewerMember && hopCheck.allowed) {
+                this.releaseDeferredDeliveries({
+                  teamId: team.id,
+                  recipientId: reviewerMember.id,
+                  ...(member.activeRunId ? { senderRunId: member.activeRunId } : {}),
+                })
+                void this.schedulePendingDeliveries(team.id)
+              }
             }
-            return okResult({ task: this.store.getTask(taskId), committed: receipt.committed })
+            return okResult({
+              task: this.store.getTask(taskId),
+              committed: receipt.committed,
+              ...(canWakeReviewer && !hopCheck.allowed ? { wakeupPausedByGuardrail: true } : {}),
+            })
           }
 
           if (action === 'approve' || action === 'request_changes') {
@@ -2861,7 +3573,15 @@ export class TeamBuddyEngine {
               ownerMember.state !== 'archived' &&
               ownerMember.state !== 'paused' &&
               ownerMember.state !== 'error'
-            const hopCheck = this.tryConsumeAutoHandoffHop(team.id, shouldWakeOwner ? 1 : 0)
+            const hopCheck = this.tryConsumeAutoHandoffHop(
+              team.id,
+              shouldWakeOwner && ownerMember ? [ownerMember.id] : [],
+              {
+                senderId: member.id,
+                senderRunId: member.activeRunId,
+                hadProgress: action === 'approve',
+              },
+            )
             const mainThreadId = this.store.getMainThread(team.id)?.id ?? beforeTask.threadId
 
             const receipt = await this.enqueueWrite(() => {
@@ -2893,6 +3613,7 @@ export class TeamBuddyEngine {
                       author: 'system',
                       body: `@${HUMAN_ACTOR_ID} Task "${beforeTask.title}" (\`${beforeTask.id}\`) reached the rejection limit (${nextRejectionCount}/${maxRejections}) and has been marked \`blocked\` to prevent ping-pong loops. Please review and arbitrate.${args.note ? `\n\nLatest review note: ${String(args.note)}` : ''}`,
                       mentions: [HUMAN_ACTOR_ID],
+                      taskId: beforeTask.id,
                     },
                   })
                 }
@@ -2905,7 +3626,7 @@ export class TeamBuddyEngine {
                     : ''
                 const nextActionHint =
                   action === 'approve'
-                    ? 'Please proceed to the next workflow stage and hand off (`tb_handoff`) to the next teammate as defined in WORKFLOW.md.'
+                    ? 'Review approved. Only continue if there is an uncompleted downstream stage in WORKFLOW.md; if all work is complete, do NOT send another `tb_handoff` or `@human` confirmation.'
                     : 'Please address the review feedback on your branch, `git commit` the fixes, and re-submit for review.'
                 const body = [
                   `${ownerMention ? `${ownerMention} ` : ''}Task "${beforeTask.title}" (\`${beforeTask.id}\`) was **${action === 'approve' ? 'APPROVED' : 'REQUESTED CHANGES'}** by @${member.handle}.`,
@@ -2929,6 +3650,7 @@ export class TeamBuddyEngine {
                       : beforeTask.ownerMemberId === HUMAN_ACTOR_ID
                         ? [HUMAN_ACTOR_ID]
                         : [],
+                    taskId: beforeTask.id,
                     ...(member.activeRunId ? { runId: member.activeRunId } : {}),
                   },
                 })
@@ -2960,6 +3682,7 @@ export class TeamBuddyEngine {
                       hopCheck.currentHops,
                       hopCheck.maxHops,
                       noticeId,
+                      hopCheck.reason,
                     )
                   }
                 }
@@ -2989,6 +3712,9 @@ export class TeamBuddyEngine {
               })
               void this.schedulePendingDeliveries(team.id)
             }
+            if (receipt.committed && action === 'approve') {
+              await this.unlockReadyDependentTasks(team, taskId, member.id)
+            }
             return okResult({
               task: this.store.getTask(taskId),
               committed: receipt.committed,
@@ -3017,6 +3743,15 @@ export class TeamBuddyEngine {
             }),
           )
           this.emitChange(team.id, ['tasks'])
+          if (
+            receipt.committed &&
+            ((args.status && String(args.status) !== beforeTask.status) ||
+              (artifacts && artifacts.length > 0) ||
+              Boolean(args.commitSha) ||
+              Boolean(evidencePatch))
+          ) {
+            this.recordTeamProgress(team.id)
+          }
           if (receipt.committed && String(args.status ?? '') === 'done' && beforeTask.status !== 'done') {
             const updatedTask = this.store.getTask(taskId)
             await this.recordTeamSummary(team, {
@@ -3031,6 +3766,7 @@ export class TeamBuddyEngine {
               branch: args.branch ? String(args.branch) : updatedTask?.branch ?? beforeTask.branch,
               commitSha: args.commitSha ? String(args.commitSha) : updatedTask?.commitSha ?? beforeTask.commitSha,
             })
+            await this.unlockReadyDependentTasks(team, taskId, member.id)
           }
           return okResult({ task: this.store.getTask(taskId), committed: receipt.committed })
         }
@@ -3084,11 +3820,30 @@ export class TeamBuddyEngine {
           const threadId = task?.threadId ?? (args.threadId ? String(args.threadId) : this.store.getMainThread(team.id)?.id)
           if (!threadId) return errResult('thread/not-found', 'No target thread for handoff')
 
-          const branch = args.branch ? String(args.branch) : gitState.branch ?? member.worktree?.branch
-          const commitSha = args.commitSha ? String(args.commitSha) : gitState.commitSha
+          const branch = args.branch
+            ? String(args.branch).trim() || undefined
+            : gitState.isGitRepo
+              ? gitState.branch
+              : undefined
+          const commitSha = args.commitSha
+            ? String(args.commitSha).trim() || undefined
+            : gitState.isGitRepo
+              ? gitState.commitSha
+              : undefined
           const targetLabel = toHuman ? HUMAN_ACTOR_ID : target!.handle
           const messageId = `msg-${randomUUID()}`
-          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, !toHuman && target ? 1 : 0)
+          const handoffHasProgress =
+            createReviewTask ||
+            toHuman ||
+            transferOwnership ||
+            artifacts.length > 0 ||
+            Boolean(commitSha) ||
+            Boolean(evidencePatch)
+          const hopCheck = this.tryConsumeAutoHandoffHop(team.id, !toHuman && target ? [target.id] : [], {
+            senderId: member.id,
+            senderRunId: member.activeRunId,
+            hadProgress: handoffHasProgress,
+          })
 
           let createdReviewTaskId: string | undefined
           let createdHumanTaskId: string | undefined
@@ -3264,6 +4019,7 @@ export class TeamBuddyEngine {
                 author: member.id,
                 body,
                 mentions: [targetLabel.toLowerCase()],
+                ...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
                 ...(member.activeRunId ? { runId: member.activeRunId } : {}),
               },
             })
@@ -3296,7 +4052,15 @@ export class TeamBuddyEngine {
                   },
                 })
               } else {
-                this.commitHopGuardrailAlert(team.id, threadId, member.handle, hopCheck.currentHops, hopCheck.maxHops, messageId)
+                this.commitHopGuardrailAlert(
+                  team.id,
+                  threadId,
+                  member.handle,
+                  hopCheck.currentHops,
+                  hopCheck.maxHops,
+                  messageId,
+                  hopCheck.reason,
+                )
               }
             }
             return r
@@ -3612,7 +4376,7 @@ export class TeamBuddyEngine {
 
           const isGit = await this.worktrees.isGitRepo(worktreePath)
           const commitSha = isGit ? await this.worktrees.resolveHeadCommitSha(worktreePath) : undefined
-          const branch = isGit ? await this.worktrees.resolveHeadBranch(worktreePath) : member.worktree?.branch
+          const branch = isGit ? await this.worktrees.resolveHeadBranch(worktreePath) : undefined
           const diffTarget = commitSha ?? task.sourceCommitSha ?? task.commitSha ?? 'HEAD'
           const diffBase =
             member.worktree?.base && member.worktree.base !== branch ? member.worktree.base : undefined
@@ -3646,6 +4410,9 @@ export class TeamBuddyEngine {
             }),
           )
           this.emitChange(team.id, ['tasks'])
+          if (receipt.committed) {
+            this.recordTeamProgress(team.id)
+          }
 
           const payload = {
             task: this.store.getTask(task.id),
@@ -3695,6 +4462,48 @@ export class TeamBuddyEngine {
           this.blackboardPostIdempotency.set(dedupKey, payload)
           return okResult({ ...payload, committed: true })
         }
+        case 'tb_file_lock': {
+          const targetPath = String(args.path ?? '').trim()
+          if (!targetPath) return errResult('tool/invalid-args', 'path is required')
+          if (this.isMemberInIsolatedWorktree(team, member)) {
+            return okResult({
+              acquired: true,
+              isolatedWorktree: true,
+              path: targetPath,
+              note: 'Member runs in an isolated Git worktree; no cross-member file lock is required.',
+            })
+          }
+          const dirRoot = member.worktree?.path ?? team.workspacePath
+          const res = await this.fileLeases.acquire({
+            dirRoot,
+            relPath: targetPath,
+            teamId: team.id,
+            memberId: member.id,
+            handle: member.handle,
+            ...(member.activeRunId ? { runId: member.activeRunId } : {}),
+            ...(typeof args.reason === 'string' && args.reason.trim() ? { reason: args.reason.trim() } : {}),
+            ...(typeof args.ttlMs === 'number' && Number.isFinite(args.ttlMs) ? { ttlMs: args.ttlMs } : {}),
+            ...(typeof args.waitMs === 'number' && Number.isFinite(args.waitMs) ? { waitMs: args.waitMs } : {}),
+          })
+          if (res.acquired && member.activeRunId) {
+            this.conflictTracker.recordFileLock(member.activeRunId, res.path)
+          }
+          return okResult(res)
+        }
+        case 'tb_file_unlock': {
+          const targetPath = String(args.path ?? '').trim()
+          if (!targetPath) return errResult('tool/invalid-args', 'path is required')
+          if (this.isMemberInIsolatedWorktree(team, member)) {
+            return okResult({ released: true, isolatedWorktree: true, path: targetPath })
+          }
+          const dirRoot = member.worktree?.path ?? team.workspacePath
+          const res = this.fileLeases.release({
+            dirRoot,
+            relPath: targetPath,
+            memberId: member.id,
+          })
+          return okResult(res)
+        }
         default:
           return errResult('tool/unknown', `Unknown Team Buddy tool: "${toolName}"`)
       }
@@ -3731,6 +4540,12 @@ export class TeamBuddyEngine {
       }
     }
     return [...recipients]
+  }
+
+  private isMemberInIsolatedWorktree(team: Team, member: Member): boolean {
+    if (!member.worktree) return false
+    if (member.worktree.mode === 'shared') return false
+    return normalizeDirLockKey(member.worktree.path) !== normalizeDirLockKey(team.workspacePath)
   }
 
   private acquireDirLock(dirKey: string, memberId: string, mode: 'read' | 'write'): void {
@@ -3804,9 +4619,15 @@ export class TeamBuddyEngine {
     const settings = this.store.getSettings(teamId)
     if (settings.emergencyStopped) return
 
+    const pausedTaskIds = new Set(
+      this.store
+        .listTasks(teamId)
+        .filter(t => t.status === 'paused')
+        .map(t => t.id),
+    )
     const pending = this.store
       .listPendingDeliveries(teamId)
-      .filter(d => !this.deferredDeliveries.has(d.id))
+      .filter(d => !this.deferredDeliveries.has(d.id) && (!d.taskId || !pausedTaskIds.has(d.taskId)))
     if (pending.length === 0) {
       let cleared = false
       for (const m of this.store.listMembers(teamId)) {
@@ -3867,32 +4688,41 @@ export class TeamBuddyEngine {
       candidates.push({ memberId, member, batch: headBatch, dirKey, accessMode })
     }
 
+    const useSerializedSharedDirLock = (settings.sharedDirLockMode ?? 'parallel') === 'serialized'
+
     // Fair per-physical-directory Read-Write Lock:
-    // - Independent git worktrees have distinct dirKeys -> run in full parallel.
-    // - Non-git / shared directories share the same dirKey -> single writer exclusive, multiple readers concurrent,
-    //   and queued writers block later readers on the same dirKey to prevent writer starvation.
+    // - Independent git worktrees have distinct dirKeys -> always run in full parallel, zero locking overhead.
+    // - Shared/non-git directories:
+    //   - `parallel` (default): run concurrently up to `maxConcurrentRuns` with cooperative `tb_file_lock` leases
+    //     and automatic concurrent-write conflict detection + pre-overwrite backup.
+    //   - `serialized`: single writer exclusive, multiple readers concurrent, queued writers prevent starvation.
     const queuedWriterDirs = new Set<string>()
     let waitHintsChanged = false
 
     for (const cand of candidates) {
       if (availableSlots <= 0) break
 
-      const lock = this.dirLocks.get(cand.dirKey)
-      const canAcquire =
-        cand.accessMode === 'write'
-          ? !lock || (!lock.writerMemberId && lock.readerMemberIds.size === 0)
-          : (!lock || !lock.writerMemberId) && !queuedWriterDirs.has(cand.dirKey)
+      const isolatedWorktree = this.isMemberInIsolatedWorktree(team, cand.member)
+      const enforceDirLock = !isolatedWorktree && useSerializedSharedDirLock
 
-      if (!canAcquire) {
-        if (cand.accessMode === 'write') {
-          queuedWriterDirs.add(cand.dirKey)
+      if (enforceDirLock) {
+        const lock = this.dirLocks.get(cand.dirKey)
+        const canAcquire =
+          cand.accessMode === 'write'
+            ? !lock || (!lock.writerMemberId && lock.readerMemberIds.size === 0)
+            : (!lock || !lock.writerMemberId) && !queuedWriterDirs.has(cand.dirKey)
+
+        if (!canAcquire) {
+          if (cand.accessMode === 'write') {
+            queuedWriterDirs.add(cand.dirKey)
+          }
+          const holders = this.formatDirLockHolders(cand.dirKey) || 'writer'
+          if (this.memberWaitingDirLockBy.get(cand.memberId) !== holders) {
+            this.memberWaitingDirLockBy.set(cand.memberId, holders)
+            waitHintsChanged = true
+          }
+          continue
         }
-        const holders = this.formatDirLockHolders(cand.dirKey) || 'writer'
-        if (this.memberWaitingDirLockBy.get(cand.memberId) !== holders) {
-          this.memberWaitingDirLockBy.set(cand.memberId, holders)
-          waitHintsChanged = true
-        }
-        continue
       }
 
       if (this.memberWaitingDirLockBy.delete(cand.memberId)) {
@@ -3901,7 +4731,9 @@ export class TeamBuddyEngine {
 
       availableSlots--
       this.memberRunLocks.add(cand.memberId)
-      this.acquireDirLock(cand.dirKey, cand.memberId, cand.accessMode)
+      if (enforceDirLock) {
+        this.acquireDirLock(cand.dirKey, cand.memberId, cand.accessMode)
+      }
 
       const batchPromise = this.executeMemberBatch(teamId, cand.memberId, cand.batch, opts.triggerByHuman === true)
         .catch(() => undefined)
@@ -3997,10 +4829,23 @@ export class TeamBuddyEngine {
     const runId = `run-${randomUUID()}`
     const threadIds = [...new Set(batch.flatMap(b => b.threadIds))]
     const messageIds = [...new Set(batch.flatMap(b => b.messageIds))]
+    const isIsolatedWorktree = this.isMemberInIsolatedWorktree(team, member)
+    const trackSharedConflict = !isIsolatedWorktree && (settings.sharedDirLockMode ?? 'parallel') === 'parallel'
+    const sharedDirPath = member.worktree?.path ?? team.workspacePath
+    const sharedDirKey = normalizeDirLockKey(sharedDirPath)
 
     try {
       const active = await this.ensureActiveSession(team, member, role, adapter)
       this.clearIdleTimer(active)
+      if (trackSharedConflict) {
+        await this.conflictTracker.beginRun({
+          dirKey: sharedDirKey,
+          dirPath: sharedDirPath,
+          memberId,
+          handle: member.handle,
+          runId,
+        })
+      }
 
       await this.enqueueWrite(() => {
         this.store.commitOp({
@@ -4135,6 +4980,46 @@ export class TeamBuddyEngine {
       await this.disposeMemberSession(memberId)
       this.emitChange(teamId, ['runs', 'members'])
     } finally {
+      this.fileLeases.releaseAllForMember(memberId, runId)
+      if (trackSharedConflict) {
+        try {
+          const conflicts = await this.conflictTracker.endRun({
+            dirKey: sharedDirKey,
+            dirPath: sharedDirPath,
+            memberId,
+            handle: member.handle,
+            runId,
+          })
+          if (conflicts.length > 0 && !this.disposed) {
+            const mainThreadId = this.store.getMainThread(teamId)?.id
+            if (mainThreadId) {
+              const lines = conflicts.map(c =>
+                c.backupRelPath
+                  ? `- \`${c.relPath}\`: concurrently edited by @${c.previousMemberHandle} and @${c.currentMemberHandle} (previous version preserved at \`${c.backupRelPath}\`)`
+                  : `- \`${c.relPath}\`: concurrently edited by @${c.previousMemberHandle} and @${c.currentMemberHandle}`,
+              )
+              await this.enqueueWrite(() => {
+                this.store.commitOp({
+                  teamId,
+                  actor: 'system',
+                  idempotencyKey: `shared-conflict:${runId}`,
+                  opType: 'message/posted',
+                  payload: {
+                    messageId: `msg-${randomUUID()}`,
+                    threadId: mainThreadId,
+                    author: 'system',
+                    body: `Shared-directory concurrent write conflict detected:\n${lines.join('\n')}\nTip: Use \`tb_file_lock\` before editing shared master files so teammates do not overwrite each other.`,
+                    mentions: [],
+                  },
+                })
+              })
+              this.emitChange(teamId, ['messages', 'threads'])
+            }
+          }
+        } catch {
+          // non-fatal conflict tracking
+        }
+      }
       this.activeRunClaimedDeliveries.delete(memberId)
       const released = this.releaseDeferredDeliveries({ teamId, senderRunId: runId })
       if (released > 0 && !this.disposed) {
@@ -4225,6 +5110,8 @@ export class TeamBuddyEngine {
     }
 
     const worktreePath = activeMember.worktree?.path ?? team.workspacePath
+    const isIsolatedWorktree = this.isMemberInIsolatedWorktree(team, activeMember)
+    const allowedTbTools = isIsolatedWorktree ? [...TB_TOOL_NAMES] : [...TB_ALL_TOOL_NAMES]
     const stableInstructions = buildStableInstructions(role, activeMember, team)
     const resolvedMcp = resolveMcpSecrets(role.mcp, this.resolveSecret)
     const roleWithSecrets: LoadedRolePack = { ...role, mcp: resolvedMcp }
@@ -4240,14 +5127,14 @@ export class TeamBuddyEngine {
         teamId: team.id,
         memberId: activeMember.id,
         runtimeSessionId,
-        allowedTools: [...TB_TOOL_NAMES],
+        allowedTools: allowedTbTools,
       })
       bridge = {
         endpoint,
         token: issuedToken,
         memberId: activeMember.id,
         bridgeScriptPath: this.bridgeScriptPath,
-        allowedTools: [...TB_TOOL_NAMES],
+        allowedTools: allowedTbTools,
       }
     }
 
@@ -4259,6 +5146,7 @@ export class TeamBuddyEngine {
       memberRootDir,
       runtimeDir: join(memberRootDir, 'runtime'),
       stableInstructions,
+      allowedTbTools,
       ...(bridge ? { bridge } : {}),
       resolveSecret: this.resolveSecret,
     })
@@ -4355,6 +5243,12 @@ export class TeamBuddyEngine {
         inputTokens += ev.inputTokens ?? 0
         outputTokens += ev.outputTokens ?? 0
       } else if (ev.type === 'tool.call') {
+        this.conflictTracker.recordToolCall(runId, {
+          callId: ev.id,
+          name: ev.name,
+          inputDigest: ev.inputDigest,
+          summary: ev.summary,
+        })
         this.store.appendRunEvent({
           runId,
           teamId,
@@ -4363,6 +5257,11 @@ export class TeamBuddyEngine {
           payload: { id: ev.id, name: ev.name, inputDigest: ev.inputDigest, summary: ev.summary },
         })
       } else if (ev.type === 'tool.result') {
+        this.conflictTracker.recordToolResult(runId, {
+          callId: ev.id,
+          ok: ev.ok,
+          summary: ev.summary,
+        })
         this.store.appendRunEvent({
           runId,
           teamId,
@@ -4398,6 +5297,31 @@ export class TeamBuddyEngine {
           payload: { approvalId: ev.request.id, action: ev.request.action, summary: ev.request.summary },
         })
         this.emitChange(teamId, ['approvals', 'members'])
+      } else if (ev.type === 'permission.resolved') {
+        const current = this.store.listApprovals(teamId).find(a => a.id === ev.approvalId)
+        if (current && current.state === 'pending') {
+          await this.enqueueWrite(() => {
+            this.store.commitOp({
+              teamId,
+              actor: 'system',
+              idempotencyKey: `approval-resolved:${ev.approvalId}:${ev.state}`,
+              opType: 'approval/decided',
+              payload: {
+                approvalId: ev.approvalId,
+                state: ev.state,
+                decidedBy: 'system',
+              },
+            })
+          })
+          this.store.appendRunEvent({
+            runId,
+            teamId,
+            memberId,
+            kind: 'permission',
+            payload: { approvalId: ev.approvalId, state: ev.state, ...(ev.reason ? { reason: ev.reason } : {}) },
+          })
+          this.emitChange(teamId, ['approvals', 'members'])
+        }
       } else if (ev.type === 'message.final') {
         finalOutput = ev.text
         this.store.appendRunEvent({
@@ -4857,6 +5781,17 @@ export class TeamBuddyEngine {
     const workflowSection = formatWorkflowPromptSection(settings, workflowContent)
     const teammates = await this.buildTeammateRoster(team, { excludeMemberId: member.id })
     const authorNames = this.buildAuthorNameMap(team.id)
+    let sharedFileLockHint: string | undefined
+    if (!this.isMemberInIsolatedWorktree(team, member) && (settings.sharedDirLockMode ?? 'parallel') === 'parallel') {
+      const activeLeases = this.fileLeases.listActiveLeases(member.worktree?.path ?? team.workspacePath)
+      const leaseLines = activeLeases.map(
+        l => `- \`${l.relPath}\` held by @${l.handle}${l.reason ? ` (${l.reason})` : ''} until ${l.expiresAt}`,
+      )
+      sharedFileLockHint = [
+        'You share this physical directory with teammates running in parallel. Write member-specific review/research notes to distinct files freely; before modifying any shared master file (e.g. a shared Excel workbook or master spec), acquire a short lease via `tb_file_lock({ path, waitMs })` and release it via `tb_file_unlock({ path })` when done (also auto-released when your run ends).',
+        ...(leaseLines.length > 0 ? ['Currently locked files:', ...leaseLines] : []),
+      ].join('\n')
+    }
     return buildDynamicDeliveryPrompt({
       team,
       member,
@@ -4867,6 +5802,7 @@ export class TeamBuddyEngine {
       ...(handoverSection ? { handoverSection } : {}),
       ...(blackboardSection ? { blackboardSection } : {}),
       ...(queuedNextSection ? { queuedNextSection } : {}),
+      ...(sharedFileLockHint ? { sharedFileLockHint } : {}),
       teammates,
       unreadMessages,
       activeTasks,

@@ -150,6 +150,7 @@ CREATE TABLE IF NOT EXISTS messages (
   mentions_json TEXT NOT NULL,
   reply_to TEXT,
   run_id TEXT,
+  task_id TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_team_thread ON messages(team_id, thread_id, created_at);
@@ -334,6 +335,10 @@ export class TeamBuddyStore {
     }
     if (!memberCols.some(c => c.name === 'dm_thread_id')) {
       this.db.exec('ALTER TABLE members ADD COLUMN dm_thread_id TEXT')
+    }
+    const messageCols = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+    if (!messageCols.some(c => c.name === 'task_id')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN task_id TEXT')
     }
     const taskCols = this.db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>
     const taskColNames = new Set(taskCols.map(c => c.name))
@@ -598,6 +603,17 @@ export class TeamBuddyStore {
           if (!allowed.includes(String(p.status))) {
             throw new TeamBuddyError('task/invalid-transition', `Illegal task transition: ${existing.status} -> ${String(p.status)}`)
           }
+        }
+        break
+      }
+      case 'task/deleted': {
+        const taskId = String(p.taskId ?? '')
+        const existing = this.db
+          .prepare('SELECT status FROM tasks WHERE id = ?')
+          .get(taskId) as { status: string } | undefined
+        if (!existing) throw new TeamBuddyError('task/not-found', `Task "${taskId}" does not exist`)
+        if (existing.status !== 'paused') {
+          throw new TeamBuddyError('task/must-be-paused', 'Only paused tasks can be removed; pause the task first')
         }
         break
       }
@@ -872,7 +888,7 @@ export class TeamBuddyStore {
         const threadId = String(p.threadId)
         this.db
           .prepare(
-            'INSERT INTO messages(id, team_id, thread_id, author, body, mentions_json, reply_to, run_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO messages(id, team_id, thread_id, author, body, mentions_json, reply_to, run_id, task_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .run(
             messageId,
@@ -883,6 +899,7 @@ export class TeamBuddyStore {
             JSON.stringify(p.mentions ?? []),
             p.replyTo ? String(p.replyTo) : null,
             p.runId ? String(p.runId) : null,
+            p.taskId ? String(p.taskId) : null,
             op.at,
           )
         this.db.prepare('UPDATE threads SET updated_at = ? WHERE id = ?').run(op.at, threadId)
@@ -988,6 +1005,13 @@ export class TeamBuddyStore {
         if (p.verificationEvidence !== undefined) {
           this.mergeTaskVerificationEvidence(taskId, p.verificationEvidence as VerificationEvidence | null, op.at)
         }
+        break
+      }
+      case 'task/deleted': {
+        const taskId = String(p.taskId)
+        this.db.prepare("DELETE FROM deliveries WHERE task_id = ? AND state = 'pending'").run(taskId)
+        this.db.prepare("DELETE FROM threads WHERE task_id = ? AND kind = 'task'").run(taskId)
+        this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId)
         break
       }
       case 'task/submitted': {
@@ -1636,6 +1660,7 @@ export class TeamBuddyStore {
       mentions: JSON.parse(String(r.mentions_json)) as string[],
       ...(r.reply_to ? { replyTo: String(r.reply_to) } : {}),
       ...(r.run_id ? { runId: String(r.run_id) } : {}),
+      ...(r.task_id ? { taskId: String(r.task_id) } : {}),
       createdAt: String(r.created_at),
     }))
   }
@@ -1659,6 +1684,7 @@ export class TeamBuddyStore {
       mentions: JSON.parse(String(r.mentions_json)) as string[],
       ...(r.reply_to ? { replyTo: String(r.reply_to) } : {}),
       ...(r.run_id ? { runId: String(r.run_id) } : {}),
+      ...(r.task_id ? { taskId: String(r.task_id) } : {}),
       createdAt: String(r.created_at),
     }))
   }

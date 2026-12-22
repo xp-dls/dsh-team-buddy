@@ -259,6 +259,10 @@ export function planMemberDeliveryBuckets(input: PlanMemberQueueInput): MemberQu
       const handle = input.authorNames.get(msg.author) ?? msg.author
       entry.fromHandles.add(handle)
     }
+    if (item.delMessages.length === 0 && item.delivery.sourceActor) {
+      const handle = input.authorNames.get(item.delivery.sourceActor) ?? item.delivery.sourceActor
+      entry.fromHandles.add(handle)
+    }
   }
 
   const usedQueueIds = new Set<string>()

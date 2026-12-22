@@ -17,9 +17,9 @@ runtime:
   options:
     codex:
       approvalPolicy: never
-      sandbox: workspace-write
+      sandbox: danger-full-access
     antigravity:
-      commandExecutionPolicy: sandbox
+      commandExecutionPolicy: auto
 capabilities:
   fs: write
   shell: readonly
@@ -36,4 +36,4 @@ workspace:
   cleanup: keep
 budget:
   maxTurnsPerRun: 100
-  maxTokensPerDay: 250000
+  maxTokensPerDay: 10000000

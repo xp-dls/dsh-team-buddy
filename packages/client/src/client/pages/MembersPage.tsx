@@ -502,7 +502,14 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                     {m.roleId} ({formatScope(t, m.roleScope)})
                   </span>
                   <span className={styles.badge}>{formatRuntime(t, m.runtime)}</span>
-                  <span className={styles.badge}>{formatMemberState(t, m.state)}</span>
+                  <span
+                    className={`${styles.badge} ${
+                      m.state === 'paused' || m.state === 'error' ? styles.badgeWarn : ''
+                    }`}
+                    title={m.lastError ? `${formatMemberState(t, m.state)}: ${m.lastError}` : undefined}
+                  >
+                    {formatMemberState(t, m.state)}
+                  </span>
                   {(m.pendingQueueCount ?? 0) > 0 && (
                     <span className={`${styles.badge} ${styles.badgeWarn}`}>
                       {t('membersPendingQueue', { count: m.pendingQueueCount ?? 0 })}
@@ -524,6 +531,17 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                   </span>
                 </div>
               </div>
+              {(m.state === 'paused' || m.state === 'error') && m.lastError && (
+                <div
+                  style={{
+                    marginTop: 6,
+                    fontSize: 12,
+                    color: 'var(--dsw-alias-state-warning-primary, #9a6700)',
+                  }}
+                >
+                  {t('memberDmPausedReason', { reason: m.lastError })}
+                </div>
+              )}
               <div className={styles.row} style={{ marginTop: 8 }}>
                 {m.runtime === 'dsh' && m.binding?.sessionId && api.openNativeSession && (
                   <button
@@ -555,7 +573,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                 {(m.state === 'paused' || m.state === 'error') && (
                   <button
                     type="button"
-                    className={styles.btn}
+                    className={`${styles.btn} ${styles.btnPrimary}`}
                     disabled={busy}
                     onClick={e => {
                       e.stopPropagation()
@@ -565,6 +583,33 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                     }}
                   >
                     {t('membersResume')}
+                  </button>
+                )}
+                {(m.pendingQueueCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    onClick={e => {
+                      e.stopPropagation()
+                      setSelectedId(m.id)
+                    }}
+                  >
+                    {t('membersViewQueueBtn', { count: m.pendingQueueCount ?? 0 })}
+                  </button>
+                )}
+                {(m.pendingQueueCount ?? 0) > 0 && api.clearMemberQueue && (
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    disabled={busy}
+                    onClick={e => {
+                      e.stopPropagation()
+                      void runAction(async () => {
+                        await api.clearMemberQueue!({ teamId: snapshot.team.id, memberId: m.id })
+                      })
+                    }}
+                  >
+                    {t('membersClearQueueBtn', { count: m.pendingQueueCount ?? 0 })}
                   </button>
                 )}
                 <button
@@ -648,7 +693,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
               {t('membersDetailWorktree', { path: selected.worktree?.path ?? t('na') })}
             </div>
             <div className={styles.muted}>
-              {t('membersDetailBranch', { branch: selected.worktree?.branch ?? t('na') })}
+              {t('membersDetailBranch', { branch: selected.worktree?.branch || t('na') })}
             </div>
             <div className={styles.muted}>
               {t('membersDetailTodayTokens', { tokens: selected.todayTokens })}
@@ -660,6 +705,62 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
               <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)' }}>
                 {t('membersDetailError', { message: selected.lastError })}
               </p>
+            )}
+            {(selected.pendingQueueCount ?? 0) > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <h5 style={{ margin: '0 0 6px' }}>
+                  {t('membersPendingBucketsHeading', { count: selected.pendingQueueCount ?? 0 })}
+                </h5>
+                {selected.waitingDirLockBy && (
+                  <div style={{ marginBottom: 6 }}>
+                    <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                      {t('membersWaitingDirLock', { holders: selected.waitingDirLockBy })}
+                    </span>
+                  </div>
+                )}
+                {(selected.pendingBuckets ?? []).length === 0 ? (
+                  <div className={styles.muted}>{t('queueModalEmpty')}</div>
+                ) : (
+                  (selected.pendingBuckets ?? []).map(bucket => {
+                    const linkedTask = bucket.taskId
+                      ? snapshot.tasks.find(tk => tk.id === bucket.taskId)
+                      : undefined
+                    return (
+                      <div key={bucket.queueId} className={styles.tbQueueBucketCard}>
+                        <div className={styles.row} style={{ justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                          <div className={styles.row} style={{ gap: 6 }}>
+                            <span
+                              className={`${styles.badge} ${
+                                bucket.priority === 0
+                                  ? styles.tbQueueP0
+                                  : bucket.priority === 1
+                                    ? styles.tbQueueP1
+                                    : styles.tbQueueP2
+                              }`}
+                            >
+                              {bucket.priorityLabel}
+                            </span>
+                            <span className={styles.muted}>
+                              {t('queueBucketFrom', { from: bucket.fromHandles.map(h => `@${h}`).join(', ') })}
+                            </span>
+                          </div>
+                          <span className={styles.badge}>
+                            {t('queueBucketMsgs', { count: bucket.messageCount })}
+                          </span>
+                        </div>
+                        {bucket.taskId && (
+                          <div className={`${styles.muted} ${styles.mono}`} style={{ marginTop: 3, fontSize: 11 }}>
+                            {t('queueBucketTask', {
+                              taskId: linkedTask ? `${linkedTask.title} (${bucket.taskId.slice(0, 12)})` : bucket.taskId,
+                            })}
+                          </div>
+                        )}
+                        <div className={styles.tbQueueBucketPreview}>{bucket.preview}</div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
             )}
             <h5 style={{ margin: '12px 0 6px' }}>{t('membersRecentRunsHeading', { count: memberRuns.length })}</h5>
             {memberRuns.slice(0, 6).map(r => (

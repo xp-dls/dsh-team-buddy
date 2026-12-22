@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { RuntimeKind, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { RuntimeKind, SharedDirLockMode, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { TeamBuddyClientApi } from '../types.js'
 import { formatRuntime, useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
@@ -24,6 +24,9 @@ export function SettingsPage({
   const [defaultRuntime, setDefaultRuntime] = useState<RuntimeKind>(snapshot.settings.defaultRuntime)
   const [idleMinutes, setIdleMinutes] = useState(Math.round(snapshot.settings.idleDisposeMs / 60000))
   const [worktreeRoot, setWorktreeRoot] = useState(snapshot.settings.worktreeRoot)
+  const [sharedDirLockMode, setSharedDirLockMode] = useState<SharedDirLockMode>(
+    snapshot.settings.sharedDirLockMode ?? 'parallel',
+  )
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [probing, setProbing] = useState(false)
 
@@ -34,12 +37,14 @@ export function SettingsPage({
         defaultRuntime: snapshot.settings.defaultRuntime,
         idleDisposeMs: snapshot.settings.idleDisposeMs,
         worktreeRoot: snapshot.settings.worktreeRoot,
+        sharedDirLockMode: snapshot.settings.sharedDirLockMode ?? 'parallel',
       }),
     [
       snapshot.settings.maxConcurrentRuns,
       snapshot.settings.defaultRuntime,
       snapshot.settings.idleDisposeMs,
       snapshot.settings.worktreeRoot,
+      snapshot.settings.sharedDirLockMode,
     ],
   )
   const lastSyncedRef = useRef<{ readonly teamId: string; readonly key: string }>({
@@ -58,6 +63,7 @@ export function SettingsPage({
     setDefaultRuntime(snapshot.settings.defaultRuntime)
     setIdleMinutes(Math.round(snapshot.settings.idleDisposeMs / 60000))
     setWorktreeRoot(snapshot.settings.worktreeRoot)
+    setSharedDirLockMode(snapshot.settings.sharedDirLockMode ?? 'parallel')
     if (teamChanged) {
       setSavedMsg(null)
     }
@@ -70,6 +76,7 @@ export function SettingsPage({
       defaultRuntime,
       idleDisposeMs: Math.max(1, idleMinutes) * 60_000,
       worktreeRoot: worktreeRoot.trim(),
+      sharedDirLockMode,
     })
     setSavedMsg(t('settingsSavedMsg'))
     await onRefresh(snapshot.team.id)
@@ -160,6 +167,23 @@ export function SettingsPage({
                 onChange={e => setWorktreeRoot(e.target.value)}
                 placeholder={t('settingsWorktreeRootPlaceholder')}
               />
+            </div>
+            <div style={{ marginBottom: 10 }}>
+              <label htmlFor="tb-settings-shared-dir-mode" className={styles.muted}>
+                {t('settingsSharedDirLockMode')}
+              </label>
+              <select
+                id="tb-settings-shared-dir-mode"
+                className={styles.select}
+                value={sharedDirLockMode}
+                onChange={e => setSharedDirLockMode(e.target.value as SharedDirLockMode)}
+              >
+                <option value="parallel">{t('settingsSharedDirLockParallel')}</option>
+                <option value="serialized">{t('settingsSharedDirLockSerialized')}</option>
+              </select>
+              <div className={styles.muted} style={{ fontSize: 11.5, marginTop: 4 }}>
+                {t('settingsSharedDirLockHint')}
+              </div>
             </div>
             <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>
               {t('settingsSaveBtn')}

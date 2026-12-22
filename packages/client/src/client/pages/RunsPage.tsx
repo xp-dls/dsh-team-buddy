@@ -158,10 +158,14 @@ export function RunsPage({
                     style={{
                       padding: '4px 0',
                       borderBottom: '1px solid var(--dsw-alias-border-l2, #eaeef2)',
+                      overflowWrap: 'anywhere',
+                      wordBreak: 'break-word',
                     }}
                   >
                     <span className={styles.badge}>{ev.kind}</span>{' '}
-                    <span className={styles.mono}>{JSON.stringify(ev.payload)}</span>
+                    <span className={styles.mono} style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                      {JSON.stringify(ev.payload)}
+                    </span>
                   </div>
                 ))}
               </div>

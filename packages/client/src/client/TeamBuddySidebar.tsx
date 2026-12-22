@@ -1,10 +1,12 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { Member, Team, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { formatRuntime, formatThreadKind, useI18n } from './i18n.js'
+import { formatMemberState, formatRuntime, formatThreadKind, useI18n } from './i18n.js'
 import type { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 import { CreateMemberModal } from './CreateMemberModal.js'
 import { HarnessIcon } from './HarnessIcon.js'
+import { buildMemberColorIndexMap } from './member-colors.js'
+import { findConfirmTaskForMessage } from './pages/StreamPage.js'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi, type TeamBuddyPage } from './types.js'
 import styles from './styles.module.css'
 
@@ -63,10 +65,22 @@ function sortThreadsMainFirst(threads: readonly Thread[]): Thread[] {
   })
 }
 
+const MEMBER_TEXT_CLASSES: readonly string[] = [
+  styles.tbMemberText0 ?? '',
+  styles.tbMemberText1 ?? '',
+  styles.tbMemberText2 ?? '',
+  styles.tbMemberText3 ?? '',
+  styles.tbMemberText4 ?? '',
+  styles.tbMemberText5 ?? '',
+  styles.tbMemberText6 ?? '',
+]
+
 function resolveMemberForThread(thread: Thread, members: readonly Member[]): Member | undefined {
   if (thread.kind !== 'dm') return undefined
   const byDm = members.find(m => m.dmThreadId === thread.id)
   if (byDm) return byDm
+  // Strictly match Human <-> Member private DM threads only (never member-to-member DMs).
+  if (!thread.participants.includes(HUMAN_ACTOR_ID)) return undefined
   const byHandle = members.find(m => m.handle.toLowerCase() === thread.title.toLowerCase())
   if (byHandle) return byHandle
   return members.find(m => thread.participants.includes(m.id))
@@ -138,6 +152,19 @@ export function TeamBuddySidebar({
   } | null>(null)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
+
+  const [clearingQueueMember, setClearingQueueMember] = useState<{
+    readonly teamId: string
+    readonly member: Member
+    readonly count: number
+  } | null>(null)
+  const [clearQueueBusy, setClearQueueBusy] = useState(false)
+  const [clearQueueError, setClearQueueError] = useState<string | null>(null)
+
+  const [inspectingQueueMember, setInspectingQueueMember] = useState<{
+    readonly teamId: string
+    readonly memberId: string
+  } | null>(null)
 
   const [removingProject, setRemovingProject] = useState<Team | null>(null)
   const [removeBusy, setRemoveBusy] = useState(false)
@@ -219,6 +246,22 @@ export function TeamBuddySidebar({
       setRenameError(err instanceof Error ? err.message : String(err))
     } finally {
       setRenameBusy(false)
+    }
+  }
+
+  const confirmClearMemberQueue = async () => {
+    if (!clearingQueueMember || typeof api.clearMemberQueue !== 'function') return
+    setClearQueueBusy(true)
+    setClearQueueError(null)
+    try {
+      const { teamId, member } = clearingQueueMember
+      await api.clearMemberQueue({ teamId, memberId: member.id })
+      await dataStore.refreshTeam(teamId)
+      setClearingQueueMember(null)
+    } catch (err) {
+      setClearQueueError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setClearQueueBusy(false)
     }
   }
 
@@ -441,6 +484,65 @@ export function TeamBuddySidebar({
     </div>
   ) : null
 
+  const clearQueueModal = clearingQueueMember ? (
+    <div
+      className={styles.modalBackdrop}
+      role="presentation"
+      onMouseDown={e => {
+        if (e.target === e.currentTarget && !clearQueueBusy) setClearingQueueMember(null)
+      }}
+    >
+      <div
+        className={styles.modalDialog}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={t('clearQueueModalTitle')}
+      >
+        <div className={styles.modalHeader}>
+          <h3 style={{ margin: 0, fontSize: 16 }}>{t('clearQueueModalTitle')}</h3>
+          <button
+            type="button"
+            className={styles.tbIconBtn}
+            aria-label={t('cancel')}
+            disabled={clearQueueBusy}
+            onClick={() => setClearingQueueMember(null)}
+          >
+            ✕
+          </button>
+        </div>
+        <p style={{ margin: '0 0 12px', lineHeight: 1.55 }}>
+          {t('clearQueueModalWarning', {
+            handle: clearingQueueMember.member.handle,
+            count: clearingQueueMember.count,
+          })}
+        </p>
+        {clearQueueError && (
+          <p style={{ color: 'var(--dsw-alias-state-error-primary, #cf222e)', margin: '0 0 8px' }}>
+            {clearQueueError}
+          </p>
+        )}
+        <div className={styles.modalFooter}>
+          <button
+            type="button"
+            className={styles.btn}
+            disabled={clearQueueBusy}
+            onClick={() => setClearingQueueMember(null)}
+          >
+            {t('cancel')}
+          </button>
+          <button
+            type="button"
+            className={`${styles.btn} ${styles.btnDanger}`}
+            disabled={clearQueueBusy}
+            onClick={() => void confirmClearMemberQueue()}
+          >
+            {t('clearQueueConfirmBtn')}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
   const archiveConfirmModal = archivingMember ? (
     <div
       className={styles.modalBackdrop}
@@ -539,6 +641,122 @@ export function TeamBuddySidebar({
     </div>
   ) : null
 
+  const inspectQueueSnap = inspectingQueueMember ? data.snapshots[inspectingQueueMember.teamId] : undefined
+  const inspectQueueMemberObj = inspectingQueueMember
+    ? inspectQueueSnap?.members.find(m => m.id === inspectingQueueMember.memberId)
+    : undefined
+  const inspectQueueBuckets = inspectQueueMemberObj?.pendingBuckets ?? []
+
+  const inspectQueueModal =
+    inspectingQueueMember && inspectQueueMemberObj ? (
+      <div
+        className={styles.modalBackdrop}
+        role="presentation"
+        onClick={e => {
+          if (e.target === e.currentTarget) setInspectingQueueMember(null)
+        }}
+      >
+        <div
+          className={`${styles.modalDialog} ${styles.tbMemberModalDialog}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tb-sidebar-queue-modal-title"
+        >
+          <div className={styles.modalHeader}>
+            <h3 id="tb-sidebar-queue-modal-title" style={{ margin: 0, fontSize: 16 }}>
+              {t('queueModalTitle', { handle: inspectQueueMemberObj.handle })}
+            </h3>
+            <button
+              type="button"
+              className={styles.tbIconBtn}
+              aria-label={t('tasksCloseBtn')}
+              onClick={() => setInspectingQueueMember(null)}
+            >
+              ✕
+            </button>
+          </div>
+          {inspectQueueMemberObj.waitingDirLockBy && (
+            <div style={{ marginBottom: 10 }}>
+              <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                {t('membersWaitingDirLock', { holders: inspectQueueMemberObj.waitingDirLockBy })}
+              </span>
+            </div>
+          )}
+          <div className={styles.tbEvidenceModalBody} style={{ maxHeight: '56vh' }}>
+            {inspectQueueBuckets.length === 0 ? (
+              <p className={styles.muted}>{t('queueModalEmpty')}</p>
+            ) : (
+              inspectQueueBuckets.map(bucket => {
+                const linkedTask = bucket.taskId
+                  ? inspectQueueSnap?.tasks.find(tk => tk.id === bucket.taskId)
+                  : undefined
+                return (
+                  <div key={bucket.queueId} className={styles.tbQueueBucketCard}>
+                    <div className={styles.row} style={{ justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                      <div className={styles.row} style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <span
+                          className={`${styles.badge} ${
+                            bucket.priority === 0
+                              ? styles.tbQueueP0
+                              : bucket.priority === 1
+                                ? styles.tbQueueP1
+                                : styles.tbQueueP2
+                          }`}
+                        >
+                          {bucket.priorityLabel}
+                        </span>
+                        <span className={styles.muted}>
+                          {t('queueBucketFrom', { from: bucket.fromHandles.map(h => `@${h}`).join(', ') })}
+                        </span>
+                        <span className={styles.badge}>
+                          {t('queueBucketMsgs', { count: bucket.messageCount })}
+                        </span>
+                      </div>
+                      <span className={styles.muted} style={{ fontSize: 11 }}>
+                        {new Date(bucket.createdAt).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    {bucket.taskId && (
+                      <div className={`${styles.muted} ${styles.mono}`} style={{ marginTop: 3, fontSize: 11.5 }}>
+                        {t('queueBucketTask', {
+                          taskId: linkedTask ? `${linkedTask.title} (${bucket.taskId.slice(0, 12)})` : bucket.taskId,
+                        })}
+                      </div>
+                    )}
+                    <div className={styles.tbQueueBucketPreview}>{bucket.preview}</div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+          <div className={styles.modalFooter}>
+            {(inspectQueueMemberObj.pendingQueueCount ?? 0) > 0 && api.clearMemberQueue && (
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnDanger}`}
+                onClick={() => {
+                  const teamId = inspectingQueueMember.teamId
+                  const member = inspectQueueMemberObj
+                  setInspectingQueueMember(null)
+                  setClearQueueError(null)
+                  setClearingQueueMember({
+                    teamId,
+                    member,
+                    count: member.pendingQueueCount ?? 0,
+                  })
+                }}
+              >
+                {t('sidebarClearQueueBtn', { count: inspectQueueMemberObj.pendingQueueCount ?? 0 })}
+              </button>
+            )}
+            <button type="button" className={styles.btn} onClick={() => setInspectingQueueMember(null)}>
+              {t('tasksCloseBtn')}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null
+
   return (
     <section className={styles.tbSidebar} aria-label={t('navAriaLabel')}>
       {onLeaveTeamBuddy && (
@@ -635,11 +853,15 @@ export function TeamBuddySidebar({
               const snap = data.snapshots[team.id]
               const allThreads = snap ? sortThreadsMainFirst(snap.threads) : []
               const members = snap?.members ?? []
-              // Hide sub-conversations belonging to archived members; rebuilding the member restores it.
+              const memberColorByHandle = buildMemberColorIndexMap(members)
+              // Show Project Main Chat, active members' Human <-> Member private DMs, and explicit discussion threads.
+              // Hide legacy auto-created task threads and member-to-member DM threads (all teammate chatter belongs in Main Chat;
+              // a member's executed tasks appear inside that member's private conversation).
               const visibleThreads = allThreads.filter(th => {
+                if (th.kind === 'task') return false
                 if (th.kind !== 'dm') return true
                 const m = resolveMemberForThread(th, members)
-                return m?.state !== 'archived'
+                return m !== undefined && m.state !== 'archived'
               })
               const isProjectCollapsed = collapsedProjectIds.has(team.id)
               const projectMenuId = `project:${team.id}`
@@ -713,17 +935,36 @@ export function TeamBuddySidebar({
                             nav.activeTeamId === team.id &&
                             (nav.activeThreadId ? nav.activeThreadId === th.id : th.kind === 'main')
 
-                          const humanMentions = snap
-                            ? snap.messages.filter(m => m.threadId === th.id && m.mentions.includes(HUMAN_ACTOR_ID)).length
+                          const unhandledHumanMentions = snap
+                            ? snap.messages.filter(
+                                m =>
+                                  m.threadId === th.id &&
+                                  m.author !== HUMAN_ACTOR_ID &&
+                                  m.mentions.includes(HUMAN_ACTOR_ID) &&
+                                  !findConfirmTaskForMessage(m, snap.tasks),
+                              ).length
                             : 0
+                          const pendingHumanConfirmTasks = snap
+                            ? snap.tasks.filter(
+                                task =>
+                                  task.status === 'review' &&
+                                  (!task.reviewerMemberId || task.reviewerMemberId === HUMAN_ACTOR_ID) &&
+                                  (th.kind === 'main' || task.threadId === th.id),
+                              ).length
+                            : 0
+                          const humanAttentionCount = unhandledHumanMentions + pendingHumanConfirmTasks
 
                           const member = resolveMemberForThread(th, members)
+                          const memberToneIdx = member ? memberColorByHandle.get(member.handle.toLowerCase()) : undefined
+                          const memberTextClass =
+                            memberToneIdx !== undefined ? MEMBER_TEXT_CLASSES[memberToneIdx] : ''
                           const label = th.kind === 'main' ? t('sidebarMainChat') : th.title
                           const nonMemberIcon = th.kind === 'main' ? '#' : th.kind === 'dm' ? '@' : '💬'
                           const threadMenuId = `thread:${team.id}:${th.id}`
                           const threadMenuOpen = openMenu?.key === threadMenuId
                           const isMemberActive =
                             member?.state === 'running' || member?.state === 'waiting_approval'
+                          const isMemberPausedOrError = member?.state === 'paused' || member?.state === 'error'
                           const pendingQueueCount = member?.pendingQueueCount ?? 0
 
                           return (
@@ -745,10 +986,13 @@ export function TeamBuddySidebar({
                                       {nonMemberIcon}
                                     </span>
                                   )}
-                                  <span className={styles.tbThreadTitleText}>
+                                  <span
+                                    className={`${styles.tbThreadTitleText} ${memberTextClass}`}
+                                    {...(memberToneIdx !== undefined ? { 'data-member-color': String(memberToneIdx) } : {})}
+                                  >
                                     {label}
                                     {member && member.displayName && member.displayName !== member.handle && (
-                                      <span className={styles.muted} style={{ marginLeft: 4 }}>
+                                      <span className={styles.tbMemberDisplaySuffix}>
                                         ({member.displayName})
                                       </span>
                                     )}
@@ -759,11 +1003,11 @@ export function TeamBuddySidebar({
                                     )}
                                   </span>
                                 </span>
-                                {humanMentions > 0 && (
-                                  <span className={`${styles.badge} ${styles.badgeWarn}`}>@{humanMentions}</span>
+                                {humanAttentionCount > 0 && (
+                                  <span className={`${styles.badge} ${styles.badgeWarn}`}>@{humanAttentionCount}</span>
                                 )}
                               </button>
-                              {member && (isMemberActive || pendingQueueCount > 0) && (
+                              {member && (isMemberActive || isMemberPausedOrError || pendingQueueCount > 0) && (
                                 <div className={styles.tbThreadStatusCluster} data-member-status={member.handle}>
                                   {isMemberActive && (
                                     <span
@@ -783,15 +1027,38 @@ export function TeamBuddySidebar({
                                       }
                                     />
                                   )}
-                                  {pendingQueueCount > 0 && (
+                                  {isMemberPausedOrError && (
                                     <span
+                                      className={`${styles.tbPausedHintBadge} ${
+                                        member.state === 'error' ? styles.tbErrorHintBadge : ''
+                                      }`}
+                                      title={
+                                        member.state === 'error'
+                                          ? member.lastError
+                                            ? t('sidebarMemberErrorReasonTooltip', { reason: member.lastError })
+                                            : formatMemberState(t, member.state)
+                                          : member.lastError
+                                            ? t('sidebarMemberPausedReasonTooltip', { reason: member.lastError })
+                                            : t('sidebarMemberPausedTooltip')
+                                      }
+                                    >
+                                      {formatMemberState(t, member.state)}
+                                    </span>
+                                  )}
+                                  {pendingQueueCount > 0 && (
+                                    <button
+                                      type="button"
                                       className={styles.tbQueueCountBadge}
                                       data-queue-count={pendingQueueCount}
                                       title={t('sidebarPendingQueueTitle', { count: pendingQueueCount })}
                                       aria-label={t('sidebarPendingQueueTitle', { count: pendingQueueCount })}
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        setInspectingQueueMember({ teamId: team.id, memberId: member.id })
+                                      }}
                                     >
                                       {pendingQueueCount}
-                                    </span>
+                                    </button>
                                   )}
                                 </div>
                               )}
@@ -810,7 +1077,7 @@ export function TeamBuddySidebar({
                                       if (threadMenuOpen) {
                                         setOpenMenu(null)
                                       } else {
-                                        const anchor = computeMenuAnchor(e.currentTarget, 148)
+                                        const anchor = computeMenuAnchor(e.currentTarget, 184)
                                         setOpenMenu({
                                           key: threadMenuId,
                                           ...anchor,
@@ -942,6 +1209,41 @@ export function TeamBuddySidebar({
                     {t('membersPause')}
                   </button>
                 )}
+                {(openMenu.member.pendingQueueCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.tbDropdownItem}
+                    onClick={e => {
+                      e.stopPropagation()
+                      const { teamId, member } = openMenu
+                      setOpenMenu(null)
+                      setInspectingQueueMember({ teamId, memberId: member.id })
+                    }}
+                  >
+                    {t('sidebarViewQueueBtn', { count: openMenu.member.pendingQueueCount ?? 0 })}
+                  </button>
+                )}
+                {(openMenu.member.pendingQueueCount ?? 0) > 0 && api.clearMemberQueue && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.tbDropdownItem}
+                    onClick={e => {
+                      e.stopPropagation()
+                      const { teamId, member } = openMenu
+                      setOpenMenu(null)
+                      setClearQueueError(null)
+                      setClearingQueueMember({
+                        teamId,
+                        member,
+                        count: member.pendingQueueCount ?? 0,
+                      })
+                    }}
+                  >
+                    {t('sidebarClearQueueBtn', { count: openMenu.member.pendingQueueCount ?? 0 })}
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -993,6 +1295,12 @@ export function TeamBuddySidebar({
       {renameModal && typeof document !== 'undefined' && document.body
         ? createPortal(renameModal, document.body)
         : renameModal}
+      {inspectQueueModal && typeof document !== 'undefined' && document.body
+        ? createPortal(inspectQueueModal, document.body)
+        : inspectQueueModal}
+      {clearQueueModal && typeof document !== 'undefined' && document.body
+        ? createPortal(clearQueueModal, document.body)
+        : clearQueueModal}
       {archiveConfirmModal && typeof document !== 'undefined' && document.body
         ? createPortal(archiveConfirmModal, document.body)
         : archiveConfirmModal}

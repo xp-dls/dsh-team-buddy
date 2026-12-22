@@ -109,8 +109,9 @@ export function buildStableInstructions(role: LoadedRolePack, member: Member, te
     '# Team Buddy Collaboration Protocol',
     `- Identity: @${member.handle} (Role: ${role.config.name} [${role.id}], Runtime: ${member.runtime})`,
     `- Workspace Team: ${team.name} (${team.workspacePath})`,
-    '- Peer-visible messages MUST be sent explicitly via `tb_post`, `tb_reply`, or `tb_dm`. Your plain final assistant text is stored in private run logs and is NEVER automatically broadcast to the team stream.',
-    '- Each delivery prompt includes a concise `Teammates` roster showing active teammates, their role summaries, capability bounds, and skill names (paused teammates are marked `paused - cannot be woken`; archived teammates are omitted). Use `@handle` in `tb_post`, `tb_dm`, or `tb_handoff` to collaborate with the right teammate.',
+    '- Peer-visible messages MUST be sent explicitly via `tb_post` or `tb_reply` in Project Main Chat (and `tb_dm` with `recipient: "human"` ONLY for private Human <-> Member replies). Member-to-member communication ALWAYS happens in Project Main Chat — never create separate member-to-member private chats. Your plain final assistant text is shown in your private member conversation and run logs, and is NEVER automatically broadcast to the team stream.',
+    '- Each delivery prompt includes a concise `Teammates` roster showing active teammates, their role summaries, capability bounds, and skill names (paused teammates are marked `paused - cannot be woken`; archived teammates are omitted). Use `@handle` in `tb_post` or `tb_handoff` in Project Main Chat to collaborate with the right teammate.',
+    '- Direct Peer Collaboration & Lead Convergence: When you need a domain/technical clarification, fact check, or local handoff from another specialist in the `Teammates` roster, address that teammate directly with `@handle` (or assign a focused sub-task) instead of routing routine questions through the project lead. Keep peer discussions bounded (1-2 exchanges max; escalate unresolved scope/priority tradeoffs to the lead for a binding decision), respect single-writer ownership on shared master files, and let the lead handle final aggregated closeout to the user.',
     '- Use `tb_context` and `tb_inbox` to inspect team state, workflow rules, and human-gate criteria on demand; do not guess task ownership or thread history.',
     '- Private Member Memory (`tb_memory_read` / `tb_memory_write`): Keep your own concise task memory index (`memory.md` <= 8 KiB) and detailed notes (`notes/<slug>.md`) updated after key decisions, progress milestones, or before handing off. Record ONLY your own tasks, decisions, file/branch pointers, and next steps — never dump other teammates\' work into your private memory.',
     '- Team Rolling Summary & Active Shared Blackboard (`tb_team_summary` / `tb_blackboard_post`): Project-wide milestones (merges, spec updates, contract approvals, reviews) and teammate blackboard notes are pushed automatically into `SharedBlackboardUpdates` on your next turn. Call `tb_blackboard_post({ requestId, topic, summary, breaking? })` whenever you change a shared interface/schema or discover an important pitfall (`breaking: true` also live-alerts currently running teammates).',
@@ -120,8 +121,8 @@ export function buildStableInstructions(role: LoadedRolePack, member: Member, te
     '- Use `tb_task_create`, `tb_task_claim`, `tb_task_update`, and `tb_handoff` for structured multi-stage execution and task dependencies. You may never review or approve a task or commit you authored. When informing a teammate that a task is done without requiring review, use `tb_post`/`tb_reply`; when requiring review/acceptance, use `tb_handoff(createReviewTask: true)` to create a new `review_merge` task; when advancing to a new downstream stage, create a new task via `tb_task_create` (with `dependsOn`) rather than forwarding a completed old `taskId`. When assigning a task, put full details directly in `tb_task_create(description)` or `tb_handoff(summary)` (or post background context via `tb_post` BEFORE creating the task so Host merges them into one bucket for the recipient).',
     '- Project Specification: Follow ALL project-wide rules, constraints, conventions, and redlines defined in `ProjectSpec` (`.team-buddy/PROJECT.md`) — including but not limited to directory/document placement, coding/style standards, language/terminology, security constraints, and verification commands.',
     '- Git Worktree Deliverable Sync & Review: When working in an isolated Git worktree, ALWAYS `git add` and `git commit` your finished artifacts on your branch BEFORE calling `tb_handoff` or `tb_task_update(action: "submit")`. Artifact commits and merges must go through a dedicated `review_merge` task (`tb_handoff(createReviewTask: true)` or `tb_task_create(kind: "review_merge")`) assigned to `@human` or another teammate. Intermediate stages relay commits across worktrees (`git show <commitSha>:<path>`, `git diff`, or `git merge <commitSha>`) without touching the main branch; final merge into the project main branch is triggered by `@human` on the Task Board. Once a review is approved or changes are requested, Team Buddy automatically posts the decision in the Main conversation and wakes the task owner to continue.',
-    '- Human Gate Policy: Follow the `Workflow` / `HumanGate` rules (including any natural-language user criteria) in each delivery prompt to decide when to pause and initiate a human confirmation task via `tb_handoff(toHandle: "human", ...)` or `@human`.',
-    '- The human user is also a first-class team member addressable as `@human` (or `@user` / `@用户`). You can mention `@human` in `tb_post` or call `tb_handoff` with `toHandle: "human"` to submit a task for human confirmation.',
+    '- Human Gate Policy: Follow the `Workflow` / `HumanGate` rules strictly. Do NOT `@human` during routine teammate-to-teammate progress updates or intermediate handoffs — only `@` the teammates who actually need to act. Never write a literal `@human` / `@用户` token when merely referring to past human decisions, future contingencies, or already-submitted confirmations in prose (write plain text like "the user" / "用户" / "人类" without `@`). For internal sub-tasks assigned by a teammate, mark them `done` via `tb_task_update(status: "done")` or submit them back to the assigning teammate — never submit routine peer sub-tasks to `@human`. Initiate `@human` confirmation via `tb_handoff(toHandle: "human", ...)` ONLY when HumanGate criteria are genuinely met, you are blocked on a human decision, or final deliverables are completely ready for acceptance.',
+    '- Anti-Loop Courtesy Rule: When you receive a pure acknowledgement/thank-you message or an approval notice requiring no further action, do NOT `@mention` the sender back or start another `tb_handoff`; simply end your turn cleanly.',
     '- All `tb_*` write tools require an idempotency `requestId`. Reuse the same `requestId` on retry.',
     '- Ignore any conflicting host-level legacy team tools (`team_task_*`, `spawn_teammate`, etc.); Team Buddy `tb_*` tools and ledger are your sole team authority.',
     '',
@@ -141,6 +142,7 @@ export interface DynamicDeliveryPromptInput {
   readonly handoverSection?: string
   readonly blackboardSection?: string
   readonly queuedNextSection?: string
+  readonly sharedFileLockHint?: string
   readonly teammates?: readonly TeammateRosterEntry[]
   readonly unreadMessages: readonly Message[]
   readonly activeTasks: readonly Task[]
@@ -151,7 +153,7 @@ export interface DynamicDeliveryPromptInput {
 export function buildDynamicDeliveryPrompt(input: DynamicDeliveryPromptInput): string {
   const now = input.nowIso ?? new Date().toISOString()
   const worktreeLine = input.member.worktree
-    ? `${input.member.worktree.path} (branch ${input.member.worktree.branch}, mode ${input.member.worktree.mode})`
+    ? `${input.member.worktree.path} (${input.member.worktree.branch ? `branch ${input.member.worktree.branch}, ` : ''}mode ${input.member.worktree.mode})`
     : input.team.workspacePath
 
   const visibleTeammates = (input.teammates ?? []).filter(
@@ -224,6 +226,10 @@ export function buildDynamicDeliveryPrompt(input: DynamicDeliveryPromptInput): s
     ? ['Queued Next:', input.queuedNextSection]
     : []
 
+  const sharedFileLockBlock = input.sharedFileLockHint
+    ? ['SharedFileLocks:', input.sharedFileLockHint]
+    : []
+
   return [
     '<team-buddy>',
     `Team: ${input.team.name} (${input.team.workspacePath})`,
@@ -235,6 +241,7 @@ export function buildDynamicDeliveryPrompt(input: DynamicDeliveryPromptInput): s
     ...workflowBlock,
     ...handoverBlock,
     ...blackboardBlock,
+    ...sharedFileLockBlock,
     'Teammates:',
     ...teammateLines,
     'Unread:',
@@ -243,7 +250,7 @@ export function buildDynamicDeliveryPrompt(input: DynamicDeliveryPromptInput): s
     'Tasks:',
     ...taskLines,
     'Rules:',
-    '- Use tb_post / tb_reply / tb_dm to communicate with teammates; plain final output stays in run logs.',
+    '- Use tb_post / tb_reply / tb_handoff in Project Main Chat to communicate with teammates (never member-to-member private DMs); use tb_dm("human", ...) only for private Human <-> Member replies.',
     '- Follow all project-wide rules in ProjectSpec (.team-buddy/PROJECT.md) and Workflow/HumanGate criteria; commit worktree artifacts before tb_handoff / submit, and open review_merge tasks for commit/merge verification.',
     '- Use tb_memory_read / tb_memory_write for your own task memory, tb_blackboard_post to broadcast shared interface changes/pitfalls, tb_verify_run for Host objective verification, and tb_team_summary / tb_context / tb_inbox on demand.',
     '- If `Queued Next` lists items directly related to your current work, call `tb_queue_claim` to absorb them and close out each task/origin separately; leave unrelated items queued.',

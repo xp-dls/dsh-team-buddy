@@ -148,6 +148,7 @@ interface AgyLiveSession extends RuntimeSession {
   sessionOrigin: SessionOrigin
   activeRunId?: string
   accumulatedText: string
+  timedOutDuringTurn: boolean
   readonly startedAt: string
   lastActivityAt: string
   buffer: string
@@ -165,6 +166,24 @@ function safeAgySkillSlug(skillDir: string, skillName: string): string {
       return `skill-${createHash('sha256').update(skillDir).digest('hex').slice(0, 10)}`
     }
   }
+}
+
+function buildAgySkillInstructions(
+  stableInstructions: string,
+  roleSkills: readonly { readonly skill: { readonly name: string; readonly description?: string }; readonly materializedSkillFile: string }[],
+): string {
+  if (roleSkills.length === 0) return stableInstructions
+  const lines = [
+    stableInstructions.trim(),
+    '',
+    '# Role-Specific Skills',
+    'The following role-specific skills are installed for this member. Read their `SKILL.md` instructions when relevant:',
+    ...roleSkills.map(
+      ({ skill, materializedSkillFile }) =>
+        `- \`${skill.name}\`${skill.description ? `: ${skill.description}` : ''} (${materializedSkillFile})`,
+    ),
+  ]
+  return lines.join('\n')
 }
 
 export function renderAntigravityAgentMd(
@@ -206,6 +225,12 @@ function buildAcpMcpServers(role: LoadedRolePack, bridge?: BridgeConnectionSpec)
   const servers: Array<Record<string, unknown>> = []
 
   if (bridge) {
+    const bridgeEnv: Array<{ name: string; value: string }> = [
+      { name: 'TB_BRIDGE_TOKEN', value: bridge.token },
+    ]
+    if (process.versions.electron) {
+      bridgeEnv.push({ name: 'ELECTRON_RUN_AS_NODE', value: '1' })
+    }
     servers.push({
       name: 'team',
       command: process.execPath,
@@ -218,7 +243,7 @@ function buildAcpMcpServers(role: LoadedRolePack, bridge?: BridgeConnectionSpec)
         '--tools',
         bridge.allowedTools.join(','),
       ],
-      env: [{ name: 'TB_BRIDGE_TOKEN', value: bridge.token }],
+      env: bridgeEnv,
     })
   }
 
@@ -243,10 +268,168 @@ function buildAcpMcpServers(role: LoadedRolePack, bridge?: BridgeConnectionSpec)
   return servers
 }
 
-function isReadOnlyPermissionAllowed(req: PermissionRequest, role: LoadedRolePack): boolean {
-  if (!req.readOnly) return false
-  if (req.kind === 'network') return role.config.capabilities.network
-  return role.config.capabilities.fs !== 'none'
+const DESTRUCTIVE_SHELL_PATTERNS: readonly RegExp[] = [
+  /\brm\s+-[^\n]*[rf]/i,
+  /\brmdir\s+\/s\b/i,
+  /\bdel\s+\/[a-z]*[sq]/i,
+  /\bremove-item\b[^\n]*-(?:recurse|force)/i,
+  /\bformat\s+[a-z]:/i,
+  /\bmkfs\b/i,
+  /\bdd\s+if=/i,
+  /\bgit\s+push\b[^\n]*(?:--force|-f\b)/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[^\n]*f/i,
+  /\bshutdown\b/i,
+  /\breboot\b/i,
+  /\breg\s+delete\b/i,
+  /\b(?:curl|wget|irm|iwr)\b[^\n]*\|\s*(?:sh|bash|pwsh|powershell|iex)\b/i,
+  /\bdrop\s+(?:table|database)\b/i,
+]
+
+const READONLY_SHELL_PREFIXES: readonly RegExp[] = [
+  /^(?:ls|dir|pwd|whoami|echo|cat|type|head|tail|wc|rg|grep|findstr|which|where)\b/i,
+  /^git\s+(?:status|diff|log|show|branch|rev-parse|ls-files)\b/i,
+  /^(?:get-childitem|get-content|select-string|get-location|test-path|measure-object)\b/i,
+]
+
+const READONLY_PIPE_STAGE_PREFIXES: readonly RegExp[] = [
+  /^(?:select-object|format-table|format-list|where-object|sort-object|measure-object|out-string|select-string|group-object)\b/i,
+  /^(?:head|tail|grep|rg|findstr|wc|sort|uniq|cut|awk)\b/i,
+]
+
+const TEAM_MCP_TOOL_PATTERN = /(?:^|[\s:/._-])(?:mcp_team_|team__|team_)?tb_[a-z0-9_]+\b/i
+
+export function isDestructiveShellCommand(command: string): boolean {
+  const normalized = command.trim()
+  if (!normalized) return false
+  return DESTRUCTIVE_SHELL_PATTERNS.some(pattern => pattern.test(normalized))
+}
+
+function isReadOnlyShellCommand(command: string): boolean {
+  const normalized = command.trim()
+  if (!normalized || isDestructiveShellCommand(normalized)) return false
+  if (/[><]|>>|\|\s*(?:tee|set-content|out-file|add-content|remove-item|move-item|copy-item|rename-item|new-item|iex|invoke-expression)/i.test(normalized)) {
+    return false
+  }
+  const statements = normalized
+    .split(';')
+    .map(s => s.trim())
+    .filter(Boolean)
+  if (statements.length === 0) return false
+
+  for (const stmt of statements) {
+    const stages = stmt.split('|').map(s => s.trim()).filter(Boolean)
+    if (stages.length === 0) return false
+    if (!READONLY_SHELL_PREFIXES.some(pattern => pattern.test(stages[0]!))) {
+      return false
+    }
+    for (let i = 1; i < stages.length; i++) {
+      const stage = stages[i]!
+      if (
+        !READONLY_PIPE_STAGE_PREFIXES.some(pattern => pattern.test(stage)) &&
+        !READONLY_SHELL_PREFIXES.some(pattern => pattern.test(stage))
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function isTeamBuddyMcpToolRequest(req: PermissionRequest): boolean {
+  const detail = req.detail as { name?: unknown; toolName?: unknown; title?: unknown } | undefined
+  const candidates = [
+    typeof detail?.name === 'string' ? detail.name : '',
+    typeof detail?.toolName === 'string' ? detail.toolName : '',
+    typeof detail?.title === 'string' ? detail.title : '',
+    req.action,
+    req.summary,
+  ]
+  return candidates.some(text => text.length > 0 && TEAM_MCP_TOOL_PATTERN.test(text))
+}
+
+export function isPermissionAutoAllowedByRole(req: PermissionRequest, role: LoadedRolePack): boolean {
+  if (isTeamBuddyMcpToolRequest(req) && role.config.capabilities.mcp.includes('team')) {
+    return true
+  }
+
+  if (req.readOnly) {
+    if (req.kind === 'network') return role.config.capabilities.network
+    return role.config.capabilities.fs !== 'none'
+  }
+
+  if (req.kind === 'fs_write') {
+    return role.config.capabilities.fs === 'write'
+  }
+
+  if (req.kind === 'network') {
+    return role.config.capabilities.network
+  }
+
+  if (req.kind === 'shell_exec') {
+    if (isDestructiveShellCommand(req.action)) return false
+    if (role.config.capabilities.shell === 'full') return true
+    if (role.config.capabilities.shell === 'readonly') return isReadOnlyShellCommand(req.action)
+    return false
+  }
+
+  return false
+}
+
+export function pickAcpPermissionOptionId(
+  params: Record<string, unknown>,
+  preferred: 'allow_once' | 'allow_always' | 'reject_once',
+): string {
+  const rawOptions = Array.isArray(params.options) ? params.options : []
+  const options = rawOptions
+    .filter((o): o is Record<string, unknown> => Boolean(o) && typeof o === 'object')
+    .map(o => ({
+      id: typeof o.optionId === 'string' ? o.optionId : typeof o.id === 'string' ? o.id : '',
+      kind: typeof o.kind === 'string' ? o.kind : '',
+    }))
+    .filter(o => o.id.length > 0)
+
+  if (options.length === 0) return preferred
+
+  const exactByKind = options.find(o => o.kind === preferred)
+  if (exactByKind) return exactByKind.id
+  const exactById = options.find(o => o.id === preferred)
+  if (exactById) return exactById.id
+
+  if (preferred === 'allow_once' || preferred === 'allow_always') {
+    const altKind = preferred === 'allow_once' ? 'allow_always' : 'allow_once'
+    const fallbackAllow = options.find(o => o.kind === altKind || o.id === altKind || /^allow/i.test(o.kind || o.id))
+    if (fallbackAllow) return fallbackAllow.id
+  } else {
+    const fallbackReject = options.find(
+      o => o.kind === 'reject_always' || o.id === 'reject_always' || /^(?:reject|deny)/i.test(o.kind || o.id),
+    )
+    if (fallbackReject) return fallbackReject.id
+  }
+
+  return preferred
+}
+
+function extractAcpUsage(payload: unknown): { readonly inputTokens: number; readonly outputTokens: number } | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const rec = payload as Record<string, unknown>
+  const usageObj = (
+    rec.usage && typeof rec.usage === 'object'
+      ? rec.usage
+      : rec.tokenUsage && typeof rec.tokenUsage === 'object'
+        ? rec.tokenUsage
+        : rec
+  ) as Record<string, unknown>
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+  const inputTokens =
+    num(usageObj.inputTokens) || num(usageObj.input_tokens) || num(usageObj.promptTokens) || num(usageObj.prompt_tokens)
+  const outputTokens =
+    num(usageObj.outputTokens) ||
+    num(usageObj.output_tokens) ||
+    num(usageObj.completionTokens) ||
+    num(usageObj.completion_tokens)
+  if (inputTokens <= 0 && outputTokens <= 0) return undefined
+  return { inputTokens, outputTokens }
 }
 
 export class AntigravityRuntimeAdapter implements RuntimeAdapter {
@@ -260,7 +443,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
   constructor(options: AntigravityAdapterOptions = {}) {
     this.executable = options.executable ?? 'agy'
     this.writeIntoWorktree = options.writeIntoWorktree ?? false
-    this.approvalTimeoutMs = options.approvalTimeoutMs ?? 5 * 60 * 1000
+    this.approvalTimeoutMs = options.approvalTimeoutMs ?? 10 * 60 * 1000
     this.graceShutdownMs = options.graceShutdownMs ?? 3_000
   }
 
@@ -450,11 +633,6 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     const agyRuntimeDir = join(req.runtimeDir, 'antigravity')
     const baseRoot = this.writeIntoWorktree ? req.worktreePath : agyRuntimeDir
 
-    const agentDir = join(baseRoot, '.agents', 'agents', agentName)
-    await mkdir(agentDir, { recursive: true })
-    const agentMd = renderAntigravityAgentMd(req.role, agentName, req.stableInstructions, req.member.modelOverride)
-    await writeFile(join(agentDir, 'agent.md'), agentMd, 'utf8')
-
     const managedWorktreePaths: string[] = []
     if (this.writeIntoWorktree) {
       managedWorktreePaths.push(`.agents/agents/${agentName}/`)
@@ -463,19 +641,31 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     // Materialize role-specific and member-private skills without overwriting repo tracked `.agents/skills`.
     const skillsTargetRoot = join(baseRoot, '.agents', 'skills')
     await mkdir(skillsTargetRoot, { recursive: true })
+    const materializedSkillRefs: Array<{
+      readonly skill: { readonly name: string; readonly description?: string }
+      readonly materializedSkillFile: string
+    }> = []
     for (const skill of req.role.skills) {
       if (this.writeIntoWorktree && skill.source === 'workspace') {
         // Workspace skills already exist cleanly in the repository; never copy or overwrite them.
+        materializedSkillRefs.push({ skill, materializedSkillFile: skill.skillFile })
         continue
       }
       const slug = safeAgySkillSlug(skill.skillDir, skill.name)
       const targetName = this.writeIntoWorktree ? `tb-${safeMember}-${slug}` : slug
       const destDir = join(skillsTargetRoot, targetName)
       await cp(skill.skillDir, destDir, { recursive: true, force: true })
+      materializedSkillRefs.push({ skill, materializedSkillFile: join(destDir, 'SKILL.md') })
       if (this.writeIntoWorktree) {
         managedWorktreePaths.push(`.agents/skills/${targetName}/`)
       }
     }
+
+    const effectiveInstructions = buildAgySkillInstructions(req.stableInstructions, materializedSkillRefs)
+    const agentDir = join(baseRoot, '.agents', 'agents', agentName)
+    await mkdir(agentDir, { recursive: true })
+    const agentMd = renderAntigravityAgentMd(req.role, agentName, effectiveInstructions, req.member.modelOverride)
+    await writeFile(join(agentDir, 'agent.md'), agentMd, 'utf8')
 
     // Also emit skills.json in external runtime dir so Antigravity can resolve declared skill roots.
     await mkdir(agyRuntimeDir, { recursive: true })
@@ -497,7 +687,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
         agentName,
         worktreePath: req.worktreePath,
         agyRuntimeDir,
-        stableInstructions: req.stableInstructions,
+        stableInstructions: effectiveInstructions,
         writeIntoWorktree: this.writeIntoWorktree,
       },
     }
@@ -545,6 +735,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       ...(req.resumeBinding ? { binding: req.resumeBinding } : {}),
       sessionOrigin: 'fresh',
       accumulatedText: '',
+      timedOutDuringTurn: false,
       startedAt: now,
       lastActivityAt: now,
       buffer: '',
@@ -609,6 +800,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     live.lastActivityAt = new Date().toISOString()
     live.activeRunId = batch.runId
     live.accumulatedText = ''
+    live.timedOutDuringTurn = false
     live.state = 'running'
     live.queue.push({ type: 'status', state: 'running' })
 
@@ -621,14 +813,50 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       sessionId: acpSessionId,
       prompt: [{ type: 'text', text }],
     })
-      .then(() => {
+      .then(result => {
+        this.expireRemainingPermissions(live, 'Turn finished before approval was decided')
+        const usage = extractAcpUsage(result)
+        if (usage) {
+          live.queue.push({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens })
+        }
+        const stopReason =
+          result && typeof result === 'object' && typeof (result as { stopReason?: unknown }).stopReason === 'string'
+            ? String((result as { stopReason?: string }).stopReason)
+            : ''
         live.activeRunId = undefined
+        if (live.timedOutDuringTurn && !live.accumulatedText.trim()) {
+          live.state = 'error'
+          live.queue.push({
+            type: 'error',
+            error: {
+              code: 'runtime/approval_timeout',
+              category: 'timeout',
+              message: 'Permission approval timed out and Antigravity ACP terminated the turn.',
+              retryable: true,
+            },
+          })
+          return
+        }
+        if (stopReason === 'cancelled' && !live.accumulatedText.trim()) {
+          live.state = 'idle'
+          live.queue.push({
+            type: 'error',
+            error: {
+              code: 'runtime/cancelled',
+              category: 'cancelled',
+              message: 'Antigravity ACP turn was cancelled.',
+              retryable: false,
+            },
+          })
+          return
+        }
         live.state = 'idle'
         live.queue.push({ type: 'message.final', text: live.accumulatedText })
         live.queue.push({ type: 'status', state: 'idle' })
       })
       .catch(error => {
         if (live.disposed) return
+        this.expireRemainingPermissions(live, 'Turn failed before approval was decided')
         live.activeRunId = undefined
         live.state = 'error'
         live.queue.push({ type: 'error', error: classifyRuntimeError(error, 'protocol') })
@@ -777,16 +1005,27 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
             summary: String(update.title ?? status),
           })
         }
+      } else {
+        const usage = extractAcpUsage(update)
+        if (usage) {
+          session.queue.push({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens })
+        }
       }
     }
   }
 
   private handlePermissionRequest(session: AgyLiveSession, rpcId: string | number, params: Record<string, unknown>): void {
     const toolCall = (params.toolCall ?? {}) as Record<string, unknown>
-    const rawKind = String(toolCall.kind ?? 'other')
+    const rawKind = String(toolCall.kind ?? 'other').toLowerCase()
+    const rawTitle = String(toolCall.title ?? '')
     const readOnly = rawKind === 'read' || rawKind === 'search' || rawKind === 'list'
     const kind: PermissionRequest['kind'] =
-      rawKind === 'edit' || rawKind === 'write'
+      rawKind === 'edit' ||
+      rawKind === 'write' ||
+      rawKind === 'create' ||
+      rawKind === 'modify' ||
+      rawKind === 'patch' ||
+      (!readOnly && rawTitle.startsWith('File '))
         ? 'fs_write'
         : rawKind === 'execute' || rawKind === 'shell'
           ? 'shell_exec'
@@ -803,8 +1042,9 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       readOnly,
     }
 
-    if (isReadOnlyPermissionAllowed(req, session.role)) {
-      this.sendRpcResult(session, rpcId, { outcome: { outcome: 'selected', optionId: 'allow_once' } })
+    if (isPermissionAutoAllowedByRole(req, session.role)) {
+      const optionId = pickAcpPermissionOptionId(params, 'allow_once')
+      this.sendRpcResult(session, rpcId, { outcome: { outcome: 'selected', optionId } })
       return
     }
 
@@ -813,27 +1053,55 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     session.queue.push({ type: 'permission.request', request: req })
 
     const timer = setTimeout(() => {
-      void this.resolvePermission(session, req.id, 'denied')
+      void this.resolvePermission(session, req.id, 'denied', true)
     }, this.approvalTimeoutMs)
 
     session.permissions.set(req.id, {
       rpcId,
       timer,
       resolveDecision: decision => {
-        const optionId =
+        const preferred =
           decision === 'approved_always' ? 'allow_always' : decision === 'approved_once' ? 'allow_once' : 'reject_once'
+        const optionId = pickAcpPermissionOptionId(params, preferred)
         this.sendRpcResult(session, rpcId, { outcome: { outcome: 'selected', optionId } })
       },
     })
   }
 
-  private async resolvePermission(session: AgyLiveSession, requestId: string, decision: PermissionDecision): Promise<void> {
+  private expireRemainingPermissions(session: AgyLiveSession, reason: string): void {
+    for (const [requestId, pending] of [...session.permissions.entries()]) {
+      clearTimeout(pending.timer)
+      session.permissions.delete(requestId)
+      session.queue.push({
+        type: 'permission.resolved',
+        approvalId: requestId,
+        state: 'timed_out',
+        reason,
+      })
+    }
+  }
+
+  private async resolvePermission(
+    session: AgyLiveSession,
+    requestId: string,
+    decision: PermissionDecision,
+    timedOut = false,
+  ): Promise<void> {
     const pending = session.permissions.get(requestId)
     if (!pending) return
     session.permissions.delete(requestId)
     clearTimeout(pending.timer)
     pending.resolveDecision(decision)
-    if (session.state === 'waiting_approval') {
+    if (timedOut) {
+      session.timedOutDuringTurn = true
+      session.queue.push({
+        type: 'permission.resolved',
+        approvalId: requestId,
+        state: 'timed_out',
+        reason: 'Approval request timed out (fail-closed denied).',
+      })
+    }
+    if (session.state === 'waiting_approval' && session.permissions.size === 0) {
       session.state = 'running'
       session.queue.push({ type: 'status', state: 'running' })
     }

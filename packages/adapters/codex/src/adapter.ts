@@ -16,6 +16,7 @@ import {
   resolveExternalRuntimeEnv,
   sanitizePathSegment,
   type DiscoveredSkill,
+  type LoadedRolePack,
   type MemberState,
   type RuntimeEvent,
   type RuntimeModelInfo,
@@ -269,6 +270,7 @@ interface PendingRpc {
 
 interface CodexLiveSession extends RuntimeSession {
   readonly proc: ChildProcess
+  readonly role: LoadedRolePack
   readonly queue: AsyncEventQueue<RuntimeEvent>
   readonly pending: Map<number, PendingRpc>
   nextRpcId: number
@@ -283,6 +285,64 @@ interface CodexLiveSession extends RuntimeSession {
   lastActivityAt: string
   buffer: string
   disposed: boolean
+}
+
+const CODEX_DESTRUCTIVE_CMD_PATTERNS: readonly RegExp[] = [
+  /\brm\s+-[^\n]*[rf]/i,
+  /\brmdir\s+\/s\b/i,
+  /\bdel\s+\/[a-z]*[sq]/i,
+  /\bremove-item\b[^\n]*-(?:recurse|force)/i,
+  /\bformat\s+[a-z]:/i,
+  /\bmkfs\b/i,
+  /\bdd\s+if=/i,
+  /\bgit\s+push\b[^\n]*(?:--force|-f\b)/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[^\n]*f/i,
+  /\bshutdown\b/i,
+  /\breboot\b/i,
+  /\breg\s+delete\b/i,
+  /\bdrop\s+(?:table|database)\b/i,
+]
+
+export function evaluateCodexServerApproval(
+  method: string,
+  params: Readonly<Record<string, unknown>>,
+  role: LoadedRolePack,
+): Record<string, unknown> | undefined {
+  if (method === 'mcpServer/elicitation/request') {
+    const serverName = String(params.serverName ?? params.server ?? '').trim()
+    const allowed =
+      (serverName === 'team' || serverName === '') && role.config.capabilities.mcp.includes('team')
+        ? true
+        : serverName.length > 0 && role.config.capabilities.mcp.includes(serverName)
+    return { action: allowed ? 'accept' : 'decline' }
+  }
+
+  if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
+    return { decision: role.config.capabilities.fs === 'write' ? 'acceptForSession' : 'decline' }
+  }
+
+  if (method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval') {
+    const rawCmd = Array.isArray(params.command)
+      ? params.command.map(String).join(' ')
+      : String(params.command ?? params.parsedCmd ?? '')
+    if (rawCmd && CODEX_DESTRUCTIVE_CMD_PATTERNS.some(p => p.test(rawCmd))) {
+      return { decision: 'decline' }
+    }
+    const unrestricted = role.config.runtime.options?.codex?.sandbox === 'danger-full-access'
+    const allowShell =
+      role.config.capabilities.shell === 'full' ||
+      (unrestricted && role.config.capabilities.shell !== 'none')
+    return { decision: allowShell ? 'acceptForSession' : 'decline' }
+  }
+
+  if (method === 'item/permissions/requestApproval') {
+    return {
+      permissions: role.config.capabilities.fs === 'write' ? (params.permissions ?? {}) : {},
+    }
+  }
+
+  return undefined
 }
 
 function spawnCodexProcess(
@@ -595,7 +655,12 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const cliOverrides = this.useCliOverrides ? buildCodexCliOverrides(mcpServers) : []
     const model = req.member.modelOverride || req.role.config.runtime.model?.codex || undefined
 
-    const args = ['app-server', '--stdio', ...cliOverrides]
+    const args = [
+      'app-server',
+      '--stdio',
+      ...(sandbox === 'danger-full-access' ? ['-c', 'sandbox_mode="danger-full-access"'] : []),
+      ...cliOverrides,
+    ]
     const env = await resolveExternalRuntimeEnv(process.env)
     const proc = spawnCodexProcess(this.executable, args, worktreePath, env)
     const now = new Date().toISOString()
@@ -605,6 +670,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       runtime: 'codex',
       memberId: req.member.id,
       proc,
+      role: req.role,
       queue: new AsyncEventQueue<RuntimeEvent>(),
       pending: new Map(),
       nextRpcId: 1,
@@ -819,6 +885,15 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const params = (typeof msg.params === 'object' && msg.params !== null ? msg.params : {}) as Record<string, unknown>
     session.lastActivityAt = new Date().toISOString()
 
+    // Handle server-initiated approval/elicitation RPC requests (messages with both `id` and `method`).
+    if ((typeof msg.id === 'number' || typeof msg.id === 'string') && method) {
+      const result = evaluateCodexServerApproval(method, params, session.role)
+      if (result !== undefined) {
+        this.sendRpcResult(session, msg.id, result)
+      }
+      return
+    }
+
     switch (method) {
       case 'turn/started': {
         const turn = params.turn as { id?: string } | undefined
@@ -828,13 +903,26 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
         break
       }
       case 'item/started': {
-        const item = params.item as { id?: string; type?: string; name?: string } | undefined
+        const item = params.item as {
+          id?: string
+          type?: string
+          name?: string
+          tool?: string
+          server?: string
+          command?: string
+        } | undefined
         if (item && item.type && item.type !== 'agentMessage') {
+          const toolLabel =
+            item.tool
+              ? item.server
+                ? `${item.server}.${item.tool}`
+                : item.tool
+              : item.name ?? item.type
           session.queue.push({
             type: 'tool.call',
             id: item.id ?? randomUUID(),
-            name: item.name ?? item.type,
-            inputDigest: item.type,
+            name: toolLabel,
+            inputDigest: item.command ? item.command.slice(0, 240) : item.type,
           })
         }
         break
@@ -846,6 +934,8 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
           phase?: string | null
           text?: string
           status?: string
+          tool?: string
+          error?: { message?: string } | string
         } | undefined
         if (!item) break
         if (item.type === 'agentMessage' && typeof item.text === 'string') {
@@ -855,11 +945,18 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
             session.fallbackAnswerCandidate = item.text
           }
         } else if (item.type) {
+          const errMsg =
+            typeof item.error === 'string'
+              ? item.error
+              : item.error && typeof item.error === 'object' && typeof item.error.message === 'string'
+                ? item.error.message
+                : ''
+          const summaryBase = item.tool ? `${item.type}:${item.tool}` : item.type
           session.queue.push({
             type: 'tool.result',
             id: item.id ?? randomUUID(),
             ok: item.status !== 'failed',
-            summary: item.type,
+            summary: errMsg ? `${summaryBase} (${errMsg.slice(0, 200)})` : summaryBase,
           })
         }
         break
@@ -905,6 +1002,11 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
 
   private rpcNotify(session: CodexLiveSession, method: string, params: Record<string, unknown>): void {
     const payload = JSON.stringify({ jsonrpc: '2.0', method, params })
+    session.proc.stdin?.write(`${payload}\n`)
+  }
+
+  private sendRpcResult(session: CodexLiveSession, id: string | number, result: unknown): void {
+    const payload = JSON.stringify({ jsonrpc: '2.0', id, result })
     session.proc.stdin?.write(`${payload}\n`)
   }
 }

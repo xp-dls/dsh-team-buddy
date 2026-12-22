@@ -3,6 +3,9 @@
 import type { RuntimeError } from './errors.js'
 
 export type RuntimeKind = 'dsh' | 'codex' | 'antigravity'
+export type WorkMode = 'code' | 'office'
+
+export type SharedDirLockMode = 'parallel' | 'serialized'
 export type RoleScope = 'global' | 'project'
 export type MemberScope = 'global' | 'project'
 export type TriadTrack = 'auditor' | 'builder' | 'validator'
@@ -28,7 +31,7 @@ export type RunStatus =
   | 'failed'
   | 'cancelled'
 
-export type TaskStatus = 'open' | 'in_progress' | 'blocked' | 'review' | 'done'
+export type TaskStatus = 'open' | 'in_progress' | 'paused' | 'blocked' | 'review' | 'done'
 export type ThreadKind = 'main' | 'discussion' | 'dm' | 'task'
 export type DeliveryState = 'pending' | 'delivering' | 'delivered' | 'failed'
 export type ApprovalState = 'pending' | 'approved_once' | 'approved_always' | 'denied' | 'timed_out'
@@ -166,6 +169,8 @@ export interface Member {
   readonly waitingDirLockBy?: string
   /** Transient count of remaining pending delivery buckets queued for this member. */
   readonly pendingQueueCount?: number
+  /** Transient ordered preview of pending delivery buckets queued for this member. */
+  readonly pendingBuckets?: readonly QueuedBucketPreview[]
   readonly todayTokens: number
   readonly totalTokens: number
   readonly createdAt: string
@@ -193,6 +198,7 @@ export interface Message {
   readonly mentions: readonly string[]
   readonly replyTo?: string
   readonly runId?: string
+  readonly taskId?: string
   readonly createdAt: string
 }
 
@@ -439,7 +445,16 @@ export interface TeamSettings {
   readonly defaultMaxTokensPerDay: number
   readonly logRetentionDays: number
   readonly worktreeRoot: string
+  /**
+   * Concurrency strategy when multiple members share the same physical directory (non-Git or `shared` mode).
+   * - `parallel`: allow concurrent runs up to `maxConcurrentRuns` with cooperative `tb_file_lock` leases and
+   *   automatic conflict detection + pre-overwrite backup into `.team-buddy/conflict-backups/`.
+   * - `serialized`: enforce a whole-run fair per-directory RWLock (single writer exclusive).
+   * Has zero effect on independent Git worktree members, which always run in full parallel.
+   */
+  readonly sharedDirLockMode?: SharedDirLockMode
   readonly emergencyStopped: boolean
+  readonly workMode?: WorkMode
   readonly workflowTemplate: WorkflowTemplateId
   readonly humanGateMode: HumanGateMode
   readonly humanGateDescription: string
@@ -516,6 +531,7 @@ export type LedgerOpType =
   | 'message/read'
   | 'task/created'
   | 'task/updated'
+  | 'task/deleted'
   | 'task/submitted'
   | 'task/reviewed'
   | 'run/started'
@@ -544,6 +560,7 @@ export type RuntimeEvent =
   | { readonly type: 'tool.call'; readonly id: string; readonly name: string; readonly inputDigest: string; readonly summary?: string }
   | { readonly type: 'tool.result'; readonly id: string; readonly ok: boolean; readonly summary?: string }
   | { readonly type: 'permission.request'; readonly request: PermissionRequest }
+  | { readonly type: 'permission.resolved'; readonly approvalId: string; readonly state: ApprovalState; readonly reason?: string }
   | { readonly type: 'usage'; readonly inputTokens?: number; readonly outputTokens?: number }
   | { readonly type: 'binding'; readonly runtimeRef: RuntimeRef }
   | { readonly type: 'error'; readonly error: RuntimeError }
@@ -582,6 +599,7 @@ export interface TeamSnapshot {
   readonly projectSpecContent?: string
   readonly workflowContent?: string
   readonly workflowTemplates?: readonly WorkflowTemplateRecord[]
+  readonly workspaceIsGitRepo?: boolean
   readonly tokenUsage?: { readonly todayTokens: number; readonly totalTokens: number }
   readonly health: HealthSnapshot
 }

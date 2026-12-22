@@ -49,8 +49,8 @@ export const roleYamlSchema = z.object({
   }).default({ mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' }),
   budget: z.object({
     maxTurnsPerRun: z.number().int().min(1).max(200).default(12),
-    maxTokensPerDay: z.number().int().min(1000).max(50_000_000).default(200_000),
-  }).default({ maxTurnsPerRun: 12, maxTokensPerDay: 200_000 }),
+    maxTokensPerDay: z.number().int().min(1000).max(50_000_000).default(10_000_000),
+  }).default({ maxTurnsPerRun: 12, maxTokensPerDay: 10_000_000 }),
 })
 
 const mcpServerEntrySchema = z.object({

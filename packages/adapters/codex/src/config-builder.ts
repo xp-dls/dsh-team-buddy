@@ -38,6 +38,7 @@ export function buildCodexMcpServersMap(
       ],
       env: {
         TB_BRIDGE_TOKEN: bridge.token,
+        ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       },
     }
   }

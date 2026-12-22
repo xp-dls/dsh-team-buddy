@@ -21,11 +21,18 @@ export const WORKFLOW_FILE_REL_PATH = '.team-buddy/WORKFLOW.md'
 
 const RESERVED_TEMPLATE_IDS = new Set<string>(['freeform', 'software-delivery', 'parallel-research', 'triad-contract', 'custom'])
 
-const FREEFORM_TEMPLATE = `# Team Collaboration Playbook (Freeform)
+const FREEFORM_TEMPLATE = `# Team Collaboration Playbook (Freeform — Bounded Mesh)
 
-## How We Collaborate
+## Collaboration Topology (Lead Convergence + Direct Peer Collaboration)
+- **Direct Peer-to-Peer Collaboration (No Relay Through the Lead)**: Whenever your work depends on a technical fact, domain boundary, terminology alignment, or quick cross-check from another specialist in the \`Teammates\` roster, contact that specialist directly in Project Main Chat via \`@handle\` (or create a focused sub-task via \`tb_task_create\` / \`tb_handoff\` directly to them). Do NOT ask the task initiator/lead to relay questions you can resolve directly with the right peer.
+- **Lead Ownership & Convergence**: The member who initiated the overarching goal (or was first addressed by the user) acts as the **Lead** responsible for overall scope decomposition, resolving cross-role tradeoffs, and assembling the final delivery.
+- **Fast Disagreement Escalation (1–2 Rounds Max)**: Peer-to-peer debates over scope, priority, or conflicting requirements must converge within 1–2 exchanges. If still unresolved, summarize both positions concisely and escalate to the Lead for a binding decision instead of looping.
+- **Single-Writer Discipline on Shared Master Deliverables**: Shared master artifacts (e.g., master spreadsheets, primary PRDs, final slide decks) should be written by their designated owner (using \`tb_file_lock\` in shared directories). Other specialists contribute via separate review/notes files or Main Chat conclusions unless ownership is explicitly handed off.
+- **Single Final Closeout to User**: Only the Lead aggregates all verified outputs and initiates the final acceptance handoff (\`tb_handoff(toHandle: "human", ...)\`) once the whole goal is complete — individual specialists close their own sub-tasks back to the assigner instead of submitting separate partial deliverables to the user.
+
+## Task & Git Hygiene
 - Check the \`Teammates\` roster in each prompt before delegating or asking for help.
-- Break multi-step work into tracked tasks via \`tb_task_create\` when multiple members are involved.
+- Break multi-step work into tracked tasks via \`tb_task_create\` when multiple members are involved; avoid creating duplicate tasks for work already tracked on \`tb_task_list\`.
 - In Git worktree projects, always \`git commit\` completed deliverables on your branch before calling \`tb_handoff\` or \`tb_task_update(action: "submit")\`.
 - Artifact commits and merges require a dedicated review & merge task (\`tb_handoff(createReviewTask: true)\` or \`tb_task_create(kind: "review_merge")\`) assigned to another teammate or \`@human\`. Authors may never self-review.
 `
@@ -117,10 +124,11 @@ export const BUILTIN_WORKFLOW_TEMPLATE_RECORDS: readonly WorkflowTemplateRecord[
   {
     id: 'freeform',
     name: 'Freeform Collaboration',
-    description: 'Flexible peer-to-peer collaboration with Git commit handoff & review discipline.',
+    description:
+      'Bounded-mesh peer-to-peer collaboration: specialists collaborate directly across roles while the lead converges tradeoffs and final delivery.',
     builtin: true,
     content: FREEFORM_TEMPLATE,
-    defaultHumanGateMode: 'milestones',
+    defaultHumanGateMode: 'exceptions_only',
     defaultHumanGateDescription: '',
     updatedAt: '2026-01-01T00:00:00.000Z',
   },
@@ -140,7 +148,7 @@ export const BUILTIN_WORKFLOW_TEMPLATE_RECORDS: readonly WorkflowTemplateRecord[
     description: 'Coordinator splits independent research tracks across specialists and synthesizes verified reports.',
     builtin: true,
     content: PARALLEL_RESEARCH_TEMPLATE,
-    defaultHumanGateMode: 'milestones',
+    defaultHumanGateMode: 'exceptions_only',
     defaultHumanGateDescription: '',
     updatedAt: '2026-01-01T00:00:00.000Z',
   },
@@ -294,12 +302,15 @@ export async function deleteCustomWorkflowTemplate(templatesDir: string, id: str
 
 export function describeHumanGatePolicy(mode: HumanGateMode, customDescription?: string): string {
   const note = (customDescription ?? '').trim()
+  if (mode === 'custom' && !note) {
+    return 'Exceptions-Only Gate (auto-fallback because custom criteria are empty): Advance automatically across stages end-to-end; do NOT mention `@human` or request human confirmation for routine intermediate work. Request `@human` confirmation (`tb_handoff` to `human`) ONLY when blocked, facing unresolvable ambiguity, performing high-risk destructive actions, or hitting guardrail limits.'
+  }
   const base =
     mode === 'milestones'
-      ? 'Milestones Gate: Pause and request `@human` confirmation (`tb_handoff` to `human`) at major milestones (e.g. PRD approval, architecture sign-off, final delivery/merge acceptance) before advancing.'
+      ? 'Milestones Gate: Pause and request `@human` confirmation (`tb_handoff` to `human`) ONLY at major milestones (e.g. PRD approval, architecture sign-off, final delivery/merge acceptance) before advancing; do NOT mention `@human` for routine peer-to-peer handoffs.'
       : mode === 'exceptions_only'
-        ? 'Exceptions-Only Gate: Advance automatically across stages end-to-end; request `@human` confirmation only when blocked, ambiguous, high-risk, or exceeding rejection/hop limits.'
-        : 'Custom Natural-Language Gate: Evaluate the user-defined criteria below and proactively initiate a `@human` confirmation task whenever those criteria are met.'
+        ? 'Exceptions-Only Gate: Advance automatically across stages end-to-end; do NOT mention `@human` for routine peer-to-peer work. Request `@human` confirmation (`tb_handoff` to `human`) ONLY when blocked, ambiguous, high-risk, or exceeding rejection/hop limits.'
+        : 'Custom Natural-Language Gate: Evaluate the user-defined criteria below strictly and initiate a `@human` confirmation task (`tb_handoff` to `human`) ONLY when those criteria are met; do NOT mention `@human` casually outside those criteria.'
 
   return note ? `${base}\nUser Human-Gate Criteria: ${note}` : base
 }
