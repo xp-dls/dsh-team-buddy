@@ -2194,12 +2194,14 @@
 
 .input:disabled,
 .textarea:disabled,
-.select:disabled {
-  background-color: var(--dsw-alias-bg-disabled, rgba(128, 128, 128, 0.1));
+.select:disabled,
+.tbTaskInput:disabled,
+.tbTaskSelect:disabled {
+  background-color: var(--dsw-alias-bg-disabled, rgba(128, 128, 128, 0.14));
   color: var(--dsw-alias-label-tertiary, #6e7781);
   border-color: var(--dsw-alias-border-l3, #d8dee4);
   cursor: not-allowed;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .input:focus,

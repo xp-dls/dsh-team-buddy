@@ -61,6 +61,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo(
       'teamBuddy/setMemberState': directMethod('setMemberState', 'Pause, resume, or archive a member.', true),
       'teamBuddy/clearMemberQueue': directMethod('clearMemberQueue', 'Discard all pending queued deliveries for a member.', true),
       'teamBuddy/renameMember': directMethod('renameMember', 'Rename a member display name.', true),
+      'teamBuddy/updateMember': directMethod('updateMember', 'Update runtime, model, reasoning effort, avatar, or display name of a paused member.', true),
       'teamBuddy/deleteMember': directMethod('deleteMember', 'Permanently delete a team member and its dedicated conversation.', true),
       'teamBuddy/rebuildMemberSession': directMethod('rebuildMemberSession', 'Rebuild a member runtime session.', true),
       'teamBuddy/createThread': directMethod('createThread', 'Create an additional conversation thread in a project team.', true),

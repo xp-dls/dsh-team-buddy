@@ -4654,4 +4654,124 @@ workspace:
     expect(evaluateClaudeToolPermission('Bash', { command: 'rm -rf /tmp/foo' }, pptRole).autoAllow).toBe(false)
     expect(evaluateClaudeToolPermission('Bash', { command: 'git push --force origin main' }, pptRole).autoAllow).toBe(false)
   })
+
+  it('TeamBuddyEngine.updateMember enforces paused-only state, validates runtime, updates fields, and clears stale session binding', async () => {
+    const dataDir = await makeTempDir('tb-edit-member-data-')
+    const wsDir = await makeTempDir('tb-edit-member-ws-')
+    const engine = new TeamBuddyEngine({
+      dataDir,
+      bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      adapters: {},
+    })
+    await engine.start()
+    try {
+      const team = await engine.initTeam({ workspaceId: 'ws-edit', name: 'EditMemberTest', workspacePath: wsDir })
+      await engine.saveRolePack(team.id, {
+        roleId: 'edit-qa',
+        scope: 'project',
+        mode: 'create',
+        roleYamlText: `apiVersion: team-buddy/v1
+kind: Role
+id: edit-qa
+name: Edit QA
+description: QA role for edit test
+charter: ./AGENTS.md
+runtime:
+  default: codex
+  allowed: [codex, claude]
+capabilities:
+  fs: read
+  shell: readonly
+  network: false
+  mcp: [team]
+skills:
+  roots: [./.agents/skills]
+  inheritWorkspaceSkills: true
+workspace:
+  mode: readonly
+  branchPrefix: tb/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 8
+  maxTokensPerDay: 100000
+`,
+        charterText: '# Edit QA',
+        mcpJsonText: '{"mcpServers":{}}',
+      })
+
+      const member = await engine.addMember({
+        teamId: team.id,
+        roleId: 'edit-qa',
+        roleScope: 'project',
+        runtime: 'codex',
+        handle: 'qa-edit',
+        displayName: 'QA Initial',
+        avatar: 'fox',
+      })
+
+      // Attach a synthetic runtime binding to verify runtime change clears it
+      engine.store.commitOp({
+        teamId: team.id,
+        actor: 'system',
+        idempotencyKey: `bind-test:${member.id}`,
+        opType: 'member/bound',
+        payload: {
+          memberId: member.id,
+          binding: { runtime: 'codex', sessionId: 'codex-old-sess-1', createdAt: new Date().toISOString() },
+        },
+      })
+      expect(engine.store.getMember(member.id)?.binding?.sessionId).toBe('codex-old-sess-1')
+
+      // 1. Editing while idle must be rejected
+      await expect(
+        engine.updateMember({
+          teamId: team.id,
+          memberId: member.id,
+          runtime: 'claude',
+        }),
+      ).rejects.toThrow(/must be paused/i)
+
+      // 2. Pause member -> disallowed runtime still rejected
+      await engine.setMemberState({ teamId: team.id, memberId: member.id, state: 'paused' })
+      await expect(
+        engine.updateMember({
+          teamId: team.id,
+          memberId: member.id,
+          runtime: 'dsh',
+        }),
+      ).rejects.toThrow(/not allowed/i)
+
+      // 3. Valid update on paused member succeeds and clears stale session binding
+      const updated = await engine.updateMember({
+        teamId: team.id,
+        memberId: member.id,
+        runtime: 'claude',
+        displayName: 'Claude QA',
+        modelOverride: 'fable',
+        reasoningEffort: 'xhigh',
+        avatar: 'alpaca',
+      })
+      expect(updated.state).toBe('paused')
+      expect(updated.runtime).toBe('claude')
+      expect(updated.displayName).toBe('Claude QA')
+      expect(updated.modelOverride).toBe('fable')
+      expect(updated.reasoningEffort).toBe('xhigh')
+      expect(updated.avatar).toBe('alpaca')
+      expect(updated.binding).toBeUndefined()
+
+      // 4. Clearing modelOverride and reasoningEffort persists as undefined
+      const cleared = await engine.updateMember({
+        teamId: team.id,
+        memberId: member.id,
+        modelOverride: '',
+        reasoningEffort: '',
+      })
+      expect(cleared.modelOverride).toBeUndefined()
+      expect(cleared.reasoningEffort).toBeUndefined()
+      expect(cleared.runtime).toBe('claude')
+    } finally {
+      await engine.stop()
+    }
+  })
 })

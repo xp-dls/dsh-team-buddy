@@ -26,6 +26,7 @@ import {
   type MemberAvatarId,
 } from '../MemberAvatar.js'
 import { buildMemberColorIndexMap } from '../member-colors.js'
+import { EditMemberModal } from '../EditMemberModal.js'
 import { ModelOverrideDropdown, ReasoningEffortSelect } from '../ModelOverrideDropdown.js'
 import styles from '../styles.module.css'
 
@@ -57,6 +58,8 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
   const [renameValue, setRenameValue] = useState('')
   const [renameBusy, setRenameBusy] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
+
+  const [editingMember, setEditingMember] = useState<Member | null>(null)
 
   const [deletingMember, setDeletingMember] = useState<Member | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -702,6 +705,19 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                 >
                   {t('membersRebuildSession')}
                 </button>
+                {m.state === 'paused' && api.updateMember && (
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    disabled={busy}
+                    onClick={e => {
+                      e.stopPropagation()
+                      setEditingMember(m)
+                    }}
+                  >
+                    {t('membersEditBtn')}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={styles.btn}
@@ -880,6 +896,15 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
       {addMemberModal && typeof document !== 'undefined' && document.body
         ? createPortal(addMemberModal, document.body)
         : addMemberModal}
+      <EditMemberModal
+        open={editingMember !== null}
+        member={editingMember}
+        team={snapshot.team}
+        roles={snapshot.roles}
+        api={api}
+        onClose={() => setEditingMember(null)}
+        onSaved={onRefresh}
+      />
       {renameModal && typeof document !== 'undefined' && document.body
         ? createPortal(renameModal, document.body)
         : renameModal}

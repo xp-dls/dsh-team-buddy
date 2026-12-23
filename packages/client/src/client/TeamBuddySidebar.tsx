@@ -4,6 +4,7 @@ import type { Member, Team, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared
 import { formatMemberState, formatRuntime, formatThreadKind, useI18n } from './i18n.js'
 import type { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 import { CreateMemberModal } from './CreateMemberModal.js'
+import { EditMemberModal } from './EditMemberModal.js'
 import { MemberAvatar, resolveMemberAvatarId } from './MemberAvatar.js'
 import { buildMemberColorIndexMap } from './member-colors.js'
 import { findConfirmTaskForMessage } from './pages/StreamPage.js'
@@ -135,6 +136,11 @@ export function TeamBuddySidebar({
   const [renameValue, setRenameValue] = useState('')
   const [renameBusy, setRenameBusy] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
+
+  const [editingMember, setEditingMember] = useState<{
+    readonly teamId: string
+    readonly member: Member
+  } | null>(null)
 
   const [archivingMember, setArchivingMember] = useState<{
     readonly teamId: string
@@ -1245,6 +1251,21 @@ export function TeamBuddySidebar({
                 >
                   {t('membersRebuildSession')}
                 </button>
+                {openMenu.member.state === 'paused' && api.updateMember && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.tbDropdownItem}
+                    onClick={e => {
+                      e.stopPropagation()
+                      const { teamId, member } = openMenu
+                      setOpenMenu(null)
+                      setEditingMember({ teamId, member })
+                    }}
+                  >
+                    {t('membersEditBtn')}
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1278,6 +1299,26 @@ export function TeamBuddySidebar({
             )
           return typeof document !== 'undefined' && document.body ? createPortal(menuNode, document.body) : menuNode
         })()}
+
+      <EditMemberModal
+        open={editingMember !== null}
+        member={editingMember?.member ?? null}
+        team={
+          editingMember
+            ? data.teams.find(tm => tm.id === editingMember.teamId) ??
+              data.snapshots[editingMember.teamId]?.team ??
+              null
+            : null
+        }
+        roles={editingMember ? (data.snapshots[editingMember.teamId]?.roles ?? []) : []}
+        api={api}
+        onClose={() => setEditingMember(null)}
+        onSaved={async () => {
+          if (editingMember) {
+            await dataStore.refreshTeam(editingMember.teamId)
+          }
+        }}
+      />
 
       {renameModal && typeof document !== 'undefined' && document.body
         ? createPortal(renameModal, document.body)

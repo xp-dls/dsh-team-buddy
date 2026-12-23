@@ -246,6 +246,20 @@ export class TeamBuddyHostService extends TypertRemoteService {
     return this.engine.renameMember(req)
   }
 
+  @Remote('updateMember')
+  async updateMember(req: {
+    teamId: string
+    memberId: string
+    runtime?: RuntimeKind
+    displayName?: string
+    modelOverride?: string
+    reasoningEffort?: string
+    avatar?: string
+    requestId?: string
+  }): Promise<Member> {
+    return this.engine.updateMember(req)
+  }
+
   @Remote('deleteMember')
   async deleteMember(req: {
     teamId: string

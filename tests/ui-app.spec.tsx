@@ -170,6 +170,14 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
     addMember: async () => snap.members[0]!,
     setMemberState: async () => snap.members[0]!,
     renameMember: async req => ({ ...snap.members[0]!, displayName: req.displayName }),
+    updateMember: async req => ({
+      ...snap.members[0]!,
+      ...(req.runtime ? { runtime: req.runtime } : {}),
+      ...(req.displayName ? { displayName: req.displayName } : {}),
+      ...(req.modelOverride !== undefined ? { modelOverride: req.modelOverride || undefined } : {}),
+      ...(req.reasoningEffort !== undefined ? { reasoningEffort: req.reasoningEffort || undefined } : {}),
+      ...(req.avatar !== undefined ? { avatar: req.avatar || undefined } : {}),
+    }),
     deleteMember: async () => {},
     rebuildMemberSession: async () => snap.members[0]!,
     createThread: async req => ({
@@ -2534,5 +2542,154 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         }),
       ),
     )
+  })
+
+  it('shows Edit member button only when paused in Members tab and Sidebar menu, locks 4 identity fields, and submits updates', async () => {
+    const base = buildFixtureSnapshot()
+    const now = new Date().toISOString()
+    let members: TeamSnapshot['members'] = [
+      {
+        ...base.members[0]!,
+        id: 'member-1',
+        handle: 'coder',
+        displayName: 'Coder',
+        state: 'idle',
+        runtime: 'dsh',
+        avatar: 'cyber-cat',
+        dmThreadId: 'th-dm-coder',
+      },
+      {
+        ...base.members[0]!,
+        id: 'member-2',
+        handle: 'reviewer',
+        displayName: 'Reviewer',
+        state: 'paused',
+        runtime: 'codex',
+        avatar: 'fox',
+        modelOverride: 'gpt-5.4',
+        reasoningEffort: 'medium',
+        dmThreadId: 'th-dm-reviewer',
+      },
+    ]
+    const threads: TeamSnapshot['threads'] = [
+      ...base.threads.filter(th => th.kind === 'main'),
+      {
+        id: 'th-dm-coder',
+        teamId: 'team-1',
+        kind: 'dm',
+        title: 'coder',
+        participants: ['human', 'member-1'],
+        closed: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'th-dm-reviewer',
+        teamId: 'team-1',
+        kind: 'dm',
+        title: 'reviewer',
+        participants: ['human', 'member-2'],
+        closed: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]
+
+    const updateMember = vi.fn(
+      async (req: {
+        teamId: string
+        memberId: string
+        runtime?: TeamSnapshot['members'][number]['runtime']
+        displayName?: string
+        modelOverride?: string
+        reasoningEffort?: string
+        avatar?: string
+      }) => {
+        members = members.map(m =>
+          m.id === req.memberId
+            ? {
+                ...m,
+                ...(req.runtime ? { runtime: req.runtime } : {}),
+                ...(req.displayName ? { displayName: req.displayName } : {}),
+                modelOverride: req.modelOverride || undefined,
+                reasoningEffort: req.reasoningEffort || undefined,
+                avatar: req.avatar || undefined,
+              }
+            : m,
+        )
+        return members.find(m => m.id === req.memberId)!
+      },
+    )
+
+    const api = makeMockApi(base, {
+      snapshot: async () => ({ ...base, members, threads }),
+      updateMember,
+    })
+
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '成员对话操作 coder' })).toBeTruthy())
+
+    // 1. Sidebar `...` menu for IDLE member (`coder`) MUST NOT show `编辑`
+    fireEvent.click(screen.getByRole('button', { name: '成员对话操作 coder' }))
+    const idleMenu = await screen.findByRole('menu')
+    expect(within(idleMenu).queryByRole('menuitem', { name: '编辑' })).toBeNull()
+    expect(within(idleMenu).getByRole('menuitem', { name: '暂停' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '成员对话操作 coder' }))
+
+    // 2. Sidebar `...` menu for PAUSED member (`reviewer`) MUST show `编辑`
+    fireEvent.click(screen.getByRole('button', { name: '成员对话操作 reviewer' }))
+    const pausedMenu = await screen.findByRole('menu')
+    const sidebarEditItem = within(pausedMenu).getByRole('menuitem', { name: '编辑' })
+    fireEvent.click(sidebarEditItem)
+
+    // 3. Edit modal locks 4 fields (scope, project, handle, role) and allows editing runtime, displayName, avatar, model, effort
+    const editDialog = await screen.findByRole('dialog', { name: '编辑团队成员' })
+    expect((within(editDialog).getByLabelText('成员归属') as HTMLSelectElement).disabled).toBe(true)
+    expect((within(editDialog).getByLabelText('所属项目') as HTMLSelectElement).disabled).toBe(true)
+    expect((within(editDialog).getByLabelText('成员代号（不可重复，同时作为对话名称）') as HTMLInputElement).disabled).toBe(true)
+    expect((within(editDialog).getByLabelText('角色') as HTMLSelectElement).disabled).toBe(true)
+
+    const harnessSelect = within(editDialog).getByLabelText('Harness / 运行时') as HTMLSelectElement
+    expect(harnessSelect.disabled).toBe(false)
+    fireEvent.change(harnessSelect, { target: { value: 'claude' } })
+
+    const displayInput = within(editDialog).getByLabelText('显示名称（可选）') as HTMLInputElement
+    fireEvent.change(displayInput, { target: { value: '代码评审专家' } })
+
+    const avatarGroup = within(editDialog).getByRole('radiogroup', { name: '成员头像' })
+    fireEvent.click(within(avatarGroup).getByRole('radio', { name: '眼镜羊驼' }))
+
+    const effortSelect = within(editDialog).getByLabelText('推理强度（可选）') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(effortSelect.options).map(o => o.value)).toContain('xhigh'))
+    fireEvent.change(effortSelect, { target: { value: 'xhigh' } })
+
+    fireEvent.click(within(editDialog).getByRole('button', { name: '保存修改' }))
+    await waitFor(() =>
+      expect(updateMember).toHaveBeenCalledWith({
+        teamId: 'team-1',
+        memberId: 'member-2',
+        runtime: 'claude',
+        displayName: '代码评审专家',
+        modelOverride: '',
+        reasoningEffort: 'xhigh',
+        avatar: 'alpaca',
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑团队成员' })).toBeNull())
+
+    // 4. Members tab in Roles & Members page: ONLY paused member (`reviewer`) shows `编辑` button; idle member (`coder`) does NOT
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
+    fireEvent.click(screen.getByRole('button', { name: '角色与成员' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^成员(?:\s*\(\d+\)|（\d+）|$)/ }))
+    await waitFor(() => expect(screen.getByText('@reviewer')).toBeTruthy())
+
+    const editButtons = screen.getAllByRole('button', { name: '编辑' })
+    expect(editButtons.length).toBe(1)
+
+    fireEvent.click(editButtons[0]!)
+    const pageEditDialog = await screen.findByRole('dialog', { name: '编辑团队成员' })
+    expect((within(pageEditDialog).getByLabelText('成员代号（不可重复，同时作为对话名称）') as HTMLInputElement).value).toBe('reviewer')
+    expect((within(pageEditDialog).getByLabelText('Harness / 运行时') as HTMLSelectElement).value).toBe('claude')
+    expect((within(pageEditDialog).getByLabelText('显示名称（可选）') as HTMLInputElement).value).toBe('代码评审专家')
   })
 })

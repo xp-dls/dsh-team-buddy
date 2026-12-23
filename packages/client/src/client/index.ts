@@ -227,6 +227,7 @@ function registerUi(ctx: ClientContext): void {
     setMemberState: req => callRemote('setMemberState', req),
     clearMemberQueue: req => callRemote('clearMemberQueue', req),
     renameMember: req => callRemote('renameMember', req),
+    updateMember: req => callRemote('updateMember', req),
     deleteMember: async req => {
       await callRemote('deleteMember', req)
     },

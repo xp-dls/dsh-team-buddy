@@ -1189,6 +1189,92 @@ export class TeamBuddyEngine {
     return this.store.getMember(member.id)!
   }
 
+  async updateMember(params: {
+    teamId: string
+    memberId: string
+    runtime?: RuntimeKind
+    displayName?: string
+    modelOverride?: string
+    reasoningEffort?: string
+    avatar?: string
+    requestId?: string
+  }): Promise<Member> {
+    const team = this.requireTeam(params.teamId)
+    const member = this.requireMember(params.memberId)
+    if (member.teamId !== team.id) {
+      throw new TeamBuddyError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
+    }
+    if (member.state !== 'paused') {
+      throw new TeamBuddyError(
+        'member/must-be-paused',
+        `Member "@${member.handle}" must be paused before editing (current state: ${member.state})`,
+      )
+    }
+
+    const role = await this.resolveRoleForMember(team, member)
+    const nextRuntime = params.runtime ?? member.runtime
+    if (params.runtime && !role.config.runtime.allowed.includes(params.runtime)) {
+      throw new TeamBuddyError(
+        'member/runtime-disallowed',
+        `Runtime "${params.runtime}" is not allowed for role "${role.id}" (allowed: ${role.config.runtime.allowed.join(', ')})`,
+      )
+    }
+
+    const nextDisplayName =
+      params.displayName !== undefined ? (params.displayName.trim() || member.handle) : undefined
+    const nextModelOverride =
+      params.modelOverride !== undefined ? params.modelOverride.trim() : undefined
+    const nextReasoningEffort =
+      params.reasoningEffort !== undefined ? params.reasoningEffort.trim() : undefined
+    const nextAvatar =
+      params.avatar !== undefined ? params.avatar.trim() : undefined
+
+    const runtimeChanged = nextRuntime !== member.runtime
+    const modelChanged = nextModelOverride !== undefined && nextModelOverride !== (member.modelOverride ?? '')
+    const effortChanged =
+      nextReasoningEffort !== undefined && nextReasoningEffort !== (member.reasoningEffort ?? '')
+    const sessionConfigChanged = runtimeChanged || modelChanged || effortChanged
+
+    if (sessionConfigChanged) {
+      const oldSessionId = member.binding?.sessionId
+      await this.disposeMemberSession(member.id)
+      if (oldSessionId) {
+        this.dshSessionToMember.delete(oldSessionId)
+      }
+    }
+
+    const updatePayload: Record<string, unknown> = { memberId: member.id }
+    if (params.runtime !== undefined) updatePayload.runtime = nextRuntime
+    if (nextDisplayName !== undefined) updatePayload.displayName = nextDisplayName
+    if (nextModelOverride !== undefined) updatePayload.modelOverride = nextModelOverride
+    if (nextReasoningEffort !== undefined) updatePayload.reasoningEffort = nextReasoningEffort
+    if (nextAvatar !== undefined) updatePayload.avatar = nextAvatar
+
+    const stamp = Date.now()
+    await this.enqueueWrite(() => {
+      this.store.commitOp({
+        teamId: team.id,
+        actor: 'human',
+        idempotencyKey: params.requestId ?? `update-member:${member.id}:${stamp}`,
+        opType: 'member/updated',
+        payload: updatePayload,
+      })
+      if (sessionConfigChanged && member.binding !== undefined) {
+        this.store.commitOp({
+          teamId: team.id,
+          actor: 'human',
+          idempotencyKey: params.requestId
+            ? `${params.requestId}:unbind`
+            : `unbind-on-update:${member.id}:${stamp}`,
+          opType: 'member/bound',
+          payload: { memberId: member.id, binding: null },
+        })
+      }
+    })
+    this.emitChange(team.id, ['members'])
+    return this.store.getMember(member.id)!
+  }
+
   async deleteMember(params: {
     teamId: string
     memberId: string

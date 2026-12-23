@@ -80,6 +80,15 @@ export interface TeamBuddyClientApi {
   setMemberState(req: { teamId: string; memberId: string; state: 'idle' | 'paused' | 'archived' }): Promise<Member>
   clearMemberQueue?(req: { teamId: string; memberId: string }): Promise<{ readonly cleared: number }>
   renameMember(req: { teamId: string; memberId: string; displayName: string }): Promise<Member>
+  updateMember?(req: {
+    teamId: string
+    memberId: string
+    runtime?: RuntimeKind
+    displayName?: string
+    modelOverride?: string
+    reasoningEffort?: string
+    avatar?: string
+  }): Promise<Member>
   deleteMember(req: { teamId: string; memberId: string }): Promise<void>
   rebuildMemberSession(teamId: string, memberId: string): Promise<Member>
   createThread(req: { teamId: string; title: string; kind?: ThreadKind }): Promise<Thread>
