@@ -886,8 +886,10 @@
 .shell {
   display: flex;
   flex-direction: column;
+  flex: 1;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   color: var(--dsw-alias-label-primary, #1f2328);
   background: var(--dsw-alias-bg-base, transparent);
   font-family: var(--dsw-font-sans, system-ui, -apple-system, sans-serif);
@@ -1521,6 +1523,15 @@
   padding: 16px;
 }
 
+.contentSplit {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
 .bannerError {
   padding: 8px 14px;
   background: rgba(207, 34, 46, 0.14);
@@ -1543,6 +1554,34 @@
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 14px;
   align-items: start;
+}
+
+.grid7030 {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.grid4060 {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.splitPane {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
 }
 
 .settingsModelsBlock {
@@ -1596,6 +1635,321 @@
   grid-template-columns: repeat(4, minmax(200px, 1fr));
   gap: 12px;
   overflow-x: auto;
+  align-items: stretch;
+}
+
+.kanbanCol {
+  display: flex;
+  flex-direction: column;
+  height: clamp(450px, 75vh, 725px);
+  min-height: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.kanbanColHeader {
+  flex: 0 0 auto;
+  margin: 0 0 10px;
+}
+
+.kanbanColBody {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+
+.kanbanColBody > .tbTaskCard:last-child {
+  margin-bottom: 0;
+}
+
+.tbApprovalModule {
+  display: flex;
+  flex-direction: column;
+  max-height: clamp(260px, 38vh, 440px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tbApprovalModuleHeader {
+  flex: 0 0 auto;
+  margin: 0 0 8px;
+}
+
+.tbApprovalModuleBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+
+.tbApprovalModuleBody > .card:last-child {
+  margin-bottom: 0;
+}
+
+.tbProjectSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tbProjectSectionHeader:hover {
+  border-color: var(--dsw-alias-border-l1, #b8c0cc);
+}
+
+.tbProjectSectionToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tbFilterBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-2, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tbFilterBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+}
+
+.tbFilterBtnActive {
+  border-color: var(--dsw-alias-brand-primary, #0969da);
+  color: var(--dsw-alias-brand-primary, #0969da);
+  background: rgba(9, 105, 218, 0.08);
+}
+
+.tbFilterPopover {
+  position: fixed;
+  z-index: 1200;
+  width: 268px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-1, #f6f8fa);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.tbFilterMenuBody {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tbFilterRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tbFilterRow:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+}
+
+.tbFilterRowVal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  font-size: 12.5px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tbFilterBackBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+}
+
+.tbFilterBackBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.tbFilterBackBtn:hover {
+  color: var(--dsw-alias-label-primary, #1f2328);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+}
+
+.tbFilterSearchRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+}
+
+.tbFilterSearchInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.tbFilterOptionList {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tbFilterOption {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tbFilterOption:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+}
+
+.tbFilterOptionActive {
+  background: rgba(9, 105, 218, 0.1);
+}
+
+.tbFilterOptionMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.tbFilterOptionPrimary {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tbFilterOptionSub {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tbFilterFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+}
+
+.tbDatePopover {
+  width: 286px;
+}
+
+.tbDatePresetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+}
+
+.tbDatePresetBtn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-2, #ffffff);
+  color: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.tbDatePresetBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
+}
+
+.tbDatePresetBtnActive {
+  border-color: var(--dsw-alias-brand-primary, #0969da);
+  color: var(--dsw-alias-brand-primary, #0969da);
+  background: rgba(9, 105, 218, 0.08);
+}
+
+.tbDateRangeFields {
+  padding: 10px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.tbDateRangeField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .card {
@@ -1927,10 +2281,27 @@
   .settingsGrid {
     grid-template-columns: 1fr;
   }
+  .contentSplit {
+    overflow: auto;
+  }
+  .grid7030,
+  .grid4060 {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    height: auto;
+  }
+  .splitPane {
+    height: auto;
+    overflow-y: visible;
+    padding-right: 0;
+  }
   .tbRoleEditorGrid {
     grid-template-columns: 1fr;
   }
   .kanban {
     grid-template-columns: 1fr;
+  }
+  .kanbanCol {
+    height: 450px;
   }
 }

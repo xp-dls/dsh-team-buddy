@@ -79,9 +79,9 @@ export function RunsPage({
         </div>
       </header>
 
-      <div className={styles.content}>
-        <div className={styles.grid2}>
-          <div>
+      <div className={styles.contentSplit}>
+        <div className={styles.grid4060}>
+          <div className={styles.splitPane}>
             <div className={styles.card}>
               <h4 style={{ margin: '0 0 8px' }}>{t('runsHeading', { count: snapshot.runs.length })}</h4>
               {snapshot.runs.length === 0 ? (
@@ -142,7 +142,7 @@ export function RunsPage({
             </div>
           </div>
 
-          <aside>
+          <aside className={styles.splitPane}>
             {selected ? (
               <div className={styles.card}>
                 <h4 style={{ margin: '0 0 8px' }}>{t('runsDetailHeading')}</h4>

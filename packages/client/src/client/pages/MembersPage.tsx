@@ -508,8 +508,8 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
   ) : null
 
   return (
-    <div className={styles.grid2}>
-      <div>
+    <div className={styles.grid7030}>
+      <div className={styles.splitPane}>
         <div className={styles.card}>
           <div className={styles.row} style={{ justifyContent: 'space-between' }}>
             <h4 style={{ margin: 0 }}>
@@ -721,7 +721,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         )}
       </div>
 
-      <aside>
+      <aside className={styles.splitPane}>
         {selected ? (
           <div className={styles.card}>
             <h4 style={{ margin: '0 0 8px' }}>{t('membersDetailHeading', { handle: selected.handle })}</h4>

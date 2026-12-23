@@ -3,6 +3,12 @@ import { createPortal } from 'react-dom'
 import type { Task, TaskDiffResult, TaskStatus, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi } from '../types.js'
 import { formatTaskStatus, useI18n, type I18nKey } from '../i18n.js'
+import {
+  EMPTY_PROJECT_TASK_FILTER,
+  matchesProjectTaskFilter,
+  ProjectTaskFilters,
+  type ProjectTaskFilter,
+} from './ProjectTaskFilters.js'
 import styles from '../styles.module.css'
 
 export interface TasksPageProps {
@@ -58,6 +64,16 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
   const [taskDiff, setTaskDiff] = useState<TaskDiffResult | null>(null)
   const [loadingDiff, setLoadingDiff] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
+  const [collapsedTeamIds, setCollapsedTeamIds] = useState<Readonly<Record<string, boolean>>>({})
+  const [filtersByTeamId, setFiltersByTeamId] = useState<Readonly<Record<string, ProjectTaskFilter>>>({})
+
+  const toggleProjectCollapsed = (teamId: string) => {
+    setCollapsedTeamIds(prev => ({ ...prev, [teamId]: !prev[teamId] }))
+  }
+
+  const setProjectFilter = (teamId: string, next: ProjectTaskFilter) => {
+    setFiltersByTeamId(prev => ({ ...prev, [teamId]: next }))
+  }
 
   const visibleSnapshots =
     filterTeamId === '__all__'
@@ -310,25 +326,82 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
           </div>
         )}
 
-        {visibleSnapshots.map(snap => (
-          <section key={snap.team.id} style={{ marginBottom: 18 }}>
-            <div className={styles.row} style={{ marginBottom: 8 }}>
-              <h4 style={{ margin: 0 }}>📁 {snap.team.name}</h4>
-              <span className={styles.muted}>{snap.team.workspacePath}</span>
+        {visibleSnapshots.map(snap => {
+          const isCollapsed = Boolean(collapsedTeamIds[snap.team.id])
+          const projectFilter = filtersByTeamId[snap.team.id] ?? EMPTY_PROJECT_TASK_FILTER
+          const filteredTasks = snap.tasks.filter(task => matchesProjectTaskFilter(task, projectFilter))
+          const colCounts = COLUMNS.map(col => ({
+            col,
+            items: filteredTasks.filter(
+              task =>
+                task.status === col.status ||
+                (col.status === 'in_progress' && (task.status === 'blocked' || task.status === 'paused')),
+            ),
+          }))
+          return (
+          <section key={snap.team.id} data-tb-tasks-project={snap.team.id} style={{ marginBottom: 18 }}>
+            <div
+              className={styles.tbProjectSectionHeader}
+              onClick={() => toggleProjectCollapsed(snap.team.id)}
+            >
+              <button
+                type="button"
+                className={styles.tbProjectSectionToggle}
+                aria-expanded={!isCollapsed}
+                aria-label={t('tasksProjectToggleAria', { name: snap.team.name })}
+                onClick={e => {
+                  e.stopPropagation()
+                  toggleProjectCollapsed(snap.team.id)
+                }}
+              >
+                <span aria-hidden="true" style={{ fontSize: 12, width: 12, display: 'inline-block' }}>
+                  {isCollapsed ? '▸' : '▾'}
+                </span>
+                <h4 style={{ margin: 0, whiteSpace: 'nowrap' }}>📁 {snap.team.name}</h4>
+                <span className={styles.muted} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {snap.team.workspacePath}
+                </span>
+              </button>
+              <div className={styles.row} style={{ gap: 6, flexShrink: 0 }}>
+                {isCollapsed ? (
+                  colCounts.map(({ col, items }) => (
+                    <span key={col.status} className={styles.badge}>
+                      {t(col.labelKey)} {items.length}
+                    </span>
+                  ))
+                ) : (
+                  <ProjectTaskFilters
+                    teamId={snap.team.id}
+                    teamName={snap.team.name}
+                    members={snap.members}
+                    filter={projectFilter}
+                    onChange={next => setProjectFilter(snap.team.id, next)}
+                  />
+                )}
+                <button
+                  type="button"
+                  className={styles.btn}
+                  style={{ padding: '2px 8px', fontSize: 11.5 }}
+                  aria-expanded={!isCollapsed}
+                  onClick={e => {
+                    e.stopPropagation()
+                    toggleProjectCollapsed(snap.team.id)
+                  }}
+                >
+                  {isCollapsed ? t('tasksProjectExpand') : t('tasksProjectCollapse')}
+                </button>
+              </div>
             </div>
 
+            {!isCollapsed && (
             <div className={styles.kanban}>
-              {COLUMNS.map(col => {
-                const items = snap.tasks.filter(
-                  task =>
-                    task.status === col.status ||
-                    (col.status === 'in_progress' && (task.status === 'blocked' || task.status === 'paused')),
-                )
+              {colCounts.map(({ col, items }) => {
                 return (
-                  <div key={col.status} className={styles.card}>
-                    <h4 style={{ margin: '0 0 10px' }}>
+                  <div key={col.status} className={`${styles.card} ${styles.kanbanCol}`} data-tb-kanban-col={col.status}>
+                    <h4 className={styles.kanbanColHeader}>
                       {t(col.labelKey)} ({items.length})
                     </h4>
+                    <div className={styles.kanbanColBody}>
                     {items.map(task => {
                       const needsHumanConfirm =
                         task.status === 'review' &&
@@ -649,12 +722,15 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                         </div>
                       )
                     })}
+                    </div>
                   </div>
                 )
               })}
             </div>
+            )}
           </section>
-        ))}
+          )
+        })}
       </div>
 
       {removingTask &&

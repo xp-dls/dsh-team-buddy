@@ -2246,4 +2246,127 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       ),
     )
   })
+
+  it('supports per-project collapse/expand, owner/reviewer drill-down filters, date range filter, and hides filters when collapsed on TasksPage', async () => {
+    const base = buildFixtureSnapshot()
+    const snap: TeamSnapshot = {
+      ...base,
+      members: [
+        base.members[0]!,
+        {
+          ...base.members[0]!,
+          id: 'member-2',
+          handle: 'coder',
+          displayName: '开发工程师',
+          dmThreadId: 'th-dm-2',
+        },
+      ],
+      tasks: [
+        {
+          id: 'task-filter-1',
+          teamId: 'team-1',
+          threadId: 'th-main',
+          title: 'Alpha Auth Task',
+          description: 'Build auth flow',
+          acceptance: 'Tests pass',
+          kind: 'work',
+          status: 'open',
+          ownerMemberId: 'member-1',
+          reviewerMemberId: 'member-2',
+          workspaceMode: 'worktree',
+          createdAt: '2026-12-20T08:00:00.000Z',
+          updatedAt: '2026-12-20T08:00:00.000Z',
+        },
+        {
+          id: 'task-filter-2',
+          teamId: 'team-1',
+          threadId: 'th-main',
+          title: 'Beta Docs Task',
+          description: 'Write docs',
+          acceptance: 'Docs reviewed',
+          kind: 'work',
+          status: 'review',
+          ownerMemberId: 'member-2',
+          reviewerMemberId: 'human',
+          workspaceMode: 'worktree',
+          createdAt: '2026-12-23T08:00:00.000Z',
+          updatedAt: '2026-12-23T08:00:00.000Z',
+        },
+      ],
+    }
+    const api = makeMockApi(snap)
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: /任务看板/ }))
+    const projectSection = await waitFor(() => {
+      const el = document.querySelector('[data-tb-tasks-project="team-1"]') as HTMLElement | null
+      expect(el).toBeTruthy()
+      return el!
+    })
+    // Expanded by default: 4 kanban columns + filter buttons visible
+    expect(projectSection.querySelectorAll('[data-tb-kanban-col]').length).toBe(4)
+    expect(within(projectSection).getByText('Alpha Auth Task')).toBeTruthy()
+    expect(within(projectSection).getByText('Beta Docs Task')).toBeTruthy()
+    expect(within(projectSection).getByRole('button', { name: '筛选条件' })).toBeTruthy()
+    expect(within(projectSection).getByRole('button', { name: '日期' })).toBeTruthy()
+
+    // 1. Open '筛选条件' -> drill into '负责人' -> search 'coder' -> select @coder
+    fireEvent.click(within(projectSection).getByRole('button', { name: '筛选条件' }))
+    const filterDialog = screen.getByRole('dialog', { name: 'Core Repo Team 筛选条件' })
+    fireEvent.click(within(filterDialog).getByRole('button', { name: /负责人/ }))
+    const searchInput = within(filterDialog).getByLabelText('筛选或输入成员名...')
+    fireEvent.change(searchInput, { target: { value: 'coder' } })
+    fireEvent.click(within(filterDialog).getByRole('option', { name: /@coder/ }))
+    expect(within(projectSection).queryByText('Alpha Auth Task')).toBeNull()
+    expect(within(projectSection).getByText('Beta Docs Task')).toBeTruthy()
+
+    // Clear criteria filter
+    fireEvent.click(within(filterDialog).getByRole('button', { name: '清除筛选' }))
+    expect(within(projectSection).getByText('Alpha Auth Task')).toBeTruthy()
+    expect(within(projectSection).getByText('Beta Docs Task')).toBeTruthy()
+
+    // Also test '评审人' filter -> select @coder (matches Alpha Auth Task only)
+    fireEvent.click(within(filterDialog).getByRole('button', { name: /评审人/ }))
+    fireEvent.click(within(filterDialog).getByRole('option', { name: /@coder/ }))
+    expect(within(projectSection).getByText('Alpha Auth Task')).toBeTruthy()
+    expect(within(projectSection).queryByText('Beta Docs Task')).toBeNull()
+    fireEvent.click(within(filterDialog).getByRole('button', { name: '清除筛选' }))
+
+    // 2. Open '日期' popover -> choose custom range 2026-12-22 ~ 2026-12-23 -> matches Beta Docs Task only
+    fireEvent.click(within(projectSection).getByRole('button', { name: '日期' }))
+    const dateDialog = screen.getByRole('dialog', { name: 'Core Repo Team 日期' })
+    fireEvent.change(within(dateDialog).getByLabelText('Core Repo Team 开始日期'), { target: { value: '2026-12-22' } })
+    fireEvent.change(within(dateDialog).getByLabelText('Core Repo Team 结束日期'), { target: { value: '2026-12-23' } })
+    expect(within(projectSection).queryByText('Alpha Auth Task')).toBeNull()
+    expect(within(projectSection).getByText('Beta Docs Task')).toBeTruthy()
+    fireEvent.click(within(dateDialog).getByRole('button', { name: '完成' }))
+
+    // 3. Collapse project section -> kanban & filter buttons hidden, summary badges & expand button visible
+    fireEvent.click(within(projectSection).getByRole('button', { name: '收起' }))
+    expect(projectSection.querySelectorAll('[data-tb-kanban-col]').length).toBe(0)
+    expect(projectSection.querySelector('[data-tb-project-filters="team-1"]')).toBeNull()
+    expect(within(projectSection).getByRole('button', { name: '展开' })).toBeTruthy()
+    expect(within(projectSection).getByText('待验收 1')).toBeTruthy()
+
+    // Expand again -> columns & filter buttons restored
+    fireEvent.click(within(projectSection).getByRole('button', { name: '展开' }))
+    expect(projectSection.querySelectorAll('[data-tb-kanban-col]').length).toBe(4)
+    expect(projectSection.querySelector('[data-tb-project-filters="team-1"]')).toBeTruthy()
+
+    // 4. ApprovalsPage also supports per-project collapse/expand and separate scrollable pending/history modules
+    fireEvent.click(screen.getByRole('button', { name: /审批队列/ }))
+    const approvalSection = await waitFor(() => {
+      const el = document.querySelector('[data-tb-approvals-project="team-1"]') as HTMLElement | null
+      expect(el).toBeTruthy()
+      return el!
+    })
+    expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(2)
+    fireEvent.click(within(approvalSection).getByRole('button', { name: '收起' }))
+    expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(0)
+    expect(within(approvalSection).getByRole('button', { name: '展开' })).toBeTruthy()
+    expect(within(approvalSection).getByText('待审批（1）')).toBeTruthy()
+    fireEvent.click(within(approvalSection).getByRole('button', { name: '展开' }))
+    expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(2)
+  })
 })

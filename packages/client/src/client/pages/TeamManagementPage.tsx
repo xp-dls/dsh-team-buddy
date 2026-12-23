@@ -96,7 +96,7 @@ export function TeamManagementPage({
         </button>
       </nav>
 
-      <div className={styles.content}>
+      <div className={styles.contentSplit}>
         {subTab === 'roles' && (
           <RolesPage snapshot={snapshot} api={api} onRefresh={() => onRefresh(snapshot.team.id)} />
         )}

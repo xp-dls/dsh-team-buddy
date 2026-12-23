@@ -583,8 +583,8 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
   }
 
   return (
-    <div className={styles.grid2}>
-      <div>
+    <div className={styles.grid7030}>
+      <div className={styles.splitPane}>
         <div className={styles.card}>
           <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 10 }}>
             <h4 style={{ margin: 0 }}>{t('rolesAvailableHeading')}</h4>
@@ -796,7 +796,7 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
         </div>
       </div>
 
-      <aside>
+      <aside className={styles.splitPane}>
         <div className={styles.card}>
           <h4 style={{ margin: '0 0 8px' }}>{t('rolesPreviewHeading')}</h4>
           {!preview ? (
