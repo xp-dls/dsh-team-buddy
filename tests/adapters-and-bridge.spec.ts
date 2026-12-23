@@ -47,6 +47,15 @@ import {
   renderAntigravityAgentMd,
   resolveAntigravityModelId,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
+import {
+  buildClaudeMcpConfig,
+  buildClaudeSpawnArgs,
+  ClaudeRuntimeAdapter,
+  evaluateClaudeToolPermission,
+  parseClaudeAuthStatusOutput,
+  parseClaudeInitializeModels,
+  parseClaudeVersionOutput,
+} from '@dsh-team-buddy/dsh-team-buddy/adapters/claude'
 import { TeamBridgeMcpServer } from '@dsh-team-buddy/dsh-team-buddy/bridge'
 import {
   RolePackStore,
@@ -4494,5 +4503,155 @@ workspace:
       'human',
     ])
     expect(extractMentions('（@dev-1、@qa_2）：完成 @product.')).toEqual(['dev-1', 'qa_2', 'product'])
+  })
+
+  it('ClaudeRuntimeAdapter (2.1.356): parses version/auth/initialize models, builds strict MCP + effort spawn args, enforces tool permissions, and materializes zero-pollution skills', async () => {
+    // 1. Version & auth parsers
+    expect(parseClaudeVersionOutput('2.1.356 (Claude Code)\n')).toBe('2.1.356')
+    expect(parseClaudeAuthStatusOutput('{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}')).toEqual({
+      loggedIn: true,
+      authMethod: 'oauth_token',
+      apiProvider: 'firstParty',
+    })
+
+    // 2. Claude Code 2.1.356 `initialize` models parser preserves supportedEffortLevels and default model
+    const claudeModels = parseClaudeInitializeModels({
+      models: [
+        {
+          value: 'default',
+          resolvedModel: 'deepseek-flash[1m]',
+          displayName: 'Default (recommended)',
+          description: 'Use default model',
+          supportsEffort: true,
+          supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+        {
+          value: 'opus',
+          resolvedModel: 'deepseek-flash[1m]',
+          displayName: 'deepseek-flash[1m]',
+          description: 'Custom Opus model',
+          supportsEffort: true,
+          supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+        {
+          value: 'fable',
+          resolvedModel: 'claude-fable-5-2',
+          displayName: 'Fable',
+          description: 'Fable 5.2',
+          supportsEffort: true,
+          supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+        {
+          value: 'deepseek-flash[1m]',
+          resolvedModel: 'deepseek-flash[1m]',
+          displayName: 'deepseek-flash[1m]',
+          description: 'Custom model',
+          supportsEffort: true,
+          supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+      ],
+    })
+    expect(claudeModels.map(m => ({ id: m.id, label: m.label, isDefault: m.isDefault, efforts: m.supportedReasoningEfforts?.map(e => e.id) }))).toEqual([
+      { id: 'opus', label: 'Opus (deepseek-flash[1m])', isDefault: undefined, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'fable', label: 'Fable', isDefault: undefined, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'deepseek-flash[1m]', label: 'deepseek-flash[1m]', isDefault: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    ])
+
+    // 3. Materialize zero-pollution skills + mcp-config.json + system-prompt.md
+    const wsDir = await makeTempDir('tb-claude-ws-')
+    const rtDir = await makeTempDir('tb-claude-rt-')
+    const roleStore = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
+    const pptRole = (await roleStore.listEffectiveRoles()).find(r => r.id === 'ppt-implement')!
+    expect(pptRole.config.runtime.allowed).toContain('claude')
+
+    const bridgeSpec = {
+      endpoint: 'http://127.0.0.1:45678',
+      token: 'tok-claude-test',
+      memberId: 'member-claude-1',
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
+      allowedTools: ['tb_post', 'tb_task_update'],
+    }
+    const mcpCfg = buildClaudeMcpConfig(pptRole, bridgeSpec)
+    expect(mcpCfg.mcpServers.team).toBeTruthy()
+    expect((mcpCfg.mcpServers.team as { env?: Record<string, string> }).env?.TB_BRIDGE_TOKEN).toBe('tok-claude-test')
+
+    const claudeAdapter = new ClaudeRuntimeAdapter()
+    const mat = await claudeAdapter.materialize({
+      team: { id: 't-cl', workspaceId: 'w-cl', name: 'ClaudeTeam', workspacePath: wsDir, createdAt: '' },
+      member: {
+        id: 'member-claude-1',
+        teamId: 't-cl',
+        roleId: 'ppt-implement',
+        roleScope: 'global',
+        runtime: 'claude',
+        handle: 'claude-ppt',
+        displayName: 'Claude PPT',
+        state: 'idle',
+        modelOverride: 'fable',
+        reasoningEffort: 'xhigh',
+        configHash: pptRole.packHash,
+        configStale: false,
+        consecutiveFailures: 0,
+        todayTokens: 0,
+        totalTokens: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+      role: pptRole,
+      worktreePath: wsDir,
+      memberRootDir: rtDir,
+      runtimeDir: rtDir,
+      stableInstructions: pptRole.charterContent,
+      bridge: bridgeSpec,
+      resolveSecret: () => undefined,
+    })
+    expect(mat.runtime).toBe('claude')
+    expect(mat.managedWorktreePaths).toEqual([])
+    expect(mat.configPreview).toContain('model = "fable"')
+    expect(mat.configPreview).toContain('effort = "xhigh"')
+    expect(String(mat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
+    expect(String(mat.metadata.stableInstructions)).toContain('workbuddy-pptx')
+
+    // 4. Spawn args include stream-json, strict-mcp-config, effort, model, permission-prompt-tool stdio, and resume/session-id
+    const freshArgs = buildClaudeSpawnArgs({
+      sessionId: '11111111-1111-4111-8111-111111111111',
+      resume: false,
+      mcpConfigPath: String(mat.metadata.mcpConfigPath),
+      systemPromptFile: String(mat.metadata.systemPromptFile),
+      claudeRuntimeDir: String(mat.metadata.claudeDir),
+      role: pptRole,
+      permissionMode: 'acceptEdits',
+      model: 'fable',
+      reasoningEffort: 'xhigh',
+    })
+    expect(freshArgs).toContain('--input-format')
+    expect(freshArgs).toContain('stream-json')
+    expect(freshArgs).toContain('--strict-mcp-config')
+    expect(freshArgs).toContain('--permission-prompt-tool')
+    expect(freshArgs).toContain('--session-id')
+    expect(freshArgs).toContain('--model')
+    expect(freshArgs).toContain('fable')
+    expect(freshArgs).toContain('--effort')
+    expect(freshArgs).toContain('xhigh')
+    expect(freshArgs).toContain('--allowedTools')
+    expect(freshArgs).toContain('mcp__team__*')
+
+    const resumeArgs = buildClaudeSpawnArgs({
+      sessionId: '11111111-1111-4111-8111-111111111111',
+      resume: true,
+      mcpConfigPath: String(mat.metadata.mcpConfigPath),
+      systemPromptFile: String(mat.metadata.systemPromptFile),
+      claudeRuntimeDir: String(mat.metadata.claudeDir),
+      role: pptRole,
+      permissionMode: 'bypassPermissions',
+    })
+    expect(resumeArgs).toContain('--resume')
+    expect(resumeArgs).toContain('--allow-dangerously-skip-permissions')
+
+    // 5. Permission bridge auto-allows mcp__team__tb_* & in-scope tools, blocks destructive shell commands
+    expect(evaluateClaudeToolPermission('mcp__team__tb_post', { body: 'hi' }, pptRole).autoAllow).toBe(true)
+    expect(evaluateClaudeToolPermission('Edit', { file_path: 'deck.py' }, pptRole).autoAllow).toBe(true)
+    expect(evaluateClaudeToolPermission('Bash', { command: 'rm -rf /tmp/foo' }, pptRole).autoAllow).toBe(false)
+    expect(evaluateClaudeToolPermission('Bash', { command: 'git push --force origin main' }, pptRole).autoAllow).toBe(false)
   })
 })

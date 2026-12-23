@@ -18,6 +18,7 @@
     "packages/adapters/dsh/lib/**/*",
     "packages/adapters/codex/lib/**/*",
     "packages/adapters/antigravity/lib/**/*",
+    "packages/adapters/claude/lib/**/*",
     "packages/bridge/lib/**/*",
     "packages/tools/lib/**/*",
     "packages/client/lib/**/*",
@@ -85,6 +86,10 @@
     "./adapters/antigravity": {
       "types": "./packages/adapters/antigravity/lib/index.d.ts",
       "default": "./packages/adapters/antigravity/lib/index.js"
+    },
+    "./adapters/claude": {
+      "types": "./packages/adapters/claude/lib/index.d.ts",
+      "default": "./packages/adapters/claude/lib/index.js"
     },
     "./package.json": "./package.json"
   },

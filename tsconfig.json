@@ -29,7 +29,8 @@
       "@dsh-team-buddy/dsh-team-buddy/adapters/contract": ["./packages/adapters/contract/src/index.ts"],
       "@dsh-team-buddy/dsh-team-buddy/adapters/dsh": ["./packages/adapters/dsh/src/index.ts"],
       "@dsh-team-buddy/dsh-team-buddy/adapters/codex": ["./packages/adapters/codex/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/antigravity": ["./packages/adapters/antigravity/src/index.ts"]
+      "@dsh-team-buddy/dsh-team-buddy/adapters/antigravity": ["./packages/adapters/antigravity/src/index.ts"],
+      "@dsh-team-buddy/dsh-team-buddy/adapters/claude": ["./packages/adapters/claude/src/index.ts"]
     }
   },
   "include": [

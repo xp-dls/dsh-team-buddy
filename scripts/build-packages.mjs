@@ -21,6 +21,7 @@ const mappings = [
   ['dist/packages/adapters/dsh/src', 'packages/adapters/dsh/lib'],
   ['dist/packages/adapters/codex/src', 'packages/adapters/codex/lib'],
   ['dist/packages/adapters/antigravity/src', 'packages/adapters/antigravity/lib'],
+  ['dist/packages/adapters/claude/src', 'packages/adapters/claude/lib'],
 ]
 
 for (const [srcRel, dstRel] of mappings) {

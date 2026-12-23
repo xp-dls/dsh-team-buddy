@@ -13,6 +13,7 @@ const targets = [
   'packages/adapters/dsh/lib',
   'packages/adapters/codex/lib',
   'packages/adapters/antigravity/lib',
+  'packages/adapters/claude/lib',
 ]
 
 for (const rel of targets) {

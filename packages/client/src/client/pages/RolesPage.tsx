@@ -27,13 +27,15 @@ description: Project-specific role with custom skills and AGENTS.md
 charter: ./AGENTS.md
 runtime:
   default: dsh
-  allowed: [dsh, codex, antigravity]
+  allowed: [dsh, codex, antigravity, claude]
   options:
     codex:
       approvalPolicy: never
       sandbox: danger-full-access
     antigravity:
       commandExecutionPolicy: auto
+    claude:
+      permissionMode: acceptEdits
 capabilities:
   fs: read
   shell: readonly
@@ -55,6 +57,7 @@ budget:
 function buildFallbackRoleYaml(pack: LoadedRolePack): string {
   const codexOpts = pack.config.runtime.options?.codex
   const agyOpts = pack.config.runtime.options?.antigravity
+  const claudeOpts = pack.config.runtime.options?.claude
   return [
     'apiVersion: team-buddy/v1',
     'kind: Role',
@@ -71,6 +74,8 @@ function buildFallbackRoleYaml(pack: LoadedRolePack): string {
     `      sandbox: ${codexOpts?.sandbox ?? (pack.config.capabilities.fs === 'write' ? 'workspace-write' : 'read-only')}`,
     '    antigravity:',
     `      commandExecutionPolicy: ${agyOpts?.commandExecutionPolicy ?? 'sandbox'}`,
+    '    claude:',
+    `      permissionMode: ${claudeOpts?.permissionMode ?? (pack.config.capabilities.fs === 'write' ? 'acceptEdits' : 'auto')}`,
     'capabilities:',
     `  fs: ${pack.config.capabilities.fs}`,
     `  shell: ${pack.config.capabilities.shell}`,
@@ -116,8 +121,8 @@ function readYamlOption(yamlText: string, key: 'sandbox' | 'approvalPolicy' | 'c
 
 function setYamlRuntimeOption(
   yamlText: string,
-  section: 'codex' | 'antigravity',
-  key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy',
+  section: 'codex' | 'antigravity' | 'claude',
+  key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy' | 'permissionMode',
   value: string,
 ): string {
   const existingRe = new RegExp(`^(\\s*)${key}:\\s*.*$`, 'm')
@@ -166,6 +171,7 @@ function RolePackFields({
   const codexSandbox = readYamlOption(roleYamlText, 'sandbox', 'workspace-write')
   const codexApproval = readYamlOption(roleYamlText, 'approvalPolicy', 'never')
   const agyExecPolicy = readYamlOption(roleYamlText, 'commandExecutionPolicy', 'sandbox')
+  const claudePermMode = readYamlOption(roleYamlText, 'permissionMode', 'acceptEdits')
 
   return (
     <>
@@ -230,6 +236,29 @@ function RolePackFields({
               <option value="sandbox">sandbox</option>
               <option value="auto">auto</option>
               <option value="eager">eager</option>
+            </select>
+          </div>
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <label className={styles.muted} htmlFor={`${idPrefix}-claude-perm`}>
+              {t('rolesClaudePermModeLabel')}
+            </label>
+            <select
+              id={`${idPrefix}-claude-perm`}
+              className={styles.select}
+              style={{ marginTop: 4 }}
+              value={claudePermMode}
+              onChange={e =>
+                onRoleYamlChange(
+                  setYamlRuntimeOption(roleYamlText, 'claude', 'permissionMode', e.target.value),
+                )
+              }
+            >
+              <option value="acceptEdits">acceptEdits</option>
+              <option value="auto">auto</option>
+              <option value="bypassPermissions">bypassPermissions</option>
+              <option value="manual">manual</option>
+              <option value="dontAsk">dontAsk</option>
+              <option value="plan">plan</option>
             </select>
           </div>
         </div>
@@ -814,6 +843,12 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
               <pre className={`${styles.pre} ${styles.mono}`}>{preview.codexConfigPreview}</pre>
               <h5>{t('rolesPreviewAgyAgent')}</h5>
               <pre className={`${styles.pre} ${styles.mono}`}>{preview.antigravityAgentMd}</pre>
+              {preview.claudeConfigPreview && (
+                <>
+                  <h5>{t('rolesPreviewClaudeConfig')}</h5>
+                  <pre className={`${styles.pre} ${styles.mono}`}>{preview.claudeConfigPreview}</pre>
+                </>
+              )}
               <h5>{t('rolesPreviewExclude')}</h5>
               <pre className={`${styles.pre} ${styles.mono}`}>
                 {preview.antigravityExcludeEntries.join('\n') || t('none')}

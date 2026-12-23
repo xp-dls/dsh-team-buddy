@@ -118,7 +118,7 @@ export function CreateMemberModal({
     [selectableRoles, roleKey],
   )
 
-  const allowedRuntimes: readonly RuntimeKind[] = selectedRole?.config.runtime.allowed ?? ['dsh', 'codex', 'antigravity']
+  const allowedRuntimes: readonly RuntimeKind[] = selectedRole?.config.runtime.allowed ?? ['dsh', 'codex', 'antigravity', 'claude']
 
   useEffect(() => {
     if (selectedRole && !selectedRole.config.runtime.allowed.includes(runtime)) {

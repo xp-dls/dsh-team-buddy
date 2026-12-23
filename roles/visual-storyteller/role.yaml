@@ -11,16 +11,20 @@ runtime:
     - dsh
     - codex
     - antigravity
+    - claude
   model:
     dsh: ""
     codex: ""
     antigravity: ""
+    claude: ""
   options:
     codex:
       approvalPolicy: never
       sandbox: danger-full-access
     antigravity:
       commandExecutionPolicy: auto
+    claude:
+      permissionMode: acceptEdits
 capabilities:
   fs: write
   shell: readonly

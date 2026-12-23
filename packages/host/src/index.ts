@@ -44,6 +44,7 @@ import {
 import { DshRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
 import { CodexRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/codex'
 import { AntigravityRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
+import { ClaudeRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/claude'
 import { registerNativeToolDispatcher } from '@dsh-team-buddy/dsh-team-buddy/tools'
 import { TeamBuddyEngine } from './service.js'
 
@@ -99,6 +100,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
         dsh: this.dshAdapter,
         codex: new CodexRuntimeAdapter(),
         antigravity: new AntigravityRuntimeAdapter(),
+        claude: new ClaudeRuntimeAdapter(),
       },
     })
 

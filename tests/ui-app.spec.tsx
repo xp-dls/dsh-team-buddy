@@ -56,7 +56,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
           name: 'Reviewer',
           description: 'Code reviewer',
           charter: './AGENTS.md',
-          runtime: { default: 'dsh', allowed: ['dsh', 'codex', 'antigravity'] },
+          runtime: { default: 'dsh', allowed: ['dsh', 'codex', 'antigravity', 'claude'] },
           capabilities: { fs: 'read', shell: 'readonly', network: false, mcp: ['team'] },
           skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
           workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
@@ -155,6 +155,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
         dsh: { runtime: 'dsh', available: true, version: '0.2.2-rc.5', capabilities: ['native-session'], checkedAt: now },
         codex: { runtime: 'codex', available: true, version: '0.171.0', capabilities: ['app-server'], checkedAt: now },
         antigravity: { runtime: 'antigravity', available: true, version: '1.5.25', capabilities: ['acp-v1'], checkedAt: now },
+        claude: { runtime: 'claude', available: true, version: '2.1.356', mode: 'claude-stream-json', capabilities: ['stream-json-v2'], checkedAt: now },
       },
     },
   }
@@ -229,6 +230,19 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
       antigravity: {
         runtime: 'antigravity',
         models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }],
+        fetchedAt: new Date().toISOString(),
+      },
+      claude: {
+        runtime: 'claude',
+        models: [
+          {
+            id: 'fable',
+            label: 'Fable',
+            isDefault: true,
+            defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }, { id: 'max' }],
+          },
+        ],
         fetchedAt: new Date().toISOString(),
       },
     }),
@@ -1061,6 +1075,11 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       antigravity: {
         runtime: 'antigravity' as const,
         models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }],
+        fetchedAt: new Date().toISOString(),
+      },
+      claude: {
+        runtime: 'claude' as const,
+        models: [{ id: 'fable', label: 'Fable', isDefault: true }],
         fetchedAt: new Date().toISOString(),
       },
     }))
@@ -2188,6 +2207,19 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         ],
         fetchedAt: new Date().toISOString(),
       },
+      claude: {
+        runtime: 'claude' as const,
+        models: [
+          {
+            id: 'fable',
+            label: 'Fable',
+            isDefault: true,
+            defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }, { id: 'max' }],
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
     }))
 
     const api = makeMockApi(base, { addMember, listRuntimeModels })
@@ -2468,6 +2500,37 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         expect.objectContaining({
           handle: 'qa-otter',
           avatar: 'otter',
+        }),
+      ),
+    )
+
+    // 4. SettingsPage shows Claude Code CLI (2.1.356) runtime health + supported models,
+    //    and CreateMemberModal supports selecting Claude Code CLI + model + effort ('max')
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
+    fireEvent.click(screen.getByRole('button', { name: '设置与健康' }))
+    const claudeHealthCard = await waitFor(() => {
+      const el = document.querySelector('[data-tb-runtime-health="claude"]') as HTMLElement | null
+      expect(el).toBeTruthy()
+      return el!
+    })
+    expect(within(claudeHealthCard).getByText('Claude Code CLI')).toBeTruthy()
+    expect(within(claudeHealthCard).getByText('2.1.356')).toBeTruthy()
+    expect(within(claudeHealthCard).getByText('Fable')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
+    const claudeModal = await screen.findByRole('dialog', { name: '添加团队成员' })
+    fireEvent.change(within(claudeModal).getByLabelText('Harness / 运行时'), { target: { value: 'claude' } })
+    const claudeEffort = within(claudeModal).getByLabelText('推理强度（可选）') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(claudeEffort.options).map(o => o.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max']))
+    fireEvent.change(claudeEffort, { target: { value: 'max' } })
+    fireEvent.change(within(claudeModal).getByLabelText('成员代号（不可重复，同时作为对话名称）'), { target: { value: 'claude-dev' } })
+    fireEvent.click(within(claudeModal).getByRole('button', { name: '创建成员' }))
+    await waitFor(() =>
+      expect(addMember).toHaveBeenCalledWith(
+        expect.objectContaining({
+          handle: 'claude-dev',
+          runtime: 'claude',
+          reasoningEffort: 'max',
         }),
       ),
     )

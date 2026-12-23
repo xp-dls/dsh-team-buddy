@@ -525,6 +525,23 @@ export class RolePackStore {
       pack.charterContent.trim(),
     ].join('\n')
 
+    const claudePermissionMode =
+      pack.config.runtime.options?.claude?.permissionMode ??
+      (pack.config.capabilities.fs === 'write' ? 'acceptEdits' : 'auto')
+
+    const claudePreview = [
+      `# Claude Code CLI runtime preview (2.1.356 stream-json)`,
+      `permissionMode = "${claudePermissionMode}"`,
+      `model = "${pack.config.runtime.model?.claude || '<inherit default>'}"`,
+      `# Skills materialized into external runtime dir (--add-dir, zero worktree pollution):`,
+      ...(pack.skills.length > 0
+        ? pack.skills.map(s => `#   ${s.name} (${s.source})`)
+        : ['#   (none)']),
+      `# MCP injected via --mcp-config --strict-mcp-config:`,
+      `#   mcpServers.team = team-bridge stdio (session-scoped Bearer token)`,
+      ...externalMcpNames.map(s => `#   mcpServers.${s} = ${pack.mcp.mcpServers[s]?.command ?? pack.mcp.mcpServers[s]?.url ?? ''}`),
+    ].join('\n')
+
     if (pack.highRiskFlags.length > 0) {
       warnings.push(`High-risk capabilities declared: ${pack.highRiskFlags.join(', ')}`)
     }
@@ -536,6 +553,7 @@ export class RolePackStore {
       codexConfigPreview: codexPreview,
       antigravityAgentMd: agyAgentMd,
       antigravityExcludeEntries: agyExcludeEntries,
+      claudeConfigPreview: claudePreview,
       warnings,
     }
   }

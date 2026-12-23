@@ -388,6 +388,7 @@ function classifyToolCall(dirPath: string, info: SharedRunToolCallInfo): Pending
   if (
     lowerName.startsWith('tb_') ||
     lowerName.includes('mcp_team_tb_') ||
+    lowerName.includes('mcp__team__tb_') ||
     READONLY_TOOL_NAMES.has(lowerName)
   ) {
     return { kind: 'readonly' }

@@ -236,6 +236,7 @@ export const en = {
   runtimeDsh: 'DSH Native',
   runtimeCodex: 'Codex CLI',
   runtimeAntigravity: 'Antigravity ACP',
+  runtimeClaude: 'Claude Code CLI',
   scopeProject: 'project',
   scopeGlobal: 'global',
   threadKindMain: 'main',
@@ -473,6 +474,7 @@ export const en = {
   rolesCodexSandboxDangerFull: 'danger-full-access (Unrestricted — fixes Windows Error 1385)',
   rolesCodexApprovalLabel: 'Codex Approval Policy',
   rolesAgyExecPolicyLabel: 'Antigravity Command Policy',
+  rolesClaudePermModeLabel: 'Claude Code Permission Mode',
   rolesMcpLabel: 'mcp.json (Sole external MCP source; never define "team")',
   rolesSkillsSectionLabel: 'Role Skills (skills/<name>/SKILL.md)',
   rolesAddSkillBtn: '+ Add Skill',
@@ -490,6 +492,7 @@ export const en = {
   rolesPreviewDshPreset: 'DSH Preset YAML',
   rolesPreviewCodexConfig: 'Codex Config',
   rolesPreviewAgyAgent: 'Antigravity agent.md',
+  rolesPreviewClaudeConfig: 'Claude Code CLI (stream-json)',
   rolesPreviewExclude: 'Managed .git/info/exclude',
 
   // RunsPage
@@ -795,6 +798,7 @@ export const zh: Record<I18nKey, string> = {
   runtimeDsh: 'DSH 原生',
   runtimeCodex: 'Codex CLI',
   runtimeAntigravity: 'Antigravity ACP',
+  runtimeClaude: 'Claude Code CLI',
   scopeProject: '项目级',
   scopeGlobal: '全局',
   threadKindMain: '主对话',
@@ -1032,6 +1036,7 @@ export const zh: Record<I18nKey, string> = {
   rolesCodexSandboxDangerFull: 'danger-full-access（非受限沙箱 — 解决 Windows 错误 1385）',
   rolesCodexApprovalLabel: 'Codex 审批策略',
   rolesAgyExecPolicyLabel: 'Antigravity 命令策略',
+  rolesClaudePermModeLabel: 'Claude Code 权限模式',
   rolesMcpLabel: 'mcp.json（唯一外部 MCP 定义，禁止声明 "team"）',
   rolesSkillsSectionLabel: '角色专属 Skills（skills/<name>/SKILL.md）',
   rolesAddSkillBtn: '+ 添加 Skill',
@@ -1048,6 +1053,7 @@ export const zh: Record<I18nKey, string> = {
   rolesPreviewDshPreset: 'DSH Preset YAML',
   rolesPreviewCodexConfig: 'Codex 配置',
   rolesPreviewAgyAgent: 'Antigravity agent.md',
+  rolesPreviewClaudeConfig: 'Claude Code CLI（stream-json）',
   rolesPreviewExclude: '受管 .git/info/exclude',
 
   // RunsPage
@@ -1181,6 +1187,7 @@ export function useI18n(): I18nContextValue {
 export function formatRuntime(t: TranslateFn, runtime: RuntimeKind): string {
   if (runtime === 'dsh') return t('runtimeDsh')
   if (runtime === 'codex') return t('runtimeCodex')
+  if (runtime === 'claude') return t('runtimeClaude')
   return t('runtimeAntigravity')
 }
 
