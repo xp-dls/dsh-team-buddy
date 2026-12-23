@@ -798,6 +798,7 @@ export class TeamBuddyEngine {
           handle: tmpl.handle,
           displayName: tmpl.displayName,
           modelOverride: tmpl.modelOverride,
+          reasoningEffort: tmpl.reasoningEffort,
         })
       } catch {
         // Skip if global role was removed or archived in target team
@@ -921,6 +922,7 @@ export class TeamBuddyEngine {
     handle: string
     displayName?: string
     modelOverride?: string
+    reasoningEffort?: string
     requestId?: string
   }): Promise<Member> {
     const trimmedHandle = params.handle.trim().replace(/^@/, '')
@@ -951,6 +953,7 @@ export class TeamBuddyEngine {
           handle: trimmedHandle,
           displayName: params.displayName,
           modelOverride: params.modelOverride,
+          reasoningEffort: params.reasoningEffort,
           requestId: params.requestId ? `${params.requestId}:${t.id}` : undefined,
         })
         if (t.id === params.teamId) {
@@ -980,6 +983,7 @@ export class TeamBuddyEngine {
     handle: string
     displayName?: string
     modelOverride?: string
+    reasoningEffort?: string
     requestId?: string
   }): Promise<Member> {
     const team = this.requireTeam(params.teamId)
@@ -1020,6 +1024,7 @@ export class TeamBuddyEngine {
           state: 'provisioning',
           dmThreadId,
           modelOverride: params.modelOverride,
+          reasoningEffort: params.reasoningEffort?.trim() || undefined,
           configHash: role.packHash,
         },
       })

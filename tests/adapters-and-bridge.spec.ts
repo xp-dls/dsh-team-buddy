@@ -45,6 +45,7 @@ import {
   parseAntigravityModelsOutput,
   pickAcpPermissionOptionId,
   renderAntigravityAgentMd,
+  resolveAntigravityModelId,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
 import { TeamBridgeMcpServer } from '@dsh-team-buddy/dsh-team-buddy/bridge'
 import {
@@ -2669,46 +2670,119 @@ workspace:
   })
 
   it('discovers runtime models across DSH, Codex, and Antigravity, caches per runtime in Host, and wires modelOverride into DSH & Antigravity adapters', async () => {
-    // 1. Codex model/list parser filters hidden models and retains metadata
+    // 1. Codex model/list parser filters hidden models and retains reasoning effort metadata
     const codexModels = parseCodexModelListResponse({
       data: [
-        { id: 'gpt-6-luna', model: 'gpt-6-luna', displayName: 'GPT-6-Luna', description: 'Fast model', hidden: false, isDefault: true },
+        {
+          id: 'gpt-6-luna',
+          model: 'gpt-6-luna',
+          displayName: 'GPT-6-Luna',
+          description: 'Fast model',
+          hidden: false,
+          isDefault: true,
+          defaultReasoningEffort: 'medium',
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low', description: 'Faster responses' },
+            { reasoningEffort: 'medium', description: 'Balanced' },
+            { reasoningEffort: 'high', description: 'Deep reasoning' },
+          ],
+        },
         { id: 'internal-hidden', model: 'internal-hidden', displayName: 'Hidden', hidden: true },
         { id: 'gpt-5.6-luna', model: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', hidden: false },
       ],
     })
     expect(codexModels).toEqual([
-      { id: 'gpt-6-luna', label: 'GPT-6-Luna', description: 'Fast model', isDefault: true },
+      {
+        id: 'gpt-6-luna',
+        label: 'GPT-6-Luna',
+        description: 'Fast model',
+        isDefault: true,
+        defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: [
+          { id: 'low', description: 'Faster responses' },
+          { id: 'medium', description: 'Balanced' },
+          { id: 'high', description: 'Deep reasoning' },
+        ],
+      },
       { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
     ])
 
-    // 2. Antigravity `agy models` TSV output parser
+    // 2. Antigravity `agy models` TSV output & ACP `session/new` parser flatten reasoning-effort variants
     const agyModels = parseAntigravityModelsOutput(
       [
         'Fetching available models...',
         'gemini-4-neon-high\tGemini 4 Neon (High)',
+        'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+        'gemini-4-neon-low\tGemini 4 Neon (Low)',
         'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
+        'claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)',
         '',
       ].join('\n'),
     )
     expect(agyModels).toEqual([
-      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
-      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+      {
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        defaultReasoningEffort: 'high',
+        supportedReasoningEfforts: [
+          { id: 'low', label: 'Low' },
+          { id: 'high', label: 'High' },
+          { id: 'xhigh', label: 'XHigh' },
+        ],
+        reasoningVariantIds: {
+          high: 'gemini-4-neon-high',
+          xhigh: 'gemini-4-neon-xhigh',
+          low: 'gemini-4-neon-low',
+        },
+      },
+      {
+        id: 'claude-opus-5-5',
+        label: 'Claude Opus 5.5',
+        defaultReasoningEffort: 'high',
+        supportedReasoningEfforts: [
+          { id: 'medium', label: 'Medium' },
+          { id: 'high', label: 'High' },
+        ],
+        reasoningVariantIds: {
+          high: 'claude-opus-5-5-high',
+          medium: 'claude-opus-5-5-medium',
+        },
+      },
     ])
     const agyAcpModels = parseAntigravityAcpModelsResult({
       sessionId: 's-1',
       models: {
         currentModelId: 'gemini-4-neon-high',
         availableModels: [
-          { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+          { modelId: 'gemini-4-neon-high', name: 'Gemini Neon (High)' },
+          { modelId: 'gemini-4-neon-xhigh', name: 'Gemini Neon (XHigh)' },
+          { modelId: 'gemini-4-neon-medium', name: 'Gemini Neon (Medium)' },
+          { modelId: 'gemini-4-neon-low', name: 'Gemini Neon (Low)' },
+          { modelId: 'gemini-4-carbon-medium', name: 'Gemini Carbon (Medium)' },
+          { modelId: 'gemini-4-carbon-high', name: 'Gemini Carbon (High)' },
+          { modelId: 'gemini-4-carbon-low', name: 'Gemini Carbon (Low)' },
+          { modelId: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+          { modelId: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+          { modelId: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)' },
+          { modelId: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)' },
           { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
         ],
       },
     })
-    expect(agyAcpModels).toEqual([
-      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', isDefault: true },
-      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+    expect(agyAcpModels.map(m => ({ id: m.id, label: m.label, isDefault: m.isDefault, defaultEffort: m.defaultReasoningEffort, efforts: m.supportedReasoningEfforts?.map(e => e.id) }))).toEqual([
+      { id: 'gemini-4-neon', label: 'Gemini Neon', isDefault: true, defaultEffort: 'high', efforts: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'gemini-4-carbon', label: 'Gemini Carbon', isDefault: undefined, defaultEffort: 'medium', efforts: ['low', 'medium', 'high'] },
+      { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', isDefault: undefined, defaultEffort: undefined, efforts: undefined },
+      { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', isDefault: undefined, defaultEffort: undefined, efforts: undefined },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', isDefault: undefined, defaultEffort: 'medium', efforts: ['low', 'medium', 'high'] },
     ])
+    // Resolving logical model + reasoningEffort back to native ACP variant ID (plus backward-compatibility)
+    expect(resolveAntigravityModelId({ modelOverride: 'gemini-4-neon', reasoningEffort: 'xhigh', discoveredModels: agyAcpModels })).toBe('gemini-4-neon-xhigh')
+    expect(resolveAntigravityModelId({ modelOverride: 'claude-opus-5-5', discoveredModels: agyAcpModels })).toBe('claude-opus-5-5-medium')
+    expect(resolveAntigravityModelId({ reasoningEffort: 'low', discoveredModels: agyAcpModels, currentModelId: 'gemini-4-neon-high' })).toBe('gemini-4-neon-low')
+    expect(resolveAntigravityModelId({ modelOverride: 'gemini-4-neon-high', discoveredModels: agyAcpModels })).toBe('gemini-4-neon-high')
+    expect(resolveAntigravityModelId({ modelOverride: 'gemini-4-neon-high', reasoningEffort: 'medium', discoveredModels: agyAcpModels })).toBe('gemini-4-neon-medium')
+    expect(resolveAntigravityModelId({ modelOverride: 'gemini-pro-orchestrator-neon', reasoningEffort: 'high', discoveredModels: agyAcpModels })).toBe('gemini-pro-orchestrator-neon')
 
     // 3. Antigravity renderAntigravityAgentMd honors member.modelOverride over role default
     const fakeRole: LoadedRolePack = {
@@ -2743,9 +2817,9 @@ workspace:
     const mdWithoutOverride = renderAntigravityAgentMd(fakeRole, 'tb-m1', '# Charter')
     expect(mdWithoutOverride).toContain('model: gemini-4-neon-medium')
 
-    // 4. DshRuntimeAdapter.listModels() reads ctx.llm and start() applies member.modelOverride via agent.model.select()
-    const selectedModels: Array<{ provider: string; model: string }> = []
-    const createdAgentOptions: Array<{ provider?: string; model?: string }> = []
+    // 4. DshRuntimeAdapter.listModels() reads ctx.llm (+ resolveModelInfo reasoning metadata) and start() applies modelOverride + reasoningEffort
+    const selectedModels: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+    const createdAgentOptions: Array<{ provider?: string; model?: string; reasoningEffort?: string }> = []
     const fakeDshCtx = {
       llm: {
         listProviders: () => [
@@ -2759,6 +2833,20 @@ workspace:
                 { provider: 'deepseek', id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
               ]
             : [{ provider: 'openai', id: 'gpt-4.1', name: 'GPT-4.1' }],
+        resolveModelInfo: async (provider: string, model: string) =>
+          provider === 'deepseek' && model === 'deepseek-reasoner'
+            ? {
+                id: model,
+                reasoning: {
+                  defaultEffort: 'medium',
+                  efforts: [
+                    { id: 'low', name: 'Low' },
+                    { id: 'medium', name: 'Medium' },
+                    { id: 'high', name: 'High' },
+                  ],
+                },
+              }
+            : { id: model },
       },
       agentDefaultModel: {
         currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
@@ -2772,10 +2860,11 @@ workspace:
         schemas: () => [],
       },
       agents: {
-        create: async (opts: { agentOptions?: { provider?: string; model?: string } }) => {
+        create: async (opts: { agentOptions?: { provider?: string; model?: string; reasoningEffort?: string } }) => {
           createdAgentOptions.push({
             provider: opts.agentOptions?.provider,
             model: opts.agentOptions?.model,
+            ...(opts.agentOptions?.reasoningEffort ? { reasoningEffort: opts.agentOptions.reasoningEffort } : {}),
           })
           return {
             agent: {
@@ -2783,7 +2872,7 @@ workspace:
               ctx: {},
               session: {},
               model: {
-                select: (sel: { provider: string; model: string }) => {
+                select: (sel: { provider: string; model: string; reasoningEffort?: string }) => {
                   selectedModels.push(sel)
                 },
               },
@@ -2798,7 +2887,18 @@ workspace:
     const dshModels = await dshAdapter.listModels()
     expect(dshModels).toEqual([
       { id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat (DeepSeek)', provider: 'deepseek', modelId: 'deepseek-chat', isDefault: true },
-      { id: 'deepseek/deepseek-reasoner', label: 'DeepSeek Reasoner (DeepSeek)', provider: 'deepseek', modelId: 'deepseek-reasoner' },
+      {
+        id: 'deepseek/deepseek-reasoner',
+        label: 'DeepSeek Reasoner (DeepSeek)',
+        provider: 'deepseek',
+        modelId: 'deepseek-reasoner',
+        defaultReasoningEffort: 'medium',
+        supportedReasoningEfforts: [
+          { id: 'low', label: 'Low' },
+          { id: 'medium', label: 'Medium' },
+          { id: 'high', label: 'High' },
+        ],
+      },
       { id: 'openai/gpt-4.1', label: 'GPT-4.1 (OpenAI)', provider: 'openai', modelId: 'gpt-4.1' },
     ])
 
@@ -2815,6 +2915,7 @@ workspace:
         displayName: 'B1',
         state: 'idle',
         modelOverride: 'deepseek/deepseek-reasoner',
+        reasoningEffort: 'high',
         configHash: 'h1',
         configStale: false,
         consecutiveFailures: 0,
@@ -2842,6 +2943,7 @@ workspace:
         displayName: 'B1',
         state: 'idle',
         modelOverride: 'deepseek/deepseek-reasoner',
+        reasoningEffort: 'high',
         configHash: 'h1',
         configStale: false,
         consecutiveFailures: 0,
@@ -2853,8 +2955,8 @@ workspace:
       role: fakeRole,
       materialized: mat,
     })
-    expect(selectedModels).toEqual([{ provider: 'deepseek', model: 'deepseek-reasoner' }])
-    expect(createdAgentOptions[0]).toEqual({ provider: 'deepseek', model: 'deepseek-reasoner' })
+    expect(selectedModels).toEqual([{ provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }])
+    expect(createdAgentOptions[0]).toEqual({ provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' })
     await dshAdapter.dispose(liveSess)
 
     // Without modelOverride: DSH adapter passes agentOptions backed by agentDefaultModel.currentSelection()
@@ -2934,6 +3036,23 @@ workspace:
       const snap3 = await engine.listRuntimeModels({ runtime: 'codex', refresh: true })
       expect(snap3.codex.models[0]?.id).toBe('gpt-6-luna-v2')
       expect(codexCalls).toBe(2)
+
+      // 6. TeamBuddyEngine.addMember persists reasoningEffort in SQLite
+      const ws = await makeTempDir('tb-reasoning-ws-')
+      const team = await engine.initTeam({ workspaceId: 'ws-re', name: 'RE Team', workspacePath: ws })
+      const snapRoles = (await engine.getSnapshot(team.id)).roles
+      const codexRole = snapRoles.find(r => r.config.runtime.allowed.includes('codex')) ?? snapRoles[0]!
+      const added = await engine.addMember({
+        teamId: team.id,
+        roleId: codexRole.id,
+        roleScope: codexRole.scope,
+        runtime: 'codex',
+        handle: 're-pm',
+        modelOverride: 'gpt-6-luna-v2',
+        reasoningEffort: 'xhigh',
+      })
+      expect(added.reasoningEffort).toBe('xhigh')
+      expect(engine.store.getMember(added.id)?.reasoningEffort).toBe('xhigh')
     } finally {
       await engine.stop()
     }

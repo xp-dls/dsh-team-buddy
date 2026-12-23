@@ -158,6 +158,7 @@ export interface Member {
   readonly state: MemberState
   readonly dmThreadId?: string
   readonly modelOverride?: string
+  readonly reasoningEffort?: string
   readonly configHash: string
   readonly configStale: boolean
   readonly binding?: RuntimeRef
@@ -478,8 +479,16 @@ export interface RuntimeProbeResult {
   readonly checkedAt: string
 }
 
+export interface RuntimeReasoningEffortOption {
+  /** Stable reasoning effort value stored in `member.reasoningEffort` (e.g. `low`, `medium`, `high`, `xhigh`). */
+  readonly id: string
+  /** Optional human-readable label for selectors. */
+  readonly label?: string
+  readonly description?: string
+}
+
 export interface RuntimeModelInfo {
-  /** Exact override value stored in `member.modelOverride` (e.g. `deepseek/deepseek-reasoner`, `gpt-6-luna`, `gemini-4-neon-high`). */
+  /** Exact override value stored in `member.modelOverride` (e.g. `deepseek/deepseek-reasoner`, `gpt-6-luna`, `gemini-4-neon`). */
   readonly id: string
   /** Human-readable display label shown in the dropdown. */
   readonly label: string
@@ -489,6 +498,15 @@ export interface RuntimeModelInfo {
   readonly modelId?: string
   readonly description?: string
   readonly isDefault?: boolean
+  /** Supported reasoning effort levels for this model, ordered from lowest to highest when known. */
+  readonly supportedReasoningEfforts?: readonly RuntimeReasoningEffortOption[]
+  /** Default reasoning effort id when none is explicitly selected. */
+  readonly defaultReasoningEffort?: string
+  /**
+   * Optional mapping from reasoning effort id to native variant model id when a runtime exposes
+   * separate model IDs per reasoning effort (e.g. Antigravity ACP).
+   */
+  readonly reasoningVariantIds?: Readonly<Record<string, string>>
 }
 
 export interface RuntimeModelsEntry {

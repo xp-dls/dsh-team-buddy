@@ -41,6 +41,7 @@ import {
   type RuntimeEvent,
   type RuntimeModelInfo,
   type RuntimeProbeResult,
+  type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
@@ -342,16 +343,26 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
   }
 
   async listModels(): Promise<RuntimeModelInfo[]> {
+    interface DshLlmReasoningShape {
+      readonly efforts?: ReadonlyArray<{
+        readonly id: string
+        readonly name?: string
+        readonly description?: string
+      }>
+      readonly defaultEffort?: string
+    }
+    interface DshLlmModelShape {
+      readonly provider?: string
+      readonly id: string
+      readonly name?: string
+      readonly description?: string
+      readonly reasoning?: DshLlmReasoningShape
+    }
     const llm = getCordisService<{
       listProviders?: () => ReadonlyArray<{ readonly id: string; readonly name?: string }>
-      listModels?: (provider: string) => Promise<
-        ReadonlyArray<{
-          readonly provider?: string
-          readonly id: string
-          readonly name?: string
-          readonly description?: string
-        }>
-      >
+      listModels?: (provider: string) => Promise<ReadonlyArray<DshLlmModelShape>>
+      resolveModelInfo?: (provider: string, model: string) => Promise<DshLlmModelShape | undefined>
+      resolveModel?: (provider: string, model: string) => Promise<DshLlmModelShape | undefined>
     }>(this.deps.ctx, 'llm')
     if (!llm?.listProviders || !llm.listModels) return []
 
@@ -374,7 +385,19 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       }),
     )
 
-    const out: RuntimeModelInfo[] = []
+    const resolveFn =
+      typeof llm.resolveModelInfo === 'function'
+        ? llm.resolveModelInfo.bind(llm)
+        : typeof llm.resolveModel === 'function'
+          ? llm.resolveModel.bind(llm)
+          : undefined
+
+    const rawEntries: Array<{
+      readonly provider: { readonly id: string; readonly name?: string }
+      readonly providerDisplay: string
+      readonly m: DshLlmModelShape
+      readonly fullId: string
+    }> = []
     const seen = new Set<string>()
     for (const settled of perProvider) {
       if (settled.status !== 'fulfilled') continue
@@ -385,19 +408,58 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
         const fullId = `${provider.id}/${m.id}`
         if (seen.has(fullId)) continue
         seen.add(fullId)
-        const baseName = m.name?.trim() || m.id
-        const label = providers.length > 1 ? `${baseName} (${providerDisplay})` : baseName
-        const isDefault =
-          defaultSel?.provider === provider.id && defaultSel?.model === m.id
-        out.push({
-          id: fullId,
-          label,
-          provider: provider.id,
-          modelId: m.id,
-          ...(m.description ? { description: m.description } : {}),
-          ...(isDefault ? { isDefault: true } : {}),
+        rawEntries.push({ provider, providerDisplay, m, fullId })
+      }
+    }
+
+    const resolvedReasoning = await Promise.allSettled(
+      rawEntries.map(async entry => {
+        if (entry.m.reasoning?.efforts && entry.m.reasoning.efforts.length > 0) {
+          return entry.m.reasoning
+        }
+        if (!resolveFn) return undefined
+        const info = await resolveFn(entry.provider.id, entry.m.id)
+        return info?.reasoning
+      }),
+    )
+
+    const out: RuntimeModelInfo[] = []
+    for (let i = 0; i < rawEntries.length; i += 1) {
+      const { provider, providerDisplay, m, fullId } = rawEntries[i]!
+      const settledReasoning = resolvedReasoning[i]
+      const reasoning = settledReasoning?.status === 'fulfilled' ? settledReasoning.value : undefined
+      const supportedReasoningEfforts: RuntimeReasoningEffortOption[] = []
+      const seenEfforts = new Set<string>()
+      for (const eff of reasoning?.efforts ?? []) {
+        const eid = String(eff?.id ?? '').trim()
+        if (!eid || seenEfforts.has(eid)) continue
+        seenEfforts.add(eid)
+        const elabel = typeof eff.name === 'string' && eff.name.trim() ? eff.name.trim() : undefined
+        const edesc = typeof eff.description === 'string' && eff.description.trim() ? eff.description.trim() : undefined
+        supportedReasoningEfforts.push({
+          id: eid,
+          ...(elabel ? { label: elabel } : {}),
+          ...(edesc ? { description: edesc } : {}),
         })
       }
+      const defaultReasoningEffort =
+        typeof reasoning?.defaultEffort === 'string' && reasoning.defaultEffort.trim()
+          ? reasoning.defaultEffort.trim()
+          : undefined
+      const baseName = m.name?.trim() || m.id
+      const label = providers.length > 1 ? `${baseName} (${providerDisplay})` : baseName
+      const isDefault =
+        defaultSel?.provider === provider.id && defaultSel?.model === m.id
+      out.push({
+        id: fullId,
+        label,
+        provider: provider.id,
+        modelId: m.id,
+        ...(m.description ? { description: m.description } : {}),
+        ...(isDefault ? { isDefault: true } : {}),
+        ...(supportedReasoningEfforts.length > 0 ? { supportedReasoningEfforts } : {}),
+        ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+      })
     }
     return out
   }
@@ -429,10 +491,18 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     return undefined
   }
 
-  private async resolveDshAgentOptions(rawModelOverride: string): Promise<{
+  private async resolveDshAgentOptions(
+    rawModelOverride: string,
+    rawReasoningEffort?: string,
+  ): Promise<{
     readonly agentOptions?: AgentOptions
-    readonly explicitSelection?: { readonly provider: string; readonly model: string }
+    readonly explicitSelection?: {
+      readonly provider: string
+      readonly model: string
+      readonly reasoningEffort?: AgentOptions['reasoningEffort']
+    }
   }> {
+    const effort = (rawReasoningEffort?.trim() || undefined) as AgentOptions['reasoningEffort']
     let explicitSelection: { readonly provider: string; readonly model: string } | undefined
     if (rawModelOverride) {
       try {
@@ -446,8 +516,12 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
         agentOptions: {
           provider: explicitSelection.provider,
           model: explicitSelection.model,
+          ...(effort ? { reasoningEffort: effort } : {}),
         },
-        explicitSelection,
+        explicitSelection: {
+          ...explicitSelection,
+          ...(effort ? { reasoningEffort: effort } : {}),
+        },
       }
     }
 
@@ -474,9 +548,18 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
                 return defaultModelSvc.currentSelection?.()?.model
               },
               get reasoningEffort() {
-                return defaultModelSvc.currentSelection?.()?.reasoningEffort
+                return effort ?? defaultModelSvc.currentSelection?.()?.reasoningEffort
               },
             },
+            ...(effort
+              ? {
+                  explicitSelection: {
+                    provider: current.provider,
+                    model: current.model,
+                    reasoningEffort: effort,
+                  },
+                }
+              : {}),
           }
         }
       } catch {
@@ -492,14 +575,24 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
           agentOptions: {
             provider: picked.provider,
             model: picked.modelId,
+            ...(effort ? { reasoningEffort: effort } : {}),
           },
+          ...(effort
+            ? {
+                explicitSelection: {
+                  provider: picked.provider,
+                  model: picked.modelId,
+                  reasoningEffort: effort,
+                },
+              }
+            : {}),
         }
       }
     } catch {
       // No model available via llm discovery; let DSH report a clear error if unconfigured.
     }
 
-    return {}
+    return effort ? { agentOptions: { reasoningEffort: effort } } : {}
   }
 
   async materialize(req: MaterializeRequest): Promise<MaterializedRuntime> {
@@ -571,7 +664,10 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
           : 'read-only'
 
     const rawModelOverride = (req.member.modelOverride || req.role.config.runtime.model?.dsh || '').trim()
-    const { agentOptions, explicitSelection } = await this.resolveDshAgentOptions(rawModelOverride)
+    const { agentOptions, explicitSelection } = await this.resolveDshAgentOptions(
+      rawModelOverride,
+      req.member.reasoningEffort,
+    )
 
     const setup = async (agentCtx: Context, agent: Agent) => {
       if (typeof (agentCtx as unknown as { on?: unknown }).on === 'function') {
@@ -645,14 +741,20 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       try {
         const modelController = (
           handle.agent as unknown as {
-            model?: { select?: (sel: { readonly provider: string; readonly model: string }) => void }
+            model?: {
+              select?: (sel: {
+                readonly provider: string
+                readonly model: string
+                readonly reasoningEffort?: AgentOptions['reasoningEffort']
+              }) => void
+            }
           }
         ).model
         if (typeof modelController?.select === 'function') {
           modelController.select(explicitSelection)
         }
       } catch {
-        // Non-fatal: agentOptions already carries the resolved provider/model fallback.
+        // Non-fatal: agentOptions already carries the resolved provider/model/reasoningEffort fallback.
       }
     }
 

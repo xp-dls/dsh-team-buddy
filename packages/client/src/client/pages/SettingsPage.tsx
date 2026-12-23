@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { RuntimeKind, SharedDirLockMode, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type {
+  RuntimeKind,
+  RuntimeModelsSnapshot,
+  SharedDirLockMode,
+  Team,
+  TeamSnapshot,
+} from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { TeamBuddyClientApi } from '../types.js'
 import { formatRuntime, useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
@@ -29,6 +35,28 @@ export function SettingsPage({
   )
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [probing, setProbing] = useState(false)
+  const [runtimeModels, setRuntimeModels] = useState<RuntimeModelsSnapshot | null>(null)
+  const [loadingModels, setLoadingModels] = useState(false)
+
+  useEffect(() => {
+    if (typeof api.listRuntimeModels !== 'function') return
+    let cancelled = false
+    setLoadingModels(true)
+    void api
+      .listRuntimeModels()
+      .then(modelsSnap => {
+        if (!cancelled) setRuntimeModels(modelsSnap)
+      })
+      .catch(() => {
+        // Non-fatal: keep health view usable even if model listing fails
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingModels(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [api])
 
   const serverSettingsKey = useMemo(
     () =>
@@ -84,11 +112,22 @@ export function SettingsPage({
 
   const handleReprobe = async () => {
     setProbing(true)
+    if (typeof api.listRuntimeModels === 'function') {
+      setLoadingModels(true)
+    }
     try {
-      await api.probeHealth()
+      const modelsPromise =
+        typeof api.listRuntimeModels === 'function'
+          ? api
+              .listRuntimeModels({ refresh: true })
+              .then(modelsSnap => setRuntimeModels(modelsSnap))
+              .catch(() => undefined)
+          : Promise.resolve()
+      await Promise.all([api.probeHealth(), modelsPromise])
       await onRefresh(snapshot.team.id)
     } finally {
       setProbing(false)
+      setLoadingModels(false)
     }
   }
 
@@ -122,7 +161,7 @@ export function SettingsPage({
       </header>
 
       <div className={styles.content}>
-        <div className={styles.grid2}>
+        <div className={styles.settingsGrid} data-tb-settings-grid="">
           <form onSubmit={handleSave} className={styles.card}>
             <h4 style={{ margin: '0 0 10px' }}>{t('settingsHeading')}</h4>
             <div style={{ marginBottom: 8 }}>
@@ -221,8 +260,10 @@ export function SettingsPage({
 
             {(['dsh', 'codex', 'antigravity'] as const).map(kind => {
               const probe = health.runtimes[kind]
+              const modelEntry = runtimeModels?.[kind]
+              const models = modelEntry?.models ?? []
               return (
-                <div key={kind} className={styles.card}>
+                <div key={kind} className={styles.card} data-tb-runtime-health={kind}>
                   <div className={styles.row} style={{ justifyContent: 'space-between' }}>
                     <strong>{formatRuntime(t, kind)}</strong>
                     <span className={`${styles.badge} ${probe.available ? styles.badgeSuccess : styles.badgeDanger}`}>
@@ -235,6 +276,56 @@ export function SettingsPage({
                       {probe.guidance}
                     </div>
                   )}
+                  <div className={styles.settingsModelsBlock}>
+                    <div className={styles.settingsModelsHeader}>
+                      {t('settingsSupportedModelsLabel', { count: models.length })}
+                    </div>
+                    {loadingModels && !modelEntry ? (
+                      <div className={styles.muted} style={{ fontSize: 11.5 }}>
+                        {t('settingsModelsLoading')}
+                      </div>
+                    ) : models.length > 0 ? (
+                      <div className={styles.settingsModelsList}>
+                        {models.map(m => {
+                          const titleParts = [m.id]
+                          if (m.supportedReasoningEfforts && m.supportedReasoningEfforts.length > 0) {
+                            titleParts.push(
+                              t('settingsModelEffortsTooltip', {
+                                efforts: m.supportedReasoningEfforts.map(e => e.id).join(' / '),
+                              }),
+                            )
+                          }
+                          if (m.description) titleParts.push(m.description)
+                          return (
+                            <span
+                              key={m.id}
+                              className={`${styles.settingsModelChip} ${m.isDefault ? styles.settingsModelChipDefault : ''}`}
+                              title={titleParts.join(' · ')}
+                            >
+                              <span>{m.label || m.id}</span>
+                              {m.isDefault && (
+                                <span className={styles.settingsModelDefaultTag}>{t('settingsModelDefaultTag')}</span>
+                              )}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    ) : modelEntry?.error ? (
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: 'var(--dsw-alias-state-warn-primary, #9a6700)',
+                          overflowWrap: 'anywhere',
+                        }}
+                      >
+                        {modelEntry.error}
+                      </div>
+                    ) : (
+                      <div className={styles.muted} style={{ fontSize: 11.5 }}>
+                        {t('settingsModelsEmpty')}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )
             })}

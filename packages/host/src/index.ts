@@ -208,6 +208,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
     handle: string
     displayName?: string
     modelOverride?: string
+    reasoningEffort?: string
     requestId?: string
   }): Promise<Member> {
     return this.engine.addMember(req)

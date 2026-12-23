@@ -1,10 +1,24 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Member, MemberScope, RoleScope, RuntimeKind, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type {
+  Member,
+  MemberScope,
+  RoleScope,
+  RuntimeKind,
+  RuntimeModelInfo,
+  TeamSnapshot,
+} from '@dsh-team-buddy/dsh-team-buddy/shared'
 import type { TeamBuddyClientApi } from '../types.js'
-import { formatMemberState, formatRunStatus, formatRuntime, formatScope, useI18n } from '../i18n.js'
+import {
+  formatMemberState,
+  formatReasoningEffort,
+  formatRunStatus,
+  formatRuntime,
+  formatScope,
+  useI18n,
+} from '../i18n.js'
 import { RolePackDropdown } from '../RolePackDropdown.js'
-import { ModelOverrideDropdown } from '../ModelOverrideDropdown.js'
+import { ModelOverrideDropdown, ReasoningEffortSelect } from '../ModelOverrideDropdown.js'
 import styles from '../styles.module.css'
 
 export interface MembersPageProps {
@@ -23,6 +37,8 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
   const [roleKey, setRoleKey] = useState<string>('')
   const [runtime, setRuntime] = useState<RuntimeKind>(snapshot.settings.defaultRuntime)
   const [modelOverride, setModelOverride] = useState('')
+  const [reasoningEffort, setReasoningEffort] = useState('')
+  const [selectedModelInfo, setSelectedModelInfo] = useState<RuntimeModelInfo | undefined>(undefined)
   const [addError, setAddError] = useState<string | null>(null)
   const [addBusy, setAddBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -76,11 +92,21 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [addOpen, addBusy])
 
+  const handleSelectedModelInfoChange = useCallback((model: RuntimeModelInfo | undefined) => {
+    setSelectedModelInfo(model)
+    if (model?.supportedReasoningEfforts && model.supportedReasoningEfforts.length > 0) {
+      const supported = new Set(model.supportedReasoningEfforts.map(e => e.id))
+      setReasoningEffort(prev => (prev && !supported.has(prev) ? '' : prev))
+    }
+  }, [])
+
   const openAddModal = () => {
     setHandle('')
     setDisplayName('')
     setMemberScope('project')
     setModelOverride('')
+    setReasoningEffort('')
+    setSelectedModelInfo(undefined)
     setAddError(null)
     const first = snapshot.roles.find(r => !r.archived)
     if (first) {
@@ -129,11 +155,14 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         handle: trimmedHandle,
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
+        ...(reasoningEffort.trim() ? { reasoningEffort: reasoningEffort.trim() } : {}),
       })
       setAddOpen(false)
       setHandle('')
       setDisplayName('')
       setModelOverride('')
+      setReasoningEffort('')
+      setSelectedModelInfo(undefined)
       setSelectedId(created.id)
       await onRefresh()
     } catch (err) {
@@ -376,6 +405,8 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                 if (found.config.runtime.default !== runtime) {
                   setRuntime(found.config.runtime.default)
                   setModelOverride('')
+                  setReasoningEffort('')
+                  setSelectedModelInfo(undefined)
                 }
               }}
             />
@@ -410,6 +441,8 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                 onChange={e => {
                   setRuntime(e.target.value as RuntimeKind)
                   setModelOverride('')
+                  setReasoningEffort('')
+                  setSelectedModelInfo(undefined)
                 }}
               >
                 {allowedRuntimes.map(rt => (
@@ -421,19 +454,36 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             </div>
           </div>
 
-          <div className={styles.modalField}>
-            <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-model">
-              {t('membersModelOverrideAria')}
-            </label>
-            <ModelOverrideDropdown
-              id="tb-members-modal-model"
-              ariaLabel={t('membersModelOverrideAria')}
-              runtime={runtime}
-              roleDefaultModel={selectedRole?.config.runtime.model?.[runtime]}
-              value={modelOverride}
-              api={api}
-              onChange={setModelOverride}
-            />
+          <div className={styles.tbTaskModalGrid2}>
+            <div className={styles.modalField}>
+              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-model">
+                {t('membersModelOverrideAria')}
+              </label>
+              <ModelOverrideDropdown
+                id="tb-members-modal-model"
+                ariaLabel={t('membersModelOverrideAria')}
+                runtime={runtime}
+                roleDefaultModel={selectedRole?.config.runtime.model?.[runtime]}
+                value={modelOverride}
+                api={api}
+                onChange={setModelOverride}
+                onSelectedModelInfoChange={handleSelectedModelInfoChange}
+              />
+            </div>
+
+            <div className={styles.modalField}>
+              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-reasoning-effort">
+                {t('memberReasoningEffortLabel')}
+              </label>
+              <ReasoningEffortSelect
+                id="tb-members-modal-reasoning-effort"
+                ariaLabel={t('memberReasoningEffortLabel')}
+                className={styles.tbTaskSelect}
+                selectedModel={selectedModelInfo}
+                value={reasoningEffort}
+                onChange={setReasoningEffort}
+              />
+            </div>
           </div>
 
           {addError && (
@@ -684,6 +734,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             {selected.modelOverride && (
               <div className={styles.muted}>
                 {t('membersDetailModel', { model: selected.modelOverride })}
+              </div>
+            )}
+            {selected.reasoningEffort && (
+              <div className={styles.muted}>
+                {t('membersDetailReasoningEffort', {
+                  effort: formatReasoningEffort(t, selected.reasoningEffort),
+                })}
               </div>
             )}
             <div className={styles.muted}>

@@ -21,6 +21,7 @@ import {
   type RuntimeEvent,
   type RuntimeModelInfo,
   type RuntimeProbeResult,
+  type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
@@ -42,9 +43,240 @@ const execFileAsync = promisify(execFile)
 const AGY_MODEL_LIST_TIMEOUT_MS = 25_000
 const AGY_ACP_MODEL_LIST_TIMEOUT_MS = 25_000
 
+const AGY_EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+type AgyEffortId = (typeof AGY_EFFORT_ORDER)[number]
+
+const AGY_EFFORT_LABELS: Readonly<Record<AgyEffortId, string>> = {
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+}
+
+const AGY_LABEL_EFFORT_RE = /^(.*?)\s*\((minimal|low|medium|high|xhigh|extra\s*high|max)\)\s*$/i
+const AGY_ID_EFFORT_RE = /^(.*?)[-_](minimal|low|medium|high|xhigh|max)$/i
+
+function normalizeAgyEffortToken(raw: string): AgyEffortId | undefined {
+  const cleaned = raw.trim().toLowerCase().replace(/[\s_-]+/g, '')
+  if (cleaned === 'extrahigh' || cleaned === 'xhigh') return 'xhigh'
+  if ((AGY_EFFORT_ORDER as readonly string[]).includes(cleaned)) {
+    return cleaned as AgyEffortId
+  }
+  return undefined
+}
+
+interface RawAgyModelItem {
+  readonly id: string
+  readonly label: string
+  readonly description?: string
+  readonly isDefault?: boolean
+}
+
+function extractAntigravityEffortVariant(
+  rawId: string,
+  rawLabel: string,
+): { readonly baseId: string; readonly baseLabel: string; readonly effort: AgyEffortId } | null {
+  const labelMatch = AGY_LABEL_EFFORT_RE.exec(rawLabel.trim())
+  const idMatch = AGY_ID_EFFORT_RE.exec(rawId.trim())
+  const labelEffort = labelMatch?.[2] ? normalizeAgyEffortToken(labelMatch[2]) : undefined
+  const idEffort = idMatch?.[2] ? normalizeAgyEffortToken(idMatch[2]) : undefined
+  const effort = labelEffort ?? idEffort
+  if (!effort) return null
+
+  const baseId = (idEffort && idMatch?.[1] ? idMatch[1].trim() : rawId.trim()) || rawId.trim()
+  let baseLabel = labelEffort && labelMatch?.[1] ? labelMatch[1].trim() : rawLabel.trim()
+  if (!labelEffort && baseLabel === rawId.trim() && baseId !== rawId.trim()) {
+    baseLabel = baseId
+  }
+  return {
+    baseId,
+    baseLabel: baseLabel || baseId,
+    effort,
+  }
+}
+
+function groupAntigravityRawModels(items: readonly RawAgyModelItem[]): RuntimeModelInfo[] {
+  interface ModelGroup {
+    readonly baseId: string
+    label: string
+    description?: string
+    isDefault: boolean
+    defaultVariantEffort?: AgyEffortId
+    firstSeenEffort?: AgyEffortId
+    readonly variantIds: Record<string, string>
+  }
+
+  const order: string[] = []
+  const groups = new Map<string, ModelGroup>()
+  const standalone = new Map<string, RuntimeModelInfo>()
+
+  for (const item of items) {
+    const parsed = extractAntigravityEffortVariant(item.id, item.label)
+    if (!parsed) {
+      if (!standalone.has(item.id) && !groups.has(item.id)) {
+        order.push(item.id)
+        standalone.set(item.id, {
+          id: item.id,
+          label: item.label || item.id,
+          ...(item.description ? { description: item.description } : {}),
+          ...(item.isDefault ? { isDefault: true } : {}),
+        })
+      }
+      continue
+    }
+
+    let group = groups.get(parsed.baseId)
+    if (!group) {
+      group = {
+        baseId: parsed.baseId,
+        label: parsed.baseLabel,
+        description: item.description,
+        isDefault: Boolean(item.isDefault),
+        defaultVariantEffort: item.isDefault ? parsed.effort : undefined,
+        firstSeenEffort: parsed.effort,
+        variantIds: {},
+      }
+      groups.set(parsed.baseId, group)
+      if (!standalone.has(parsed.baseId)) {
+        order.push(parsed.baseId)
+      }
+    } else {
+      if (!group.description && item.description) {
+        group.description = item.description
+      }
+      if (item.isDefault) {
+        group.isDefault = true
+        group.defaultVariantEffort = parsed.effort
+      }
+    }
+    group.variantIds[parsed.effort] = item.id
+  }
+
+  const out: RuntimeModelInfo[] = []
+  for (const key of order) {
+    const group = groups.get(key)
+    if (!group) {
+      const single = standalone.get(key)
+      if (single) out.push(single)
+      continue
+    }
+    const efforts: RuntimeReasoningEffortOption[] = AGY_EFFORT_ORDER
+      .filter(e => Boolean(group.variantIds[e]))
+      .map(e => ({ id: e, label: AGY_EFFORT_LABELS[e] }))
+
+    const resolvedDefaultEffort: AgyEffortId | undefined =
+      group.defaultVariantEffort ??
+      (group.firstSeenEffort === 'medium' || group.firstSeenEffort === 'high' ? group.firstSeenEffort : undefined) ??
+      (group.variantIds.medium ? 'medium' : undefined) ??
+      group.firstSeenEffort
+
+    out.push({
+      id: group.baseId,
+      label: group.label,
+      ...(group.description ? { description: group.description } : {}),
+      ...(group.isDefault ? { isDefault: true } : {}),
+      ...(efforts.length > 0 ? { supportedReasoningEfforts: efforts } : {}),
+      ...(resolvedDefaultEffort ? { defaultReasoningEffort: resolvedDefaultEffort } : {}),
+      reasoningVariantIds: { ...group.variantIds },
+    })
+  }
+  return out
+}
+
+/**
+ * Resolve a member's logical model + reasoning effort into a concrete native Antigravity ACP
+ * variant model ID (e.g. `("gemini-4-neon", "xhigh") -> "gemini-4-neon-xhigh"`).
+ * Remains 100% backward-compatible with legacy raw variant IDs (e.g. `"gemini-4-neon-high"`).
+ */
+export function resolveAntigravityModelId(options: {
+  readonly modelOverride?: string
+  readonly roleDefaultModel?: string
+  readonly reasoningEffort?: string
+  readonly discoveredModels?: readonly RuntimeModelInfo[]
+  readonly currentModelId?: string
+}): string | undefined {
+  const rawModel = (options.modelOverride || options.roleDefaultModel || '').trim()
+  const rawEffort = options.reasoningEffort?.trim()
+  const normalizedEffort = rawEffort ? normalizeAgyEffortToken(rawEffort) ?? rawEffort.toLowerCase() : undefined
+  const discovered = options.discoveredModels ?? []
+
+  const findInCatalog = (needle: string): RuntimeModelInfo | undefined => {
+    const lower = needle.toLowerCase()
+    return discovered.find(m => {
+      if (m.id.toLowerCase() === lower || m.label.toLowerCase() === lower) return true
+      if (m.reasoningVariantIds) {
+        return Object.values(m.reasoningVariantIds).some(v => v.toLowerCase() === lower)
+      }
+      return false
+    })
+  }
+
+  // Case 1: No explicit model selected, only reasoning effort chosen -> apply effort to default model.
+  if (!rawModel) {
+    if (!normalizedEffort) return undefined
+    const defaultModel =
+      discovered.find(m => m.isDefault) ??
+      (options.currentModelId ? findInCatalog(options.currentModelId) : undefined)
+    if (defaultModel?.reasoningVariantIds) {
+      return (
+        defaultModel.reasoningVariantIds[normalizedEffort] ??
+        (defaultModel.defaultReasoningEffort
+          ? defaultModel.reasoningVariantIds[defaultModel.defaultReasoningEffort]
+          : undefined) ??
+        Object.values(defaultModel.reasoningVariantIds)[0]
+      )
+    }
+    if (options.currentModelId) {
+      const parsedCurrent = extractAntigravityEffortVariant(options.currentModelId, options.currentModelId)
+      if (parsedCurrent) {
+        return `${parsedCurrent.baseId}-${normalizedEffort}`
+      }
+    }
+    return undefined
+  }
+
+  // Case 2: Model found in discovered catalog.
+  const matched = findInCatalog(rawModel)
+  if (matched) {
+    if (!matched.reasoningVariantIds || Object.keys(matched.reasoningVariantIds).length === 0) {
+      // Non-variant model (e.g. Orchestrator (Neon)): never fabricate an invalid effort suffix.
+      return matched.id
+    }
+    if (normalizedEffort && matched.reasoningVariantIds[normalizedEffort]) {
+      return matched.reasoningVariantIds[normalizedEffort]
+    }
+    // If rawModel itself was already an exact native variant ID and caller didn't pick a new effort, preserve it.
+    const exactLegacyVariant = Object.values(matched.reasoningVariantIds).find(
+      v => v.toLowerCase() === rawModel.toLowerCase(),
+    )
+    if (exactLegacyVariant && !normalizedEffort) {
+      return exactLegacyVariant
+    }
+    if (matched.defaultReasoningEffort && matched.reasoningVariantIds[matched.defaultReasoningEffort]) {
+      return matched.reasoningVariantIds[matched.defaultReasoningEffort]
+    }
+    return Object.values(matched.reasoningVariantIds)[0] ?? matched.id
+  }
+
+  // Case 3: Offline / before model discovery fallback.
+  const parsedRaw = extractAntigravityEffortVariant(rawModel, rawModel)
+  if (parsedRaw) {
+    if (normalizedEffort) {
+      return `${parsedRaw.baseId}-${normalizedEffort}`
+    }
+    return rawModel
+  }
+  if (normalizedEffort) {
+    return `${rawModel}-${normalizedEffort}`
+  }
+  return rawModel
+}
+
 /**
  * Parse Antigravity ACP `session/new` result (`{ models: { availableModels, currentModelId } }`)
- * into normalized `RuntimeModelInfo` entries.
+ * into normalized `RuntimeModelInfo` entries, flattening reasoning-effort variants into base models.
  */
 export function parseAntigravityAcpModelsResult(rawResult: unknown): RuntimeModelInfo[] {
   if (!rawResult || typeof rawResult !== 'object') return []
@@ -57,7 +289,7 @@ export function parseAntigravityAcpModelsResult(rawResult: unknown): RuntimeMode
       ? (modelsObj as { currentModelId: string }).currentModelId.trim()
       : ''
   const seen = new Set<string>()
-  const out: RuntimeModelInfo[] = []
+  const rawItems: RawAgyModelItem[] = []
   for (const item of available) {
     if (!item || typeof item !== 'object') continue
     const rec = item as Record<string, unknown>
@@ -67,21 +299,22 @@ export function parseAntigravityAcpModelsResult(rawResult: unknown): RuntimeMode
     const label = String(rec.name ?? rec.displayName ?? id).trim() || id
     const description =
       typeof rec.description === 'string' && rec.description.trim() ? rec.description.trim() : undefined
-    out.push({
+    rawItems.push({
       id,
       label,
       ...(description ? { description } : {}),
       ...(currentModelId && id === currentModelId ? { isDefault: true } : {}),
     })
   }
-  return out
+  return groupAntigravityRawModels(rawItems)
 }
 
 /**
- * Parse `agy models` stdout (`<model-id>\t<Display Name>`) into normalized `RuntimeModelInfo` entries.
+ * Parse `agy models` stdout (`<model-id>\t<Display Name>`) into normalized `RuntimeModelInfo` entries,
+ * flattening reasoning-effort variants into base models.
  */
 export function parseAntigravityModelsOutput(stdout: string): RuntimeModelInfo[] {
-  const out: RuntimeModelInfo[] = []
+  const rawItems: RawAgyModelItem[] = []
   const seen = new Set<string>()
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim()
@@ -101,12 +334,12 @@ export function parseAntigravityModelsOutput(stdout: string): RuntimeModelInfo[]
     }
     if (!id || seen.has(id)) continue
     seen.add(id)
-    out.push({
+    rawItems.push({
       id,
       label: label || id,
     })
   }
-  return out
+  return groupAntigravityRawModels(rawItems)
 }
 
 export interface AntigravityAdapterOptions {
@@ -435,6 +668,7 @@ function extractAcpUsage(payload: unknown): { readonly inputTokens: number; read
 export class AntigravityRuntimeAdapter implements RuntimeAdapter {
   readonly kind = 'antigravity' as const
   private readonly sessions = new Map<string, AgyLiveSession>()
+  private cachedModels: RuntimeModelInfo[] = []
   private readonly executable: string
   private readonly writeIntoWorktree: boolean
   private readonly approvalTimeoutMs: number
@@ -602,7 +836,10 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     let acpError: unknown
     try {
       const fromAcp = await this.listModelsViaAcp(exe, env)
-      if (fromAcp.length > 0) return fromAcp
+      if (fromAcp.length > 0) {
+        this.cachedModels = fromAcp
+        return fromAcp
+      }
     } catch (err) {
       acpError = err
     }
@@ -616,11 +853,14 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
         maxBuffer: 2 * 1024 * 1024,
         env,
       })
-      return parseAntigravityModelsOutput(stdout)
+      const parsed = parseAntigravityModelsOutput(stdout)
+      if (parsed.length > 0) this.cachedModels = parsed
+      return parsed
     } catch (error) {
       const stdout = typeof (error as { stdout?: unknown })?.stdout === 'string' ? (error as { stdout: string }).stdout : ''
       const parsed = stdout ? parseAntigravityModelsOutput(stdout) : []
       if (parsed.length > 0) {
+        this.cachedModels = parsed
         return parsed
       }
       throw acpError ?? error
@@ -664,7 +904,13 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     const effectiveInstructions = buildAgySkillInstructions(req.stableInstructions, materializedSkillRefs)
     const agentDir = join(baseRoot, '.agents', 'agents', agentName)
     await mkdir(agentDir, { recursive: true })
-    const agentMd = renderAntigravityAgentMd(req.role, agentName, effectiveInstructions, req.member.modelOverride)
+    const resolvedModelId = resolveAntigravityModelId({
+      modelOverride: req.member.modelOverride,
+      roleDefaultModel: req.role.config.runtime.model?.antigravity,
+      reasoningEffort: req.member.reasoningEffort,
+      discoveredModels: this.cachedModels,
+    })
+    const agentMd = renderAntigravityAgentMd(req.role, agentName, effectiveInstructions, resolvedModelId)
     await writeFile(join(agentDir, 'agent.md'), agentMd, 'utf8')
 
     // Also emit skills.json in external runtime dir so Antigravity can resolve declared skill roots.
@@ -756,9 +1002,10 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
 
     const mcpServers = buildAcpMcpServers(req.role, req.bridge)
 
+    let sessionInitResult: unknown
     if (req.resumeBinding?.sessionId) {
       try {
-        await this.rpcCall(session, 'session/resume', {
+        sessionInitResult = await this.rpcCall(session, 'session/resume', {
           sessionId: req.resumeBinding.sessionId,
           cwd: worktreePath,
           mcpServers,
@@ -770,13 +1017,43 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
       } catch {
         // Fallback to a fresh ACP session if runtime does not support resuming that sessionId.
         const created = (await this.rpcCall(session, 'session/new', { cwd: worktreePath, mcpServers })) as { sessionId: string }
+        sessionInitResult = created
         session.binding = { runtime: 'antigravity', sessionId: created.sessionId }
         session.sessionOrigin = 'fallback_fresh'
       }
     } else {
       const created = (await this.rpcCall(session, 'session/new', { cwd: worktreePath, mcpServers })) as { sessionId: string }
+      sessionInitResult = created
       session.binding = { runtime: 'antigravity', sessionId: created.sessionId }
       session.sessionOrigin = 'fresh'
+    }
+
+    const liveModels = parseAntigravityAcpModelsResult(sessionInitResult)
+    if (liveModels.length > 0) {
+      this.cachedModels = liveModels
+    }
+    const currentModelId =
+      sessionInitResult &&
+      typeof sessionInitResult === 'object' &&
+      typeof (sessionInitResult as { models?: { currentModelId?: unknown } }).models?.currentModelId === 'string'
+        ? (sessionInitResult as { models: { currentModelId: string } }).models.currentModelId.trim()
+        : undefined
+    const targetModelId = resolveAntigravityModelId({
+      modelOverride: req.member.modelOverride,
+      roleDefaultModel: req.role.config.runtime.model?.antigravity,
+      reasoningEffort: req.member.reasoningEffort,
+      discoveredModels: liveModels.length > 0 ? liveModels : this.cachedModels,
+      currentModelId,
+    })
+    if (targetModelId && session.binding?.sessionId && targetModelId !== currentModelId) {
+      try {
+        await this.rpcCall(session, 'session/set_model', {
+          sessionId: session.binding.sessionId,
+          modelId: targetModelId,
+        })
+      } catch {
+        // Non-fatal if an ACP server does not implement `session/set_model` or rejects an unrecognized custom model.
+      }
     }
 
     session.queue.push({ type: 'binding', runtimeRef: session.binding })

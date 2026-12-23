@@ -1538,6 +1538,59 @@
   gap: 14px;
 }
 
+.settingsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.settingsModelsBlock {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.16));
+}
+
+.settingsModelsHeader {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, #57606a);
+  margin-bottom: 6px;
+}
+
+.settingsModelsList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.settingsModelChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.08));
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 11px;
+  line-height: 1.45;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  word-break: break-all;
+}
+
+.settingsModelChipDefault {
+  border-color: var(--dsw-alias-accent-primary, #0969da);
+  background: rgba(9, 105, 218, 0.1);
+}
+
+.settingsModelDefaultTag {
+  font-family: var(--dsw-font-sans, system-ui, -apple-system, sans-serif);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--dsw-alias-accent-primary, #0969da);
+}
+
 .kanban {
   display: grid;
   grid-template-columns: repeat(4, minmax(200px, 1fr));
@@ -1869,6 +1922,9 @@
     grid-template-columns: 1fr;
   }
   .grid2 {
+    grid-template-columns: 1fr;
+  }
+  .settingsGrid {
     grid-template-columns: 1fr;
   }
   .tbRoleEditorGrid {

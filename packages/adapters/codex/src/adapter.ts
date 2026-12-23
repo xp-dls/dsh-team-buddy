@@ -21,6 +21,7 @@ import {
   type RuntimeEvent,
   type RuntimeModelInfo,
   type RuntimeProbeResult,
+  type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
@@ -71,11 +72,41 @@ export function parseCodexModelListResponse(rawResult: unknown): RuntimeModelInf
     const label = String(rec.displayName ?? rec.name ?? id).trim() || id
     const description = typeof rec.description === 'string' && rec.description.trim() ? rec.description.trim() : undefined
     const isDefault = rec.isDefault === true
+    const rawEfforts = Array.isArray(rec.supportedReasoningEfforts) ? rec.supportedReasoningEfforts : []
+    const supportedReasoningEfforts: RuntimeReasoningEffortOption[] = []
+    const seenEfforts = new Set<string>()
+    for (const eff of rawEfforts) {
+      if (typeof eff === 'string') {
+        const eid = eff.trim()
+        if (eid && !seenEfforts.has(eid)) {
+          seenEfforts.add(eid)
+          supportedReasoningEfforts.push({ id: eid })
+        }
+      } else if (eff && typeof eff === 'object') {
+        const erec = eff as Record<string, unknown>
+        const eid = String(erec.reasoningEffort ?? erec.id ?? '').trim()
+        if (!eid || seenEfforts.has(eid)) continue
+        seenEfforts.add(eid)
+        const edesc = typeof erec.description === 'string' && erec.description.trim() ? erec.description.trim() : undefined
+        const elabel = typeof erec.label === 'string' && erec.label.trim() ? erec.label.trim() : undefined
+        supportedReasoningEfforts.push({
+          id: eid,
+          ...(elabel ? { label: elabel } : {}),
+          ...(edesc ? { description: edesc } : {}),
+        })
+      }
+    }
+    const defaultReasoningEffort =
+      typeof rec.defaultReasoningEffort === 'string' && rec.defaultReasoningEffort.trim()
+        ? rec.defaultReasoningEffort.trim()
+        : undefined
     out.push({
       id,
       label,
       ...(description ? { description } : {}),
       ...(isDefault ? { isDefault: true } : {}),
+      ...(supportedReasoningEfforts.length > 0 ? { supportedReasoningEfforts } : {}),
+      ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
     })
   }
   return out
@@ -271,6 +302,7 @@ interface PendingRpc {
 interface CodexLiveSession extends RuntimeSession {
   readonly proc: ChildProcess
   readonly role: LoadedRolePack
+  readonly reasoningEffort?: string
   readonly queue: AsyncEventQueue<RuntimeEvent>
   readonly pending: Map<number, PendingRpc>
   nextRpcId: number
@@ -615,6 +647,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       `sandbox = ${JSON.stringify(sandbox)}`,
       `approvalPolicy = ${JSON.stringify(approvalPolicy)}`,
       `model = ${JSON.stringify(req.member.modelOverride ?? req.role.config.runtime.model?.codex ?? '')}`,
+      ...(req.member.reasoningEffort ? [`reasoning_effort = ${JSON.stringify(req.member.reasoningEffort)}`] : []),
       `role_skills = ${JSON.stringify(managedWorktreePaths)}`,
       `cli_overrides = ${JSON.stringify(cliOverrides)}`,
     ].join('\n')
@@ -671,6 +704,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       memberId: req.member.id,
       proc,
       role: req.role,
+      ...(req.member.reasoningEffort?.trim() ? { reasoningEffort: req.member.reasoningEffort.trim() } : {}),
       queue: new AsyncEventQueue<RuntimeEvent>(),
       pending: new Map(),
       nextRpcId: 1,
@@ -772,6 +806,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const res = (await this.rpcCall(live, 'turn/start', {
       threadId,
       input: [{ type: 'text', text: batch.prompt }],
+      ...(live.reasoningEffort ? { effort: live.reasoningEffort } : {}),
     })) as CodexTurnStartResponse
     const nativeTurnId = res?.turn?.id ?? res?.turnId
     if (nativeTurnId) live.activeTurnId = nativeTurnId

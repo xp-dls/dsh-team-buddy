@@ -74,6 +74,7 @@ export interface TeamBuddyClientApi {
     handle: string
     displayName?: string
     modelOverride?: string
+    reasoningEffort?: string
   }): Promise<Member>
   setMemberState(req: { teamId: string; memberId: string; state: 'idle' | 'paused' | 'archived' }): Promise<Member>
   clearMemberQueue?(req: { teamId: string; memberId: string }): Promise<{ readonly cleared: number }>

@@ -1,8 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { LoadedRolePack, Member, MemberScope, RoleScope, RuntimeKind, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type {
+  LoadedRolePack,
+  Member,
+  MemberScope,
+  RoleScope,
+  RuntimeKind,
+  RuntimeModelInfo,
+  Team,
+  TeamSnapshot,
+} from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { formatRuntime, useI18n } from './i18n.js'
-import { ModelOverrideDropdown } from './ModelOverrideDropdown.js'
+import { ModelOverrideDropdown, ReasoningEffortSelect } from './ModelOverrideDropdown.js'
 import { RolePackDropdown } from './RolePackDropdown.js'
 import type { TeamBuddyClientApi } from './types.js'
 import styles from './styles.module.css'
@@ -37,6 +46,8 @@ export function CreateMemberModal({
   const [roleKey, setRoleKey] = useState('')
   const [runtime, setRuntime] = useState<RuntimeKind>('dsh')
   const [modelOverride, setModelOverride] = useState('')
+  const [reasoningEffort, setReasoningEffort] = useState('')
+  const [selectedModelInfo, setSelectedModelInfo] = useState<RuntimeModelInfo | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -47,8 +58,18 @@ export function CreateMemberModal({
     setHandle('')
     setDisplayName('')
     setModelOverride('')
+    setReasoningEffort('')
+    setSelectedModelInfo(undefined)
     setError(null)
   }, [open, initialTeamId, teams])
+
+  const handleSelectedModelInfoChange = useCallback((model: RuntimeModelInfo | undefined) => {
+    setSelectedModelInfo(model)
+    if (model?.supportedReasoningEfforts && model.supportedReasoningEfforts.length > 0) {
+      const supported = new Set(model.supportedReasoningEfforts.map(e => e.id))
+      setReasoningEffort(prev => (prev && !supported.has(prev) ? '' : prev))
+    }
+  }, [])
 
   useEffect(() => {
     if (!open) return
@@ -143,6 +164,7 @@ export function CreateMemberModal({
         handle: trimmedHandle,
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
+        ...(reasoningEffort.trim() ? { reasoningEffort: reasoningEffort.trim() } : {}),
       })
       await onCreated({ member, memberScope, teamId: effectiveTeamId })
       onClose()
@@ -244,6 +266,8 @@ export function CreateMemberModal({
                 if (found.config.runtime.default !== runtime) {
                   setRuntime(found.config.runtime.default)
                   setModelOverride('')
+                  setReasoningEffort('')
+                  setSelectedModelInfo(undefined)
                 }
               }}
             />
@@ -261,6 +285,8 @@ export function CreateMemberModal({
               onChange={e => {
                 setRuntime(e.target.value as RuntimeKind)
                 setModelOverride('')
+                setReasoningEffort('')
+                setSelectedModelInfo(undefined)
               }}
             >
               {allowedRuntimes.map(rt => (
@@ -296,6 +322,21 @@ export function CreateMemberModal({
               value={modelOverride}
               api={api}
               onChange={setModelOverride}
+              onSelectedModelInfoChange={handleSelectedModelInfoChange}
+            />
+          </div>
+
+          <div className={styles.modalField}>
+            <label className={styles.muted} htmlFor="tb-modal-member-reasoning-effort">
+              {t('memberReasoningEffortLabel')}
+            </label>
+            <ReasoningEffortSelect
+              id="tb-modal-member-reasoning-effort"
+              ariaLabel={t('memberReasoningEffortLabel')}
+              className={styles.select}
+              selectedModel={selectedModelInfo}
+              value={reasoningEffort}
+              onChange={setReasoningEffort}
             />
           </div>
 

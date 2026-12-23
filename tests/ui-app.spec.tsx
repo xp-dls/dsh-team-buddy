@@ -1994,12 +1994,20 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     )
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /任务详情: Long Architecture Task/ })).toBeNull())
 
-    // 4. SettingsPage exposes Shared Directory Concurrency Mode selector (parallel vs serialized)
+    // 4. SettingsPage uses 60/40 settingsGrid, displays per-runtime supported models, and exposes Shared Directory Concurrency Mode selector
     fireEvent.click(screen.getByRole('button', { name: /设置与健康/ }))
     const sharedDirSelect = (await screen.findByLabelText('共享目录并发策略')) as HTMLSelectElement
     expect(sharedDirSelect.value).toBe('parallel')
     fireEvent.change(sharedDirSelect, { target: { value: 'serialized' } })
     expect(sharedDirSelect.value).toBe('serialized')
+    expect(document.querySelector('[data-tb-settings-grid]')).toBeTruthy()
+    expect(document.querySelector('[data-tb-runtime-health="dsh"]')).toBeTruthy()
+    expect(document.querySelector('[data-tb-runtime-health="codex"]')).toBeTruthy()
+    expect(document.querySelector('[data-tb-runtime-health="antigravity"]')).toBeTruthy()
+    expect(await screen.findByText('DeepSeek Chat')).toBeTruthy()
+    expect(screen.getByText('DeepSeek Reasoner')).toBeTruthy()
+    expect(screen.getByText('GPT-6-Luna')).toBeTruthy()
+    expect(screen.getByText('Gemini 4 Neon (High)')).toBeTruthy()
   })
 
   it('deduplicates tb_handoff & system @human messages in StreamPage and shows empty custom HumanGate fallback hint in WorkflowPage', async () => {
@@ -2110,5 +2118,132 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.change(codexSandboxSelect, { target: { value: 'danger-full-access' } })
     const yamlInput = screen.getByLabelText('role.yaml') as HTMLTextAreaElement
     expect(yamlInput.value).toContain('sandbox: danger-full-access')
+  })
+
+  it('supports selecting reasoning effort across DSH, Codex, and flattened Antigravity ACP models in both Add Member modals', async () => {
+    const base = buildFixtureSnapshot()
+    const addMember = vi.fn(async (req: Parameters<TeamBuddyClientApi['addMember']>[0]) => ({
+      ...base.members[0]!,
+      id: `member-${req.handle}`,
+      handle: req.handle,
+      displayName: req.displayName ?? req.handle,
+      runtime: req.runtime ?? 'dsh',
+      modelOverride: req.modelOverride,
+      reasoningEffort: req.reasoningEffort,
+    }))
+    const listRuntimeModels = vi.fn(async () => ({
+      dsh: {
+        runtime: 'dsh' as const,
+        models: [
+          {
+            id: 'deepseek/deepseek-reasoner',
+            label: 'DeepSeek Reasoner',
+            isDefault: true,
+            defaultReasoningEffort: 'medium',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }],
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+      codex: {
+        runtime: 'codex' as const,
+        models: [
+          {
+            id: 'gpt-6-luna',
+            label: 'GPT-6-Luna',
+            isDefault: true,
+            defaultReasoningEffort: 'medium',
+            supportedReasoningEfforts: [{ id: 'minimal' }, { id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }],
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+      antigravity: {
+        runtime: 'antigravity' as const,
+        models: [
+          {
+            id: 'gemini-4-neon',
+            label: 'Gemini Neon',
+            isDefault: true,
+            defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }],
+            reasoningVariantIds: {
+              low: 'gemini-4-neon-low',
+              medium: 'gemini-4-neon-medium',
+              high: 'gemini-4-neon-high',
+              xhigh: 'gemini-4-neon-xhigh',
+            },
+          },
+          {
+            id: 'claude-opus-5-5',
+            label: 'Claude Opus 5.5',
+            defaultReasoningEffort: 'medium',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }],
+            reasoningVariantIds: {
+              low: 'claude-opus-5-5-low',
+              medium: 'claude-opus-5-5-medium',
+              high: 'claude-opus-5-5-high',
+            },
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+    }))
+
+    const api = makeMockApi(base, { addMember, listRuntimeModels })
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+
+    // 1. Sidebar CreateMemberModal: switch to Antigravity -> pick Gemini Neon + xhigh, then switch to Claude Opus 5.5 (which lacks xhigh -> resets), then pick high
+    fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
+    const sidebarModal = await screen.findByRole('dialog', { name: '添加团队成员' })
+    fireEvent.change(within(sidebarModal).getByLabelText('Harness / 运行时'), { target: { value: 'antigravity' } })
+
+    const effortSelect = within(sidebarModal).getByLabelText('推理强度（可选）') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(effortSelect.options).map(o => o.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh']))
+    fireEvent.change(effortSelect, { target: { value: 'xhigh' } })
+    expect(effortSelect.value).toBe('xhigh')
+
+    // Switch model to Claude Opus 5.5 (supports low/medium/high only) -> xhigh auto-resets to ''
+    fireEvent.click(within(sidebarModal).getByRole('combobox', { name: '模型覆盖（可选）' }))
+    const agyListbox = screen.getByRole('listbox', { name: '模型覆盖（可选）' })
+    fireEvent.click(within(agyListbox).getByRole('option', { name: /Claude Opus 5\.5/ }))
+    await waitFor(() => expect(Array.from(effortSelect.options).map(o => o.value)).toEqual(['', 'low', 'medium', 'high']))
+    expect(effortSelect.value).toBe('')
+
+    fireEvent.change(effortSelect, { target: { value: 'high' } })
+    fireEvent.change(within(sidebarModal).getByLabelText('成员代号（不可重复，同时作为对话名称）'), { target: { value: 'agy-opus' } })
+    fireEvent.click(within(sidebarModal).getByRole('button', { name: '创建成员' }))
+    await waitFor(() =>
+      expect(addMember).toHaveBeenCalledWith(
+        expect.objectContaining({
+          handle: 'agy-opus',
+          runtime: 'antigravity',
+          modelOverride: 'claude-opus-5-5',
+          reasoningEffort: 'high',
+        }),
+      ),
+    )
+
+    // 2. MembersPage Add Member modal: works for DSH and Codex runtimes too
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
+    fireEvent.click(screen.getByRole('button', { name: '角色与成员' }))
+    fireEvent.click(await screen.findByRole('button', { name: /成员 \(1\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /\+ 添加成员/ }))
+    const membersModal = await screen.findByRole('dialog', { name: '添加团队成员' })
+    const membersEffort = within(membersModal).getByLabelText('推理强度（可选）') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(membersEffort.options).map(o => o.value)).toEqual(['', 'low', 'medium', 'high']))
+    fireEvent.change(membersEffort, { target: { value: 'high' } })
+    fireEvent.change(within(membersModal).getByLabelText('成员代号'), { target: { value: 'dsh-deep' } })
+    fireEvent.click(within(membersModal).getByRole('button', { name: '添加成员' }))
+    await waitFor(() =>
+      expect(addMember).toHaveBeenCalledWith(
+        expect.objectContaining({
+          handle: 'dsh-deep',
+          runtime: 'dsh',
+          reasoningEffort: 'high',
+        }),
+      ),
+    )
   })
 })

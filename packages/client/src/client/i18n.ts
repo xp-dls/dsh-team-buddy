@@ -187,6 +187,16 @@ export const en = {
   memberModelFetchError: 'Failed to load models for {runtime}: {error} (you can still type a custom model ID above).',
   memberModelUseCustom: 'Use custom model: "{model}"',
   memberModelDefaultBadge: 'default',
+  memberReasoningEffortLabel: 'Reasoning Effort (optional)',
+  memberReasoningEffortDefault: 'Inherit default',
+  memberReasoningEffortDefaultWithVal: 'Inherit default ({effort})',
+  reasoningEffortNone: 'None',
+  reasoningEffortMinimal: 'Minimal',
+  reasoningEffortLow: 'Low',
+  reasoningEffortMedium: 'Medium',
+  reasoningEffortHigh: 'High',
+  reasoningEffortXHigh: 'XHigh',
+  reasoningEffortMax: 'Max',
   memberDuplicateHandleError: 'Member handle "@{handle}" already exists and cannot be duplicated.',
   memberReservedHandleError: 'Handle "@{handle}" is reserved for the human user.',
   memberCreateAndChatBtn: 'Create Member',
@@ -307,6 +317,7 @@ export const en = {
   membersDetailHeading: '@{handle} Detail',
   membersDetailDisplayName: 'Display Name: {name}',
   membersDetailModel: 'Model Override: {model}',
+  membersDetailReasoningEffort: 'Reasoning Effort: {effort}',
   membersDetailRuntime: 'Runtime: {runtime}',
   membersDetailRole: 'Role: {roleId} [{scope}]',
   membersDetailWorktree: 'Worktree: {path}',
@@ -530,6 +541,11 @@ export const en = {
   settingsAvailable: 'available',
   settingsUnavailable: 'unavailable',
   settingsMode: 'Mode: {mode}',
+  settingsSupportedModelsLabel: 'Supported Models ({count})',
+  settingsModelsLoading: 'Loading models...',
+  settingsModelsEmpty: 'No models detected',
+  settingsModelDefaultTag: 'default',
+  settingsModelEffortsTooltip: 'Reasoning efforts: {efforts}',
 } as const
 
 export type I18nKey = keyof typeof en
@@ -698,6 +714,16 @@ export const zh: Record<I18nKey, string> = {
   memberModelFetchError: '获取 {runtime} 模型列表失败：{error}（仍可在上方输入自定义模型 ID）。',
   memberModelUseCustom: '使用自定义模型：「{model}」',
   memberModelDefaultBadge: '默认',
+  memberReasoningEffortLabel: '推理强度（可选）',
+  memberReasoningEffortDefault: '跟随默认',
+  memberReasoningEffortDefaultWithVal: '跟随默认（{effort}）',
+  reasoningEffortNone: '关闭 (none)',
+  reasoningEffortMinimal: '极低 (minimal)',
+  reasoningEffortLow: '低 (low)',
+  reasoningEffortMedium: '中 (medium)',
+  reasoningEffortHigh: '高 (high)',
+  reasoningEffortXHigh: '超高 (xhigh)',
+  reasoningEffortMax: '最高 (max)',
   memberDuplicateHandleError: '成员代号「@{handle}」已存在，不能重复。',
   memberReservedHandleError: '代号「@{handle}」为人类用户保留名称，请更换。',
   memberCreateAndChatBtn: '创建成员',
@@ -818,6 +844,7 @@ export const zh: Record<I18nKey, string> = {
   membersDetailHeading: '@{handle} 详情',
   membersDetailDisplayName: '显示名称：{name}',
   membersDetailModel: '模型覆盖：{model}',
+  membersDetailReasoningEffort: '推理强度：{effort}',
   membersDetailRuntime: '运行时：{runtime}',
   membersDetailRole: '角色：{roleId} [{scope}]',
   membersDetailWorktree: 'Worktree 路径：{path}',
@@ -1040,6 +1067,11 @@ export const zh: Record<I18nKey, string> = {
   settingsAvailable: '可用',
   settingsUnavailable: '不可用',
   settingsMode: '模式：{mode}',
+  settingsSupportedModelsLabel: '支持模型（{count}）',
+  settingsModelsLoading: '正在加载模型列表…',
+  settingsModelsEmpty: '暂未检测到可用模型',
+  settingsModelDefaultTag: '默认',
+  settingsModelEffortsTooltip: '支持推理强度：{efforts}',
 }
 
 export const DICTIONARIES: Record<UiLanguage, Record<I18nKey, string>> = { zh, en }
@@ -1086,6 +1118,27 @@ export function formatRuntime(t: TranslateFn, runtime: RuntimeKind): string {
   if (runtime === 'dsh') return t('runtimeDsh')
   if (runtime === 'codex') return t('runtimeCodex')
   return t('runtimeAntigravity')
+}
+
+export function formatReasoningEffort(t: TranslateFn, effort: string, fallbackLabel?: string): string {
+  switch (effort.trim().toLowerCase()) {
+    case 'none':
+      return t('reasoningEffortNone')
+    case 'minimal':
+      return t('reasoningEffortMinimal')
+    case 'low':
+      return t('reasoningEffortLow')
+    case 'medium':
+      return t('reasoningEffortMedium')
+    case 'high':
+      return t('reasoningEffortHigh')
+    case 'xhigh':
+      return t('reasoningEffortXHigh')
+    case 'max':
+      return t('reasoningEffortMax')
+    default:
+      return fallbackLabel?.trim() || effort
+  }
 }
 
 export function formatScope(t: TranslateFn, scope: RoleScope): string {

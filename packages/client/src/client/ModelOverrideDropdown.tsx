@@ -1,9 +1,21 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { RuntimeKind, RuntimeModelInfo, RuntimeModelsEntry } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { formatRuntime, useI18n } from './i18n.js'
+import type {
+  RuntimeKind,
+  RuntimeModelInfo,
+  RuntimeModelsEntry,
+  RuntimeReasoningEffortOption,
+} from '@dsh-team-buddy/dsh-team-buddy/shared'
+import { formatReasoningEffort, formatRuntime, useI18n } from './i18n.js'
 import type { TeamBuddyClientApi } from './types.js'
 import styles from './styles.module.css'
+
+export const DEFAULT_REASONING_EFFORT_OPTIONS: readonly RuntimeReasoningEffortOption[] = [
+  { id: 'low' },
+  { id: 'medium' },
+  { id: 'high' },
+  { id: 'xhigh' },
+]
 
 export interface ModelOverrideDropdownProps {
   readonly id?: string
@@ -14,6 +26,7 @@ export interface ModelOverrideDropdownProps {
   readonly disabled?: boolean
   readonly api: TeamBuddyClientApi
   readonly onChange: (nextModel: string) => void
+  readonly onSelectedModelInfoChange?: (model: RuntimeModelInfo | undefined, models: readonly RuntimeModelInfo[]) => void
 }
 
 interface MenuPlacement {
@@ -32,6 +45,7 @@ export function ModelOverrideDropdown({
   disabled = false,
   api,
   onChange,
+  onSelectedModelInfoChange,
 }: ModelOverrideDropdownProps): React.ReactElement {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -96,10 +110,38 @@ export function ModelOverrideDropdown({
     [models, trimmedQuery],
   )
 
-  const selectedModel = useMemo(
-    () => (value ? models.find(m => m.id === value || m.modelId === value) : undefined),
-    [models, value],
-  )
+  const selectedModel = useMemo(() => {
+    const matchById = (needle: string): RuntimeModelInfo | undefined => {
+      const trimmed = needle.trim()
+      if (!trimmed) return undefined
+      return models.find(
+        m =>
+          m.id === trimmed ||
+          m.modelId === trimmed ||
+          (m.reasoningVariantIds ? Object.values(m.reasoningVariantIds).includes(trimmed) : false),
+      )
+    }
+    return value ? matchById(value) : undefined
+  }, [models, value])
+
+  const effectiveModelInfo = useMemo(() => {
+    if (value.trim()) return selectedModel
+    if (roleDefaultModel?.trim()) {
+      const needle = roleDefaultModel.trim()
+      const roleMatch = models.find(
+        m =>
+          m.id === needle ||
+          m.modelId === needle ||
+          (m.reasoningVariantIds ? Object.values(m.reasoningVariantIds).includes(needle) : false),
+      )
+      if (roleMatch) return roleMatch
+    }
+    return models.find(m => m.isDefault)
+  }, [models, roleDefaultModel, selectedModel, value])
+
+  useEffect(() => {
+    onSelectedModelInfoChange?.(effectiveModelInfo, models)
+  }, [effectiveModelInfo, models, onSelectedModelInfoChange])
 
   const defaultOptionLabel = roleDefaultModel?.trim()
     ? t('memberModelOverrideRoleDefault', { model: roleDefaultModel.trim() })
@@ -328,5 +370,55 @@ export function ModelOverrideDropdown({
         ? createPortal(menuNode, document.body)
         : menuNode}
     </>
+  )
+}
+
+export interface ReasoningEffortSelectProps {
+  readonly id?: string
+  readonly ariaLabel: string
+  readonly className?: string
+  readonly selectedModel?: RuntimeModelInfo
+  readonly value: string
+  readonly disabled?: boolean
+  readonly onChange: (nextEffort: string) => void
+}
+
+export function ReasoningEffortSelect({
+  id,
+  ariaLabel,
+  className,
+  selectedModel,
+  value,
+  disabled = false,
+  onChange,
+}: ReasoningEffortSelectProps): React.ReactElement {
+  const { t } = useI18n()
+  const options: readonly RuntimeReasoningEffortOption[] =
+    selectedModel?.supportedReasoningEfforts && selectedModel.supportedReasoningEfforts.length > 0
+      ? selectedModel.supportedReasoningEfforts
+      : DEFAULT_REASONING_EFFORT_OPTIONS
+
+  const defaultLabel = selectedModel?.defaultReasoningEffort
+    ? t('memberReasoningEffortDefaultWithVal', {
+        effort: formatReasoningEffort(t, selectedModel.defaultReasoningEffort),
+      })
+    : t('memberReasoningEffortDefault')
+
+  return (
+    <select
+      id={id}
+      aria-label={ariaLabel}
+      className={className ?? styles.select}
+      value={value}
+      disabled={disabled}
+      onChange={e => onChange(e.target.value)}
+    >
+      <option value="">{defaultLabel}</option>
+      {options.map(opt => (
+        <option key={opt.id} value={opt.id} title={opt.description}>
+          {formatReasoningEffort(t, opt.id, opt.label)}
+        </option>
+      ))}
+    </select>
   )
 }
