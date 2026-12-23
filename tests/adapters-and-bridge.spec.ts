@@ -3050,9 +3050,12 @@ workspace:
         handle: 're-pm',
         modelOverride: 'gpt-6-luna-v2',
         reasoningEffort: 'xhigh',
+        avatar: 'shiba',
       })
       expect(added.reasoningEffort).toBe('xhigh')
+      expect(added.avatar).toBe('shiba')
       expect(engine.store.getMember(added.id)?.reasoningEffort).toBe('xhigh')
+      expect(engine.store.getMember(added.id)?.avatar).toBe('shiba')
     } finally {
       await engine.stop()
     }

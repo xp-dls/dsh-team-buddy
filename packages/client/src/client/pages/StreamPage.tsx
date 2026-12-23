@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Member, Message, Run, RunEvent, Task, TeamSnapshot, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi } from '../types.js'
 import { formatMemberState, formatRunStatus, formatRuntime, formatTaskStatus, useI18n } from '../i18n.js'
+import { MemberAvatar, resolveMemberAvatarId } from '../MemberAvatar.js'
 import { buildMemberColorIndexMap } from '../member-colors.js'
 import styles from '../styles.module.css'
 
@@ -748,30 +749,34 @@ export function StreamPage({
                       ? styles.convRunCardFailed
                       : ''
                 }`
+                const dmMemberToneIdx = dmMember ? memberColorByHandle.get(dmMember.handle.toLowerCase()) : undefined
                 return (
                   <div key={`run:${run.id}`} className={runCardClass} data-member-run={run.id}>
-                    <div className={styles.convAvatar}>{(dmMember?.handle ?? 'AI').slice(0, 2).toUpperCase()}</div>
+                    <MemberAvatar
+                      kind={dmMember ? 'member' : 'system'}
+                      avatarId={dmMember ? resolveMemberAvatarId(dmMember, dmMemberToneIdx) : undefined}
+                      runtime={dmMember?.runtime}
+                      size={34}
+                    />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className={styles.row} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                        <div className={styles.row} style={{ flexWrap: 'wrap' }}>
-                          <strong>@{dmMember?.handle ?? run.memberId}</strong>
-                          {dmMember && <span className={styles.badge}>{formatRuntime(t, dmMember.runtime)}</span>}
-                          <span className={styles.badge}>{t('memberRunCardLabel')}</span>
-                          <span
-                            className={`${styles.badge} ${
-                              run.status === 'completed'
-                                ? styles.badgeOk
-                                : run.status === 'failed'
-                                  ? styles.badgeDanger
-                                  : styles.badgeWarn
-                            }`}
-                          >
-                            {formatRunStatus(t, run.status)}
-                          </span>
-                          {totalTokens > 0 && (
-                            <span className={styles.muted}>{t('memberRunTokens', { count: totalTokens })}</span>
-                          )}
-                        </div>
+                      <div className={styles.row} style={{ flexWrap: 'wrap' }}>
+                        <strong>@{dmMember?.handle ?? run.memberId}</strong>
+                        {dmMember && <span className={styles.badge}>{formatRuntime(t, dmMember.runtime)}</span>}
+                        <span className={styles.badge}>{t('memberRunCardLabel')}</span>
+                        <span
+                          className={`${styles.badge} ${
+                            run.status === 'completed'
+                              ? styles.badgeOk
+                              : run.status === 'failed'
+                                ? styles.badgeDanger
+                                : styles.badgeWarn
+                          }`}
+                        >
+                          {formatRunStatus(t, run.status)}
+                        </span>
+                        {totalTokens > 0 && (
+                          <span className={styles.muted}>{t('memberRunTokens', { count: totalTokens })}</span>
+                        )}
                         <span className={styles.muted}>
                           {new Date(run.startedAt).toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US')}
                         </span>
@@ -870,22 +875,27 @@ export function StreamPage({
               return (
                 <div
                   key={msg.id}
-                  className={`${styles.convMessage} ${needsHumanAction ? styles.convMessageHumanMention : ''}`}
+                  data-message-side={isHuman ? 'right' : 'left'}
+                  className={`${styles.convMessage} ${isHuman ? styles.convMessageHuman : ''} ${
+                    needsHumanAction ? styles.convMessageHumanMention : ''
+                  }`}
                 >
-                  <div
-                    className={`${styles.convAvatar} ${
-                      isHuman
-                        ? styles.convAvatarHuman
-                        : authorToneIdx !== undefined
-                          ? MEMBER_TONE_CLASSES[authorToneIdx]
-                          : ''
-                    }`}
-                  >
-                    {isHuman ? 'U' : (member?.handle ?? msg.author).slice(0, 2).toUpperCase()}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className={styles.row} style={{ justifyContent: 'space-between' }}>
-                      <div className={styles.row}>
+                  <MemberAvatar
+                    kind={isHuman ? 'human' : member ? 'member' : 'system'}
+                    avatarId={member ? resolveMemberAvatarId(member, authorToneIdx) : undefined}
+                    runtime={member?.runtime}
+                    size={34}
+                  />
+                  <div className={`${styles.convMessageContent} ${isHuman ? styles.convMessageContentHuman : ''}`}>
+                    {isHuman ? (
+                      <div className={styles.convMessageHeaderHuman}>
+                        <span className={styles.muted}>
+                          {new Date(msg.createdAt).toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US')}
+                        </span>
+                        <strong>{authorLabel}</strong>
+                      </div>
+                    ) : (
+                      <div className={styles.row} style={{ flexWrap: 'wrap' }}>
                         <strong>{authorLabel}</strong>
                         {member && <span className={styles.badge}>{formatRuntime(t, member.runtime)}</span>}
                         {needsHumanAction && (
@@ -908,12 +918,16 @@ export function StreamPage({
                                 : t('convertedToConfirmTaskBadge')}
                           </span>
                         )}
+                        <span className={styles.muted}>
+                          {new Date(msg.createdAt).toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US')}
+                        </span>
                       </div>
-                      <span className={styles.muted}>
-                        {new Date(msg.createdAt).toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US')}
-                      </span>
-                    </div>
-                    <div style={{ whiteSpace: 'pre-wrap', marginTop: 6, lineHeight: 1.55 }} data-tb-message-body="">
+                    )}
+                    <div
+                      className={isHuman ? styles.convMessageBubbleHuman : undefined}
+                      style={isHuman ? undefined : { whiteSpace: 'pre-wrap', marginTop: 6, lineHeight: 1.55 }}
+                      data-tb-message-body=""
+                    >
                       {isMainThread ? renderMessageBodyWithMentions(msg.body, memberColorByHandle) : msg.body}
                     </div>
                     {needsHumanAction && (

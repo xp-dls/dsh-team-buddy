@@ -159,6 +159,8 @@ export interface Member {
   readonly dmThreadId?: string
   readonly modelOverride?: string
   readonly reasoningEffort?: string
+  /** Optional kawaii avatar icon preset id chosen when creating the member (e.g. `cat`, `shiba`, `bunny`). */
+  readonly avatar?: string
   readonly configHash: string
   readonly configStale: boolean
   readonly binding?: RuntimeRef

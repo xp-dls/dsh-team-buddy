@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS members (
   dm_thread_id TEXT,
   model_override TEXT,
   reasoning_effort TEXT,
+  avatar TEXT,
   config_hash TEXT NOT NULL,
   config_stale INTEGER NOT NULL DEFAULT 0,
   binding_json TEXT,
@@ -339,6 +340,9 @@ export class TeamBuddyStore {
     }
     if (!memberCols.some(c => c.name === 'reasoning_effort')) {
       this.db.exec('ALTER TABLE members ADD COLUMN reasoning_effort TEXT')
+    }
+    if (!memberCols.some(c => c.name === 'avatar')) {
+      this.db.exec('ALTER TABLE members ADD COLUMN avatar TEXT')
     }
     const messageCols = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
     if (!messageCols.some(c => c.name === 'task_id')) {
@@ -733,9 +737,9 @@ export class TeamBuddyStore {
           .prepare(
             `INSERT INTO members(
               id, team_id, member_scope, role_id, role_scope, runtime, handle, display_name, state,
-              dm_thread_id, model_override, reasoning_effort, config_hash, config_stale, binding_json, worktree_json,
+              dm_thread_id, model_override, reasoning_effort, avatar, config_hash, config_stale, binding_json, worktree_json,
               consecutive_failures, last_error, active_run_id, created_at, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 0, NULL, NULL, ?, ?)`,
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 0, NULL, NULL, ?, ?)`,
           )
           .run(
             String(p.memberId),
@@ -750,6 +754,7 @@ export class TeamBuddyStore {
             p.dmThreadId ? String(p.dmThreadId) : null,
             p.modelOverride ? String(p.modelOverride) : null,
             p.reasoningEffort ? String(p.reasoningEffort) : null,
+            p.avatar ? String(p.avatar) : null,
             String(p.configHash ?? ''),
             op.at,
             op.at,
@@ -782,6 +787,11 @@ export class TeamBuddyStore {
           this.db
             .prepare('UPDATE members SET reasoning_effort = ?, updated_at = ? WHERE id = ?')
             .run(p.reasoningEffort ? String(p.reasoningEffort) : null, op.at, memberId)
+        }
+        if (p.avatar !== undefined) {
+          this.db
+            .prepare('UPDATE members SET avatar = ?, updated_at = ? WHERE id = ?')
+            .run(p.avatar ? String(p.avatar) : null, op.at, memberId)
         }
         if (p.configHash !== undefined) {
           this.db
@@ -1592,6 +1602,7 @@ export class TeamBuddyStore {
       ...(r.dm_thread_id ? { dmThreadId: String(r.dm_thread_id) } : {}),
       ...(r.model_override ? { modelOverride: String(r.model_override) } : {}),
       ...(r.reasoning_effort ? { reasoningEffort: String(r.reasoning_effort) } : {}),
+      ...(r.avatar ? { avatar: String(r.avatar) } : {}),
       configHash: String(r.config_hash),
       configStale: Boolean(r.config_stale),
       ...(r.binding_json ? { binding: JSON.parse(String(r.binding_json)) as RuntimeRef } : {}),

@@ -1249,7 +1249,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.getByRole('listbox', { name: '提及团队成员或 @用户' })).toBeTruthy()
 
     // 2. Switch to member DM conversation ('product'): no @member quick buttons anywhere, no '@' mention popup
-    fireEvent.click(screen.getByRole('button', { name: /product.*产品经理/ }))
+    fireEvent.click(screen.getByRole('button', { name: /产品经理.*product/ }))
     await waitFor(() =>
       expect(screen.getByText('与 product (产品经理) 的独立对话还没有消息，直接发送即可开始对话。')).toBeTruthy(),
     )
@@ -1478,7 +1478,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.queryByText(/架构评审：AI 网关产品功能树/)).toBeNull()
 
     // Open product's private conversation -> sticky member dock starts collapsed; expanding reveals compact member tasks
-    fireEvent.click(screen.getByRole('button', { name: /product.*产品经理/ }))
+    fireEvent.click(screen.getByRole('button', { name: /产品经理.*product/ }))
     const tasksPill = await screen.findByRole('button', { name: '1 项任务' })
     expect(screen.queryByText('重建 AI 网关产品功能树')).toBeNull()
     fireEvent.click(tasksPill)
@@ -1781,7 +1781,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     await waitFor(() => expect(clearMemberQueue).toHaveBeenCalledWith({ teamId: 'team-1', memberId: 'member-1' }))
 
     // 3. Opening member DM shows status banner with reason and allows one-click Resume
-    fireEvent.click(screen.getByRole('button', { name: /^rev(\s*\(|$)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /(?:Reviewer.*rev|^rev$)/ }))
     await waitFor(() => expect(screen.getByText(/Daily token budget \(250000\) exceeded/)).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '恢复' }))
     await waitFor(() =>
@@ -1964,7 +1964,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.getByText('Please finalize the gateway spec')).toBeTruthy()
 
     // 2. Member DM top sticky dock starts collapsed; expanding shows queue buckets and switches to compact member tasks
-    fireEvent.click(screen.getByRole('button', { name: /^rev(\s*\(|$)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /(?:Reviewer.*rev|^rev$)/ }))
     await waitFor(() => expect(screen.getByRole('button', { name: '待执行 1 桶' })).toBeTruthy())
     expect(screen.queryByText('Please finalize the gateway spec')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '待执行 1 桶' }))
@@ -2368,5 +2368,108 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(within(approvalSection).getByText('待审批（1）')).toBeTruthy()
     fireEvent.click(within(approvalSection).getByRole('button', { name: '展开' }))
     expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(2)
+  })
+
+  it('offers 8 illustrated cartoon avatars in Add Member modals, renders two-line sidebar member rows with handle fallback, and shows unified avatar + runtime badge in sidebar and StreamPage', async () => {
+    const base = buildFixtureSnapshot()
+    const now = new Date().toISOString()
+    const snap: TeamSnapshot = {
+      ...base,
+      members: [
+        {
+          ...base.members[0]!,
+          id: 'member-named',
+          handle: 'product',
+          displayName: '产品经理',
+          runtime: 'dsh',
+          avatar: 'bunny',
+          dmThreadId: 'th-dm-named',
+        },
+        {
+          ...base.members[0]!,
+          id: 'member-handle-only',
+          handle: 'coder',
+          displayName: 'coder',
+          runtime: 'codex',
+          avatar: 'fox',
+          dmThreadId: 'th-dm-handle',
+        },
+      ],
+      threads: [
+        base.threads[0]!,
+        { id: 'th-dm-named', teamId: 'team-1', kind: 'dm', title: 'product', participants: ['human', 'member-named'], closed: false, createdAt: now, updatedAt: now },
+        { id: 'th-dm-handle', teamId: 'team-1', kind: 'dm', title: 'coder', participants: ['human', 'member-handle-only'], closed: false, createdAt: now, updatedAt: now },
+      ],
+      messages: [
+        {
+          id: 'msg-h1',
+          teamId: 'team-1',
+          threadId: 'th-main',
+          author: 'human',
+          body: 'Hello team!',
+          mentions: [],
+          createdAt: now,
+        },
+        {
+          id: 'msg-m1',
+          teamId: 'team-1',
+          threadId: 'th-main',
+          author: 'member-named',
+          body: 'On it @coder',
+          mentions: ['coder'],
+          createdAt: now,
+        },
+      ],
+    }
+    const addMember = vi.fn(async (req: Parameters<TeamBuddyClientApi['addMember']>[0]) => ({
+      ...base.members[0]!,
+      id: `member-${req.handle}`,
+      handle: req.handle,
+      displayName: req.displayName ?? req.handle,
+      runtime: req.runtime ?? 'dsh',
+      avatar: req.avatar,
+    }))
+    const api = makeMockApi(snap, { addMember })
+    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText('Hello team!')).toBeTruthy())
+
+    // 1. Sidebar renders two-line named row (产品经理 + product) and handle-only row (coder without duplicate line),
+    //    each with illustrated avatar + bottom-right runtime corner badge
+    const namedBtn = screen.getByRole('button', { name: /产品经理/ })
+    expect(namedBtn.querySelector('[data-member-avatar="bunny"]')).toBeTruthy()
+    expect(namedBtn.querySelector('[data-harness-icon="dsh"]')).toBeTruthy()
+    expect(within(namedBtn).getByText('产品经理')).toBeTruthy()
+    expect(within(namedBtn).getByText('product')).toBeTruthy()
+
+    const handleOnlyBtn = screen.getByRole('button', { name: /^coder$/ })
+    expect(handleOnlyBtn.querySelector('[data-member-avatar="fox"]')).toBeTruthy()
+    expect(handleOnlyBtn.querySelector('[data-harness-icon="codex"]')).toBeTruthy()
+
+    // 2. Main Chat renders human avatar on the right side and member avatar on the left side
+    const humanAvatar = document.querySelector('[data-member-avatar="human"]') as HTMLElement | null
+    expect(humanAvatar).toBeTruthy()
+    expect(humanAvatar?.closest('[data-message-side]')?.getAttribute('data-message-side')).toBe('right')
+    const memberAvatars = Array.from(document.querySelectorAll('[data-member-avatar="bunny"]'))
+    expect(memberAvatars.length).toBeGreaterThanOrEqual(2)
+    expect(memberAvatars.some(el => el.closest('[data-message-side]')?.getAttribute('data-message-side') === 'left')).toBe(true)
+
+    // 3. CreateMemberModal exposes all 8 illustrated avatar choices and submits chosen avatar
+    fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
+    const modal = await screen.findByRole('dialog', { name: '添加团队成员' })
+    const avatarGroup = within(modal).getByRole('radiogroup', { name: '成员头像' })
+    const avatarOptions = within(avatarGroup).getAllByRole('radio')
+    expect(avatarOptions.length).toBe(8)
+
+    fireEvent.click(within(avatarGroup).getByRole('radio', { name: '围巾水獭' }))
+    fireEvent.change(within(modal).getByLabelText('成员代号（不可重复，同时作为对话名称）'), { target: { value: 'qa-otter' } })
+    fireEvent.click(within(modal).getByRole('button', { name: '创建成员' }))
+    await waitFor(() =>
+      expect(addMember).toHaveBeenCalledWith(
+        expect.objectContaining({
+          handle: 'qa-otter',
+          avatar: 'otter',
+        }),
+      ),
+    )
   })
 })

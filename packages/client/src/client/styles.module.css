@@ -654,19 +654,30 @@
   flex: 1;
   min-width: 0;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   cursor: pointer;
   font-size: 12px;
   text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.tbThreadBtnMember {
+  padding: 5px 7px;
+}
+
+.tbThreadDivider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.18));
 }
 
 .tbThreadLabelWrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -679,13 +690,131 @@
   min-width: 0;
 }
 
-.tbMemberText0 { color: #3730a3; }
-.tbMemberText1 { color: #047857; }
-.tbMemberText2 { color: #6d28d9; }
-.tbMemberText3 { color: #0e7490; }
-.tbMemberText4 { color: #be123c; }
-.tbMemberText5 { color: #1d4ed8; }
-.tbMemberText6 { color: #a21caf; }
+.tbMemberNameStack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+  line-height: 1.25;
+}
+
+.tbMemberPrimaryName {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tbMemberSecondaryId {
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--dsw-alias-label-secondary, #656d76);
+  opacity: 0.82;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tbAvatarWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  user-select: none;
+}
+
+.tbAvatarTile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+.tbAvatarImgTile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: transparent;
+}
+
+.tbAvatarImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.tbAvatarRuntimeBadge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: light-dark(#ffffff, #1e222a);
+  border: 1.5px solid light-dark(#e5e7eb, #30363d);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  box-sizing: border-box;
+  z-index: 1;
+}
+
+.tbAvatarPickerGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tbAvatarPickerItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1.5px solid var(--dsw-alias-border-l2, #d0d7de);
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  color: var(--dsw-alias-label-secondary, #57606a);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.tbAvatarPickerItem:hover {
+  border-color: var(--dsw-alias-border-l1, #9aa4b2);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08));
+}
+
+.tbAvatarPickerItemActive {
+  border-color: var(--dsw-alias-brand-primary, #0969da);
+  background: rgba(9, 105, 218, 0.1);
+  color: var(--dsw-alias-label-primary, #1f2328);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary, #0969da);
+}
+
+.tbAvatarPickerLabel {
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.tbMemberText0 { color: light-dark(#3730a3, #a5b4fc); }
+.tbMemberText1 { color: light-dark(#047857, #6ee7b7); }
+.tbMemberText2 { color: light-dark(#6d28d9, #c4b5fd); }
+.tbMemberText3 { color: light-dark(#0e7490, #67e8f9); }
+.tbMemberText4 { color: light-dark(#be123c, #fda4af); }
+.tbMemberText5 { color: light-dark(#1d4ed8, #93c5fd); }
+.tbMemberText6 { color: light-dark(#a21caf, #f0abfc); }
 
 .tbMemberDisplaySuffix {
   margin-left: 4px;
@@ -1060,9 +1189,47 @@
 
 .convMessage {
   display: flex;
+  align-items: flex-start;
   gap: 12px;
   padding: 12px 0;
   border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.12));
+}
+
+.convMessageHuman {
+  flex-direction: row-reverse;
+}
+
+.convMessageContent {
+  flex: 1;
+  min-width: 0;
+}
+
+.convMessageContentHuman {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.convMessageHeaderHuman {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.convMessageBubbleHuman {
+  max-width: min(82%, 720px);
+  margin-top: 6px;
+  padding: 9px 13px;
+  border-radius: 14px 4px 14px 14px;
+  background: light-dark(rgba(59, 130, 246, 0.1), rgba(59, 130, 246, 0.18));
+  border: 1px solid light-dark(rgba(59, 130, 246, 0.22), rgba(96, 165, 250, 0.3));
+  color: var(--dsw-alias-label-primary, #1f2328);
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
 }
 
 .convMessageHumanMention {
@@ -1085,58 +1252,58 @@
 }
 
 .convMentionTokenHuman {
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(217, 119, 6, 0.34);
+  color: light-dark(#b45309, #fcd34d);
+  background: light-dark(rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.22));
+  border-color: light-dark(rgba(217, 119, 6, 0.34), rgba(251, 191, 36, 0.42));
 }
 
 .convMentionTokenAll {
-  color: #334155;
-  background: rgba(100, 116, 139, 0.14);
-  border-color: rgba(100, 116, 139, 0.3);
+  color: light-dark(#334155, #cbd5e1);
+  background: light-dark(rgba(100, 116, 139, 0.14), rgba(148, 163, 184, 0.2));
+  border-color: light-dark(rgba(100, 116, 139, 0.3), rgba(148, 163, 184, 0.38));
 }
 
-/* 7 distinct member palette slots (exhausted in order before repeating; all distinct from warm amber Human) */
+/* 7 distinct member palette slots (exhausted in order before repeating; light & dark high-contrast) */
 .convMemberTone0 {
-  color: #3730a3;
-  background: rgba(99, 102, 241, 0.13);
-  border-color: rgba(99, 102, 241, 0.28);
+  color: light-dark(#3730a3, #a5b4fc);
+  background: light-dark(rgba(99, 102, 241, 0.13), rgba(129, 140, 248, 0.2));
+  border-color: light-dark(rgba(99, 102, 241, 0.28), rgba(129, 140, 248, 0.4));
 }
 
 .convMemberTone1 {
-  color: #047857;
-  background: rgba(16, 185, 129, 0.13);
-  border-color: rgba(16, 185, 129, 0.28);
+  color: light-dark(#047857, #6ee7b7);
+  background: light-dark(rgba(16, 185, 129, 0.13), rgba(52, 211, 153, 0.2));
+  border-color: light-dark(rgba(16, 185, 129, 0.28), rgba(52, 211, 153, 0.4));
 }
 
 .convMemberTone2 {
-  color: #6d28d9;
-  background: rgba(139, 92, 246, 0.13);
-  border-color: rgba(139, 92, 246, 0.28);
+  color: light-dark(#6d28d9, #c4b5fd);
+  background: light-dark(rgba(139, 92, 246, 0.13), rgba(167, 139, 250, 0.2));
+  border-color: light-dark(rgba(139, 92, 246, 0.28), rgba(167, 139, 250, 0.4));
 }
 
 .convMemberTone3 {
-  color: #0e7490;
-  background: rgba(6, 182, 212, 0.13);
-  border-color: rgba(6, 182, 212, 0.28);
+  color: light-dark(#0e7490, #67e8f9);
+  background: light-dark(rgba(6, 182, 212, 0.13), rgba(34, 211, 238, 0.2));
+  border-color: light-dark(rgba(6, 182, 212, 0.28), rgba(34, 211, 238, 0.4));
 }
 
 .convMemberTone4 {
-  color: #be123c;
-  background: rgba(244, 63, 94, 0.12);
-  border-color: rgba(244, 63, 94, 0.26);
+  color: light-dark(#be123c, #fda4af);
+  background: light-dark(rgba(244, 63, 94, 0.12), rgba(251, 113, 133, 0.2));
+  border-color: light-dark(rgba(244, 63, 94, 0.26), rgba(251, 113, 133, 0.4));
 }
 
 .convMemberTone5 {
-  color: #1d4ed8;
-  background: rgba(59, 130, 246, 0.13);
-  border-color: rgba(59, 130, 246, 0.28);
+  color: light-dark(#1d4ed8, #93c5fd);
+  background: light-dark(rgba(59, 130, 246, 0.13), rgba(96, 165, 250, 0.2));
+  border-color: light-dark(rgba(59, 130, 246, 0.28), rgba(96, 165, 250, 0.4));
 }
 
 .convMemberTone6 {
-  color: #a21caf;
-  background: rgba(217, 70, 239, 0.12);
-  border-color: rgba(217, 70, 239, 0.26);
+  color: light-dark(#a21caf, #f0abfc);
+  background: light-dark(rgba(217, 70, 239, 0.12), rgba(232, 121, 249, 0.2));
+  border-color: light-dark(rgba(217, 70, 239, 0.26), rgba(232, 121, 249, 0.4));
 }
 
 .convMemberDock {

@@ -4,7 +4,7 @@ import type { Member, Team, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared
 import { formatMemberState, formatRuntime, formatThreadKind, useI18n } from './i18n.js'
 import type { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
 import { CreateMemberModal } from './CreateMemberModal.js'
-import { HarnessIcon } from './HarnessIcon.js'
+import { MemberAvatar, resolveMemberAvatarId } from './MemberAvatar.js'
 import { buildMemberColorIndexMap } from './member-colors.js'
 import { findConfirmTaskForMessage } from './pages/StreamPage.js'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi, type TeamBuddyPage } from './types.js'
@@ -64,16 +64,6 @@ function sortThreadsMainFirst(threads: readonly Thread[]): Thread[] {
     return a.createdAt.localeCompare(b.createdAt)
   })
 }
-
-const MEMBER_TEXT_CLASSES: readonly string[] = [
-  styles.tbMemberText0 ?? '',
-  styles.tbMemberText1 ?? '',
-  styles.tbMemberText2 ?? '',
-  styles.tbMemberText3 ?? '',
-  styles.tbMemberText4 ?? '',
-  styles.tbMemberText5 ?? '',
-  styles.tbMemberText6 ?? '',
-]
 
 function resolveMemberForThread(thread: Thread, members: readonly Member[]): Member | undefined {
   if (thread.kind !== 'dm') return undefined
@@ -910,7 +900,7 @@ export function TeamBuddySidebar({
                       </div>
 
                       <div className={styles.tbThreadList}>
-                        {visibleThreads.map(th => {
+                        {visibleThreads.map((th, thIdx) => {
                           const isActive =
                             nav.page === 'conversation' &&
                             !nav.viewingMemberSessionId &&
@@ -937,10 +927,13 @@ export function TeamBuddySidebar({
                           const humanAttentionCount = unhandledHumanMentions + pendingHumanConfirmTasks
 
                           const member = resolveMemberForThread(th, members)
+                          const prevTh = thIdx > 0 ? visibleThreads[thIdx - 1] : undefined
+                          const showDividerBefore = Boolean(member && prevTh && !resolveMemberForThread(prevTh, members))
                           const memberToneIdx = member ? memberColorByHandle.get(member.handle.toLowerCase()) : undefined
-                          const memberTextClass =
-                            memberToneIdx !== undefined ? MEMBER_TEXT_CLASSES[memberToneIdx] : ''
                           const label = th.kind === 'main' ? t('sidebarMainChat') : th.title
+                          const hasDistinctDisplayName = Boolean(
+                            member && member.displayName && member.displayName.trim() && member.displayName.trim() !== member.handle,
+                          )
                           const nonMemberIcon = th.kind === 'main' ? '#' : th.kind === 'dm' ? '@' : '💬'
                           const threadMenuId = `thread:${team.id}:${th.id}`
                           const threadMenuOpen = openMenu?.key === threadMenuId
@@ -950,45 +943,56 @@ export function TeamBuddySidebar({
                           const pendingQueueCount = member?.pendingQueueCount ?? 0
 
                           return (
-                            <div key={th.id} className={styles.tbThreadRow}>
-                              <button
-                                type="button"
-                                className={`${styles.tbThreadBtn} ${isActive ? styles.tbThreadBtnActive : ''}`}
-                                onClick={() => onOpenConversation(team.id, th.id)}
-                              >
-                                <span className={styles.tbThreadLabelWrap}>
-                                  {member ? (
-                                    <HarnessIcon
-                                      runtime={member.runtime}
-                                      size={15}
-                                      title={formatRuntime(t, member.runtime)}
-                                    />
-                                  ) : (
-                                    <span aria-hidden="true" style={{ flex: 'none' }}>
-                                      {nonMemberIcon}
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`${styles.tbThreadTitleText} ${memberTextClass}`}
-                                    {...(memberToneIdx !== undefined ? { 'data-member-color': String(memberToneIdx) } : {})}
-                                  >
-                                    {label}
-                                    {member && member.displayName && member.displayName !== member.handle && (
-                                      <span className={styles.tbMemberDisplaySuffix}>
-                                        ({member.displayName})
+                            <React.Fragment key={th.id}>
+                              {showDividerBefore && <div className={styles.tbThreadDivider} />}
+                              <div className={styles.tbThreadRow}>
+                                <button
+                                  type="button"
+                                  className={`${styles.tbThreadBtn} ${member ? styles.tbThreadBtnMember : ''} ${isActive ? styles.tbThreadBtnActive : ''}`}
+                                  onClick={() => onOpenConversation(team.id, th.id)}
+                                >
+                                  <span className={styles.tbThreadLabelWrap}>
+                                    {member ? (
+                                      <MemberAvatar
+                                        kind="member"
+                                        avatarId={resolveMemberAvatarId(member, memberToneIdx)}
+                                        runtime={member.runtime}
+                                        size={28}
+                                        toneIdx={memberToneIdx}
+                                        title={formatRuntime(t, member.runtime)}
+                                      />
+                                    ) : (
+                                      <span aria-hidden="true" style={{ flex: 'none' }}>
+                                        {nonMemberIcon}
                                       </span>
                                     )}
-                                    {th.kind !== 'main' && th.kind !== 'dm' && (
-                                      <span className={styles.muted} style={{ marginLeft: 4 }}>
-                                        [{formatThreadKind(t, th.kind)}]
+                                    {member ? (
+                                      <span className={styles.tbMemberNameStack}>
+                                        <span
+                                          className={styles.tbMemberPrimaryName}
+                                          title={hasDistinctDisplayName ? `${member.displayName} (${member.handle})` : member.handle}
+                                        >
+                                          {hasDistinctDisplayName ? member.displayName : member.handle}
+                                        </span>
+                                        {hasDistinctDisplayName && (
+                                          <span className={styles.tbMemberSecondaryId}>{member.handle}</span>
+                                        )}
+                                      </span>
+                                    ) : (
+                                      <span className={styles.tbThreadTitleText}>
+                                        {label}
+                                        {th.kind !== 'main' && th.kind !== 'dm' && (
+                                          <span className={styles.muted} style={{ marginLeft: 4 }}>
+                                            [{formatThreadKind(t, th.kind)}]
+                                          </span>
+                                        )}
                                       </span>
                                     )}
                                   </span>
-                                </span>
-                                {humanAttentionCount > 0 && (
-                                  <span className={`${styles.badge} ${styles.badgeWarn}`}>@{humanAttentionCount}</span>
-                                )}
-                              </button>
+                                  {humanAttentionCount > 0 && (
+                                    <span className={`${styles.badge} ${styles.badgeWarn}`}>@{humanAttentionCount}</span>
+                                  )}
+                                </button>
                               {member && (isMemberActive || isMemberPausedOrError || pendingQueueCount > 0) && (
                                 <div className={styles.tbThreadStatusCluster} data-member-status={member.handle}>
                                   {isMemberActive && (
@@ -1075,7 +1079,8 @@ export function TeamBuddySidebar({
                                   </button>
                                 </div>
                               )}
-                            </div>
+                              </div>
+                            </React.Fragment>
                           )
                         })}
                       </div>

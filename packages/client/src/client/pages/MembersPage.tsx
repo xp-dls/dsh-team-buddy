@@ -18,6 +18,14 @@ import {
   useI18n,
 } from '../i18n.js'
 import { RolePackDropdown } from '../RolePackDropdown.js'
+import {
+  MEMBER_AVATAR_PRESETS,
+  MemberAvatar,
+  MemberAvatarPicker,
+  resolveMemberAvatarId,
+  type MemberAvatarId,
+} from '../MemberAvatar.js'
+import { buildMemberColorIndexMap } from '../member-colors.js'
 import { ModelOverrideDropdown, ReasoningEffortSelect } from '../ModelOverrideDropdown.js'
 import styles from '../styles.module.css'
 
@@ -33,6 +41,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
   const [addOpen, setAddOpen] = useState(false)
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [avatar, setAvatar] = useState<MemberAvatarId>('cyber-cat')
   const [memberScope, setMemberScope] = useState<MemberScope>('project')
   const [roleKey, setRoleKey] = useState<string>('')
   const [runtime, setRuntime] = useState<RuntimeKind>(snapshot.settings.defaultRuntime)
@@ -103,6 +112,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
   const openAddModal = () => {
     setHandle('')
     setDisplayName('')
+    setAvatar(MEMBER_AVATAR_PRESETS[snapshot.members.length % MEMBER_AVATAR_PRESETS.length]!.id)
     setMemberScope('project')
     setModelOverride('')
     setReasoningEffort('')
@@ -156,6 +166,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
         ...(reasoningEffort.trim() ? { reasoningEffort: reasoningEffort.trim() } : {}),
+        avatar,
       })
       setAddOpen(false)
       setHandle('')
@@ -454,6 +465,11 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             </div>
           </div>
 
+          <div className={styles.modalField}>
+            <span className={styles.tbTaskFieldLabel}>{t('memberAvatarLabel')}</span>
+            <MemberAvatarPicker value={avatar} runtime={runtime} onChange={setAvatar} />
+          </div>
+
           <div className={styles.tbTaskModalGrid2}>
             <div className={styles.modalField}>
               <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-model">
@@ -529,7 +545,11 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             <p className={styles.muted}>{t('membersEmpty')}</p>
           </div>
         ) : (
-          snapshot.members.map(m => (
+          (() => {
+            const colorByHandle = buildMemberColorIndexMap(snapshot.members)
+            return snapshot.members.map(m => {
+              const toneIdx = colorByHandle.get(m.handle.toLowerCase())
+              return (
             <div
               key={m.id}
               className={styles.card}
@@ -541,6 +561,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             >
               <div className={styles.row} style={{ justifyContent: 'space-between' }}>
                 <div className={styles.row}>
+                  <MemberAvatar
+                    kind="member"
+                    avatarId={resolveMemberAvatarId(m, toneIdx)}
+                    runtime={m.runtime}
+                    size={28}
+                    toneIdx={toneIdx}
+                  />
                   <strong>@{m.handle}</strong>
                   {m.displayName && m.displayName !== m.handle && (
                     <span className={styles.muted}>({m.displayName})</span>
@@ -717,7 +744,9 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                 </button>
               </div>
             </div>
-          ))
+              )
+            })
+          })()
         )}
       </div>
 

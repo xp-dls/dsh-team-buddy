@@ -11,6 +11,11 @@ import type {
   TeamSnapshot,
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 import { formatRuntime, useI18n } from './i18n.js'
+import {
+  MEMBER_AVATAR_PRESETS,
+  MemberAvatarPicker,
+  type MemberAvatarId,
+} from './MemberAvatar.js'
 import { ModelOverrideDropdown, ReasoningEffortSelect } from './ModelOverrideDropdown.js'
 import { RolePackDropdown } from './RolePackDropdown.js'
 import type { TeamBuddyClientApi } from './types.js'
@@ -43,6 +48,7 @@ export function CreateMemberModal({
   const [targetTeamId, setTargetTeamId] = useState<string>(initialTeamId || teams[0]?.id || '')
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [avatar, setAvatar] = useState<MemberAvatarId>('cyber-cat')
   const [roleKey, setRoleKey] = useState('')
   const [runtime, setRuntime] = useState<RuntimeKind>('dsh')
   const [modelOverride, setModelOverride] = useState('')
@@ -57,6 +63,8 @@ export function CreateMemberModal({
     setTargetTeamId(initialTeamId || teams[0]?.id || '')
     setHandle('')
     setDisplayName('')
+    const existingCount = snapshots[initialTeamId || teams[0]?.id || '']?.members.length ?? 0
+    setAvatar(MEMBER_AVATAR_PRESETS[existingCount % MEMBER_AVATAR_PRESETS.length]!.id)
     setModelOverride('')
     setReasoningEffort('')
     setSelectedModelInfo(undefined)
@@ -165,6 +173,7 @@ export function CreateMemberModal({
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
         ...(reasoningEffort.trim() ? { reasoningEffort: reasoningEffort.trim() } : {}),
+        avatar,
       })
       await onCreated({ member, memberScope, teamId: effectiveTeamId })
       onClose()
@@ -308,6 +317,11 @@ export function CreateMemberModal({
               value={displayName}
               onChange={e => setDisplayName(e.target.value)}
             />
+          </div>
+
+          <div className={styles.modalField}>
+            <span className={styles.muted}>{t('memberAvatarLabel')}</span>
+            <MemberAvatarPicker value={avatar} runtime={runtime} onChange={setAvatar} />
           </div>
 
           <div className={styles.modalField}>
