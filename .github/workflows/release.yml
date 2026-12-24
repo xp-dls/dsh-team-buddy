@@ -63,10 +63,14 @@ jobs:
           pnpm run validate:roles
 
       - name: Publish to npm
-        if: ${{ secrets.NPM_TOKEN != '' }}
-        run: pnpm publish --access public --no-git-checks --provenance --tag "${{ steps.meta.outputs.npm_tag }}"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN secret is not configured; skipping npm publish."
+            exit 0
+          fi
+          pnpm publish --access public --no-git-checks --provenance --tag "${{ steps.meta.outputs.npm_tag }}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
