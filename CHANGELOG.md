@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-24
+## [0.1.0-beta.1] - 2026-12-24
 
-Initial open-source release of `@magic-agents/dsh-team-craft` for DeepSeek Harness (`>=0.2.2-rc.5 <0.2.3`).
+Initial public beta release of `@magic-agents/dsh-team-craft` for DeepSeek Harness (`>=0.2.2-rc.5 <0.2.3`).
 
 ### Added
 
