@@ -471,13 +471,13 @@
 
 | # | 检查项 | 核对方式 |
 |---|--------|----------|
-| 1 | 版本号三处同步（plugin.json / README 版本历史 / 校验脚本 VERSION） | 自动化断言 |
+| 1 | 角色配置同步（role.yaml / AGENTS.md / 变更记录一致） | 自动化断言 |
 | 2 | 演练标准与模板区措辞一致（单一事实源，防漂移） | 自动化断言 |
-| 3 | SKILL.md 与 agent.md 同步（结构/触发词/Troubleshooting） | 自动化断言 |
+| 3 | SKILL.md 与 AGENTS.md 同步（结构/触发词/Troubleshooting） | 自动化断言 |
 | 4 | 触发词覆盖新增能力关键词 | 自动化断言 |
-| 5 | 自建校验断言全部 PASS（含新增能力场景测试） | 校验脚本 |
-| 6 | 平台官方校验通过 | validate_expert.py |
-| 7 | zip 根目录含三目录 + README，avatar 与资产存在 | 自动化断言 |
+| 5 | 角色包自检断言全部 PASS（含新增能力场景测试） | 校验脚本 |
+| 6 | RolePack 格式校验通过 | npm run validate:roles |
+| 7 | 角色包根目录含 role.yaml / AGENTS.md / mcp.json 与配套资产 | 自动化断言 |
 | 8 | 至少 1 个真实场景演练验证本次变更点 | 演练报告 |
 
 **演练场景库**（每类场景的演练要点，用于新增演练选型）：
@@ -1298,14 +1298,14 @@
 
 ## 五、回归防线
 
-- 每个升级点的断言固化进校验脚本（package_and_validate.py 或 _verify_*.py），纳入一键回归
-- 机制本身纳入回归：本资产存在、agent/SKILL 含机制章节、非换皮门槛描述齐全
-- 升级后全量回归 12 步全绿 + 官方校验通过方可发布
+- 每个升级点的断言固化进校验脚本，纳入一键回归
+- 机制本身纳入回归：本资产存在、AGENTS.md / SKILL 含机制章节、非换皮门槛描述齐全
+- 升级后全量回归与角色包校验通过方可发布
 
 ## 六、版本与沿革
 
-- 每次升级更新 plugin.json 版本、README 版本历史、演练案例集沿革（三处同步，断言校验）
-- 升级点与学习来源记录进 README 变更行，保持可追溯
+- 每次升级同步更新 `role.yaml`、`AGENTS.md` 变更说明与演练案例集沿革
+- 升级点与学习来源记录进变更历史，保持可追溯
 
 > 合规声明：本机制为产品专家包工作方法沉淀，内容全部原创撰写，不抄袭、不侵权、不踩红线；外部方法论仅作思路参考，引用须注明来源。
 
@@ -1561,20 +1561,20 @@
 
 # 产品经理专家发布前回归检查清单
 
-> 配套资产：与 agent.md「能力 8：演练与回归验证」保持一致（单一事实源）。
-> 用途：每次版本升级后逐项核对；自动化项由 `package_and_validate.py` 执行，人工项由发布者核对。
+> 配套资产：与 AGENTS.md「能力 8：演练与回归验证」保持一致（单一事实源）。
+> 用途：每次版本升级后逐项核对；自动化项由校验脚本执行，人工项由发布者核对。
 
 ## 一、自动化回归项（校验脚本执行）
 
 | # | 检查项 | 判定标准 |
 |---|--------|----------|
-| 1 | 版本号三处同步 | plugin.json / README 版本历史 / 校验脚本 VERSION 一致 |
+| 1 | 角色配置同步 | `role.yaml` / `AGENTS.md` / 变更记录一致 |
 | 2 | 演练标准与模板区一致 | 能力 8 演练标准条目在 PRD 模板区均有对应（无漂移） |
-| 3 | SKILL.md 与 agent.md 同步 | 结构（15 段/专项/依赖）、触发词、Troubleshooting 覆盖一致 |
+| 3 | SKILL.md 与 AGENTS.md 同步 | 结构（15 段/专项/依赖）、触发词、Troubleshooting 覆盖一致 |
 | 4 | 触发词覆盖新增能力 | 新增能力的关键词均命中 read_when |
-| 5 | 自建断言全 PASS | package_and_validate.py 全部断言通过，无 FAIL |
-| 6 | zip 结构完整 | 根目录含 .codebuddy-plugin / agents / assets / skills + README；avatar 与回归清单资产存在 |
-| 7 | 官方校验通过 | validate_expert.py 输出 ✅ Expert package is valid! |
+| 5 | 角色包自检断言全 PASS | 全部断言通过，无 FAIL |
+| 6 | 角色包结构完整 | 根目录含 `role.yaml` / `AGENTS.md` / `mcp.json` 及配套资产 |
+| 7 | RolePack 校验通过 | `npm run validate:roles` 全部通过 |
 
 ## 二、人工回归项（发布者核对）
 

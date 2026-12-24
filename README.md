@@ -28,8 +28,3 @@ npm run check:artifact
 npm run validate:roles
 npm test
 ```
-
-## Documentation
-
-- [01-feasibility-analysis.md](docs/01-feasibility-analysis.md)
-- [02-technical-design.md](docs/02-technical-design.md)
