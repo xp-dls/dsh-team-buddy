@@ -184,7 +184,7 @@
 | `cover.png` | 主角 | ImageGen | ...      | P1     |
 | ...           | ...  | ...      | ...      | ...    |
 
-配图规则见 §2.2；生图操作细节见 `references/dsl/image.md`。
+配图规则见 §2.2；图片提取可使用 `scripts/doc_image_extractor.py`。
 
 ### 3.2 每一页的输出：字段表
 

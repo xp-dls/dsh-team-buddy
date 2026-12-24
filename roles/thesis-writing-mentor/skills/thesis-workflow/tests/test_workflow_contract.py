@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import json
 import re
 import unittest
 from pathlib import Path
@@ -116,30 +115,27 @@ class WorkflowContractTests(unittest.TestCase):
             for term in terms:
                 self.assertIn(term, content, f"{label}: {relative} missing {term}")
 
-    def test_plugin_and_skill_identity(self):
-        plugin = json.loads((EXPERT_ROOT / ".codebuddy-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "1.4.1")
+    def test_role_and_skill_identity(self):
+        role_yaml = (EXPERT_ROOT / "role.yaml").read_text(encoding="utf-8")
+        self.assertRegex(role_yaml, r"(?m)^apiVersion:\s+team-craft/v1$")
+        self.assertRegex(role_yaml, r"(?m)^id:\s+thesis-writing-mentor$")
         manifest = (SKILL_ROOT / "manifest.yaml").read_text(encoding="utf-8")
         self.assertRegex(manifest, r"(?m)^version:\s+1\.4\.0$")
-        self.assertEqual(plugin["name"], "thesis-writing-mentor")
-        self.assertEqual(plugin["agentName"], "thesis-writing-mentor")
-        self.assertEqual(len(plugin["tags"]), 3)
-        self.assertEqual(len(plugin["quickPrompts"]), 3)
-        self.assertEqual(plugin["defaultInitPrompt"], plugin["quickPrompts"][0])
+        self.assertTrue((EXPERT_ROOT / "AGENTS.md").is_file())
+        self.assertTrue((EXPERT_ROOT / "mcp.json").is_file())
 
     def test_no_old_version(self):
         text_files = list(EXPERT_ROOT.rglob("*.md")) + list(EXPERT_ROOT.rglob("*.json")) + list(EXPERT_ROOT.rglob("*.yaml"))
         merged = "\n".join(path.read_text(encoding="utf-8") for path in text_files)
         self.assertNotIn("1.2.0", merged)
 
-    def test_tags_and_quickprompts_cover_three_function_directions(self):
-        plugin = json.loads((EXPERT_ROOT / ".codebuddy-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        tag_zh = [item["zh"] for item in plugin["tags"]]
-        self.assertEqual(tag_zh, ["论文全流程", "文献与论证", "答辩与分享"])
-        prompts = [item["zh"] for item in plugin["quickPrompts"]]
-        self.assertEqual(len(prompts), 3)
-        for keyword in ("题目", "文献", "答辩"):
-            self.assertTrue(any(keyword in prompt for prompt in prompts), f"quickPrompts 未覆盖方向关键词: {keyword}")
+    def test_role_yaml_description_and_charter_cover_core_workflow(self):
+        role_yaml = (EXPERT_ROOT / "role.yaml").read_text(encoding="utf-8")
+        charter = (EXPERT_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertRegex(role_yaml, r"(?m)^charter:\s+\./AGENTS\.md$")
+        self.assertIn("论文", role_yaml)
+        for keyword in ("选题", "文献", "审稿"):
+            self.assertIn(keyword, charter, f"AGENTS.md 未覆盖核心方向关键词: {keyword}")
 
 
 if __name__ == "__main__":
