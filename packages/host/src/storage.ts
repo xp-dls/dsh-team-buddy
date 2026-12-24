@@ -14,7 +14,7 @@ import {
   DEFAULT_TEAM_SETTINGS,
   LEDGER_RULES_VERSION,
   LEDGER_SCHEMA_VERSION,
-  TeamBuddyError,
+  TeamCraftError,
   VALID_MEMBER_TRANSITIONS,
   VALID_TASK_TRANSITIONS,
   type Approval,
@@ -48,7 +48,7 @@ import {
   type TokenUsage,
   type VerificationEvidence,
   type WorktreeRecord,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 
 export interface CommitOpInput {
   readonly teamId: string
@@ -334,7 +334,7 @@ function todayKey(iso?: string): string {
   return (iso ?? new Date().toISOString()).slice(0, 10)
 }
 
-export class TeamBuddyStore {
+export class TeamCraftStore {
   private readonly db: DatabaseSync
   readonly dbPath: string
 
@@ -436,10 +436,10 @@ export class TeamBuddyStore {
     } else {
       const stored = Number(schemaRow.value)
       if (!Number.isInteger(stored) || stored > LEDGER_SCHEMA_VERSION) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'storage/unsupported-schema',
           `SQLite schema_version ${schemaRow.value} is newer than supported version ${LEDGER_SCHEMA_VERSION}`,
-          'Upgrade the dsh-team-buddy plugin before opening this database.',
+          'Upgrade the dsh-team-craft plugin before opening this database.',
         )
       }
     }
@@ -449,10 +449,10 @@ export class TeamBuddyStore {
     } else {
       const stored = Number(rulesRow.value)
       if (!Number.isInteger(stored) || stored > LEDGER_RULES_VERSION) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'storage/unsupported-rules',
           `SQLite rules_version ${rulesRow.value} is newer than supported version ${LEDGER_RULES_VERSION}`,
-          'Upgrade the dsh-team-buddy plugin before opening this database.',
+          'Upgrade the dsh-team-craft plugin before opening this database.',
         )
       }
     }
@@ -491,7 +491,7 @@ export class TeamBuddyStore {
 
       if (existing !== undefined) {
         if (existing.op_type !== input.opType) {
-          throw new TeamBuddyError(
+          throw new TeamCraftError(
             'ledger/idempotency-conflict',
             `Idempotency key "${input.idempotencyKey}" already used for "${existing.op_type}", cannot reuse for "${input.opType}"`,
           )
@@ -552,19 +552,19 @@ export class TeamBuddyStore {
       case 'team/removed':
       case 'team/restored': {
         const existing = this.db.prepare('SELECT id FROM teams WHERE id = ?').get(input.teamId) as { id: string } | undefined
-        if (!existing) throw new TeamBuddyError('team/not-found', `Team "${input.teamId}" does not exist`)
+        if (!existing) throw new TeamCraftError('team/not-found', `Team "${input.teamId}" does not exist`)
         break
       }
       case 'member/added': {
         const handle = String(p.handle ?? '').trim()
         if (!handle) {
-          throw new TeamBuddyError('member/invalid-handle', 'Member handle must not be empty')
+          throw new TeamCraftError('member/invalid-handle', 'Member handle must not be empty')
         }
         const dup = this.db
           .prepare('SELECT id FROM members WHERE team_id = ? AND lower(handle) = lower(?)')
           .get(input.teamId, handle) as { id: string } | undefined
         if (dup) {
-          throw new TeamBuddyError('member/duplicate-handle', `Member handle "@${handle}" already exists in this project`)
+          throw new TeamCraftError('member/duplicate-handle', `Member handle "@${handle}" already exists in this project`)
         }
         break
       }
@@ -572,7 +572,7 @@ export class TeamBuddyStore {
         const memberId = String(p.memberId ?? '')
         const existing = this.db.prepare('SELECT team_id FROM members WHERE id = ?').get(memberId) as { team_id: string } | undefined
         if (!existing || existing.team_id !== input.teamId) {
-          throw new TeamBuddyError('member/not-found', `Member "${memberId}" does not exist`)
+          throw new TeamCraftError('member/not-found', `Member "${memberId}" does not exist`)
         }
         break
       }
@@ -580,7 +580,7 @@ export class TeamBuddyStore {
         const memberId = String(p.memberId ?? '')
         const existing = this.db.prepare('SELECT team_id FROM members WHERE id = ?').get(memberId) as { team_id: string } | undefined
         if (!existing || existing.team_id !== input.teamId) {
-          throw new TeamBuddyError('member/not-found', `Member "${memberId}" does not exist`)
+          throw new TeamCraftError('member/not-found', `Member "${memberId}" does not exist`)
         }
         break
       }
@@ -588,11 +588,11 @@ export class TeamBuddyStore {
         const memberId = String(p.memberId ?? '')
         const nextState = String(p.state ?? '')
         const current = this.db.prepare('SELECT state FROM members WHERE id = ?').get(memberId) as { state: string } | undefined
-        if (!current) throw new TeamBuddyError('member/not-found', `Member "${memberId}" does not exist`)
+        if (!current) throw new TeamCraftError('member/not-found', `Member "${memberId}" does not exist`)
         if (current.state !== nextState) {
           const allowed = VALID_MEMBER_TRANSITIONS[current.state] ?? []
           if (!allowed.includes(nextState)) {
-            throw new TeamBuddyError(
+            throw new TeamCraftError(
               'member/invalid-transition',
               `Illegal member state transition: ${current.state} -> ${nextState}`,
             )
@@ -605,12 +605,12 @@ export class TeamBuddyStore {
         const row = this.db.prepare('SELECT state, active_run_id FROM members WHERE id = ?').get(memberId) as
           | { state: string; active_run_id: string | null }
           | undefined
-        if (!row) throw new TeamBuddyError('member/not-found', `Member "${memberId}" does not exist`)
+        if (!row) throw new TeamCraftError('member/not-found', `Member "${memberId}" does not exist`)
         if (row.state === 'archived' || row.state === 'paused') {
-          throw new TeamBuddyError('member/not-runnable', `Member "${memberId}" is ${row.state} and cannot start a run`)
+          throw new TeamCraftError('member/not-runnable', `Member "${memberId}" is ${row.state} and cannot start a run`)
         }
         if (row.active_run_id !== null) {
-          throw new TeamBuddyError('run/concurrent-disallowed', `Member "${memberId}" already has active run "${row.active_run_id}"`)
+          throw new TeamCraftError('run/concurrent-disallowed', `Member "${memberId}" already has active run "${row.active_run_id}"`)
         }
         break
       }
@@ -618,7 +618,7 @@ export class TeamBuddyStore {
         const owner = p.ownerMemberId ? String(p.ownerMemberId) : undefined
         const reviewer = p.reviewerMemberId ? String(p.reviewerMemberId) : undefined
         if (owner && reviewer && owner === reviewer) {
-          throw new TeamBuddyError('task/self-review-forbidden', 'Task reviewer cannot be the same member as the task owner')
+          throw new TeamCraftError('task/self-review-forbidden', 'Task reviewer cannot be the same member as the task owner')
         }
         break
       }
@@ -627,16 +627,16 @@ export class TeamBuddyStore {
         const existing = this.db
           .prepare('SELECT status, owner_member_id, reviewer_member_id FROM tasks WHERE id = ?')
           .get(taskId) as { status: string; owner_member_id: string | null; reviewer_member_id: string | null } | undefined
-        if (!existing) throw new TeamBuddyError('task/not-found', `Task "${taskId}" does not exist`)
+        if (!existing) throw new TeamCraftError('task/not-found', `Task "${taskId}" does not exist`)
         const nextOwner = p.ownerMemberId !== undefined ? (p.ownerMemberId ? String(p.ownerMemberId) : null) : existing.owner_member_id
         const nextReviewer = p.reviewerMemberId !== undefined ? (p.reviewerMemberId ? String(p.reviewerMemberId) : null) : existing.reviewer_member_id
         if (nextOwner && nextReviewer && nextOwner === nextReviewer) {
-          throw new TeamBuddyError('task/self-review-forbidden', 'Task reviewer cannot be the same member as the task owner')
+          throw new TeamCraftError('task/self-review-forbidden', 'Task reviewer cannot be the same member as the task owner')
         }
         if (p.status !== undefined && String(p.status) !== existing.status) {
           const allowed = VALID_TASK_TRANSITIONS[existing.status] ?? []
           if (!allowed.includes(String(p.status))) {
-            throw new TeamBuddyError('task/invalid-transition', `Illegal task transition: ${existing.status} -> ${String(p.status)}`)
+            throw new TeamCraftError('task/invalid-transition', `Illegal task transition: ${existing.status} -> ${String(p.status)}`)
           }
         }
         break
@@ -646,9 +646,9 @@ export class TeamBuddyStore {
         const existing = this.db
           .prepare('SELECT status FROM tasks WHERE id = ?')
           .get(taskId) as { status: string } | undefined
-        if (!existing) throw new TeamBuddyError('task/not-found', `Task "${taskId}" does not exist`)
+        if (!existing) throw new TeamCraftError('task/not-found', `Task "${taskId}" does not exist`)
         if (existing.status !== 'paused') {
-          throw new TeamBuddyError('task/must-be-paused', 'Only paused tasks can be removed; pause the task first')
+          throw new TeamCraftError('task/must-be-paused', 'Only paused tasks can be removed; pause the task first')
         }
         break
       }
@@ -658,9 +658,9 @@ export class TeamBuddyStore {
         const existing = this.db
           .prepare('SELECT owner_member_id, status FROM tasks WHERE id = ?')
           .get(taskId) as { owner_member_id: string | null; status: string } | undefined
-        if (!existing) throw new TeamBuddyError('task/not-found', `Task "${taskId}" does not exist`)
+        if (!existing) throw new TeamCraftError('task/not-found', `Task "${taskId}" does not exist`)
         if (existing.owner_member_id && reviewerActor === existing.owner_member_id) {
-          throw new TeamBuddyError('task/self-review-forbidden', 'An agent cannot review or accept its own task')
+          throw new TeamCraftError('task/self-review-forbidden', 'An agent cannot review or accept its own task')
         }
         break
       }
@@ -670,10 +670,10 @@ export class TeamBuddyStore {
           .prepare('SELECT kind, team_id FROM threads WHERE id = ?')
           .get(threadId) as { kind: string; team_id: string } | undefined
         if (!thread || thread.team_id !== input.teamId) {
-          throw new TeamBuddyError('thread/not-found', `Thread "${threadId}" does not exist`)
+          throw new TeamCraftError('thread/not-found', `Thread "${threadId}" does not exist`)
         }
         if (thread.kind === 'main') {
-          throw new TeamBuddyError('thread/cannot-delete-main', 'The project main conversation cannot be deleted')
+          throw new TeamCraftError('thread/cannot-delete-main', 'The project main conversation cannot be deleted')
         }
         break
       }
@@ -2203,7 +2203,7 @@ export class TeamBuddyStore {
         .prepare('SELECT id, name, created_at FROM teams ORDER BY created_at ASC LIMIT 1')
         .get() as { id: string; name: string; created_at: string } | undefined
       if (!teamRow) {
-        throw new TeamBuddyError('team/not-found', 'Cannot re-key empty project database without a team row')
+        throw new TeamCraftError('team/not-found', 'Cannot re-key empty project database without a team row')
       }
 
       const oldTeamId = teamRow.id

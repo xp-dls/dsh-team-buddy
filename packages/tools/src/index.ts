@@ -1,15 +1,15 @@
 /**
- * Native DSH `tb_*` collaboration tools plugin (`@dsh-team-buddy/dsh-team-buddy/tools`).
+ * Native DSH `tc_*` collaboration tools plugin (`@magic-agents/dsh-team-craft/tools`).
  * Registered ONLY inside dynamically constructed DSH member presets, sharing the
  * exact same Host handler and authorization logic as the external `team-bridge` MCP.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { TB_ALL_TOOL_NAMES, TB_TOOL_NAMES, type ToolResult } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { TB_TOOL_SCHEMAS } from '@dsh-team-buddy/dsh-team-buddy/bridge'
+import { TC_ALL_TOOL_NAMES, TC_TOOL_NAMES, type ToolResult } from '@magic-agents/dsh-team-craft/shared'
+import { TC_TOOL_SCHEMAS } from '@magic-agents/dsh-team-craft/bridge'
 
-export const name = 'team-buddy-native-tools'
+export const name = 'team-craft-native-tools'
 export const inject = ['tools']
 
 export interface NativeToolsConfig {
@@ -22,7 +22,7 @@ export type NativeToolDispatcher = (params: {
   args: Readonly<Record<string, unknown>>
 }) => Promise<ToolResult>
 
-const dispatcherKey = Symbol.for('@dsh-team-buddy/dsh-team-buddy/native-tool-dispatcher')
+const dispatcherKey = Symbol.for('@magic-agents/dsh-team-craft/native-tool-dispatcher')
 
 export function registerNativeToolDispatcher(ctx: Context, dispatcher: NativeToolDispatcher): () => void {
   const root = ctx.root as unknown as Record<symbol, NativeToolDispatcher | undefined>
@@ -40,16 +40,16 @@ function getDispatcher(ctx: Context): NativeToolDispatcher | undefined {
 }
 
 export function apply(ctx: Context, config: NativeToolsConfig = {}): void {
-  const known = new Set<string>(TB_ALL_TOOL_NAMES)
-  const selected = config.only ? new Set(config.only) : new Set<string>(TB_TOOL_NAMES)
+  const known = new Set<string>(TC_ALL_TOOL_NAMES)
+  const selected = config.only ? new Set(config.only) : new Set<string>(TC_TOOL_NAMES)
 
   for (const reqName of selected) {
     if (!known.has(reqName)) {
-      throw new Error(`team-buddy-tools config names an unknown tb_* tool: "${reqName}"`)
+      throw new Error(`team-craft-tools config names an unknown tc_* tool: "${reqName}"`)
     }
   }
 
-  for (const spec of TB_TOOL_SCHEMAS) {
+  for (const spec of TC_TOOL_SCHEMAS) {
     if (!selected.has(spec.name)) continue
     const definition: ToolDefinition = {
       name: spec.name,
@@ -87,7 +87,7 @@ export function apply(ctx: Context, config: NativeToolsConfig = {}): void {
             ok: false,
             error: {
               code: 'host/unavailable',
-              message: 'Team Buddy Host service is not active.',
+              message: 'Team Craft Host service is not active.',
             },
           } satisfies ToolResult
         }

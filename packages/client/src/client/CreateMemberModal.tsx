@@ -9,7 +9,7 @@ import type {
   RuntimeModelInfo,
   Team,
   TeamSnapshot,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import { formatRuntime, useI18n } from './i18n.js'
 import {
   MEMBER_AVATAR_PRESETS,
@@ -18,7 +18,7 @@ import {
 } from './MemberAvatar.js'
 import { ModelOverrideDropdown, ReasoningEffortSelect } from './ModelOverrideDropdown.js'
 import { RolePackDropdown } from './RolePackDropdown.js'
-import type { TeamBuddyClientApi } from './types.js'
+import type { TeamCraftClientApi } from './types.js'
 import styles from './styles.module.css'
 
 export interface CreateMemberModalProps {
@@ -26,7 +26,7 @@ export interface CreateMemberModalProps {
   readonly initialTeamId: string
   readonly teams: readonly Team[]
   readonly snapshots: Readonly<Record<string, TeamSnapshot>>
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onClose: () => void
   readonly onCreated: (result: { readonly member: Member; readonly memberScope: MemberScope; readonly teamId: string }) => Promise<void>
 }
@@ -200,18 +200,18 @@ export function CreateMemberModal({
       >
         <div className={styles.modalHeader}>
           <h3 style={{ margin: 0, fontSize: 16 }}>{t('createMemberModalTitle')}</h3>
-          <button type="button" className={styles.tbIconBtn} aria-label={t('cancel')} onClick={onClose}>
+          <button type="button" className={styles.tcIconBtn} aria-label={t('cancel')} onClick={onClose}>
             ✕
           </button>
         </div>
 
         <form onSubmit={e => void handleSubmit(e)}>
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-scope">
+            <label className={styles.muted} htmlFor="tc-modal-member-scope">
               {t('memberScopeLabel')}
             </label>
             <select
-              id="tb-modal-member-scope"
+              id="tc-modal-member-scope"
               aria-label={t('memberScopeLabel')}
               className={styles.select}
               value={memberScope}
@@ -224,11 +224,11 @@ export function CreateMemberModal({
 
           {memberScope === 'project' && (
             <div className={styles.modalField}>
-              <label className={styles.muted} htmlFor="tb-modal-member-project">
+              <label className={styles.muted} htmlFor="tc-modal-member-project">
                 {t('memberProjectLabel')}
               </label>
               <select
-                id="tb-modal-member-project"
+                id="tc-modal-member-project"
                 aria-label={t('memberProjectLabel')}
                 className={styles.select}
                 value={effectiveTeamId}
@@ -244,11 +244,11 @@ export function CreateMemberModal({
           )}
 
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-handle">
+            <label className={styles.muted} htmlFor="tc-modal-member-handle">
               {t('memberHandleLabel')}
             </label>
             <input
-              id="tb-modal-member-handle"
+              id="tc-modal-member-handle"
               aria-label={t('memberHandleLabel')}
               className={styles.input}
               placeholder={t('membersHandlePlaceholder')}
@@ -262,11 +262,11 @@ export function CreateMemberModal({
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.tbTaskFieldLabel} htmlFor="tb-modal-member-role">
+            <label className={styles.tcTaskFieldLabel} htmlFor="tc-modal-member-role">
               {t('memberRoleLabel')}
             </label>
             <RolePackDropdown
-              id="tb-modal-member-role"
+              id="tc-modal-member-role"
               ariaLabel={t('memberRoleLabel')}
               roles={selectableRoles}
               value={roleKey}
@@ -283,11 +283,11 @@ export function CreateMemberModal({
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-harness">
+            <label className={styles.muted} htmlFor="tc-modal-member-harness">
               {t('memberHarnessLabel')}
             </label>
             <select
-              id="tb-modal-member-harness"
+              id="tc-modal-member-harness"
               aria-label={t('memberHarnessLabel')}
               className={styles.select}
               value={runtime}
@@ -307,11 +307,11 @@ export function CreateMemberModal({
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-display">
+            <label className={styles.muted} htmlFor="tc-modal-member-display">
               {t('memberDisplayNameLabel')}
             </label>
             <input
-              id="tb-modal-member-display"
+              id="tc-modal-member-display"
               className={styles.input}
               placeholder={t('memberDisplayNamePlaceholder')}
               value={displayName}
@@ -325,11 +325,11 @@ export function CreateMemberModal({
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-model">
+            <label className={styles.muted} htmlFor="tc-modal-member-model">
               {t('memberModelOverrideLabel')}
             </label>
             <ModelOverrideDropdown
-              id="tb-modal-member-model"
+              id="tc-modal-member-model"
               ariaLabel={t('memberModelOverrideLabel')}
               runtime={runtime}
               roleDefaultModel={selectedRole?.config.runtime.model?.[runtime]}
@@ -341,11 +341,11 @@ export function CreateMemberModal({
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-modal-member-reasoning-effort">
+            <label className={styles.muted} htmlFor="tc-modal-member-reasoning-effort">
               {t('memberReasoningEffortLabel')}
             </label>
             <ReasoningEffortSelect
-              id="tb-modal-member-reasoning-effort"
+              id="tc-modal-member-reasoning-effort"
               ariaLabel={t('memberReasoningEffortLabel')}
               className={styles.select}
               selectedModel={selectedModelInfo}

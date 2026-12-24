@@ -1,7 +1,7 @@
 import React from 'react'
-import type { Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Team, TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
 import { useI18n } from '../i18n.js'
-import type { TeamBuddyClientApi, TeamManagementSubTab } from '../types.js'
+import type { TeamCraftClientApi, TeamManagementSubTab } from '../types.js'
 import { MembersPage } from './MembersPage.js'
 import { RolesPage } from './RolesPage.js'
 import styles from '../styles.module.css'
@@ -11,7 +11,7 @@ export interface TeamManagementPageProps {
   readonly activeTeamId: string
   readonly snapshot: TeamSnapshot | undefined
   readonly subTab: TeamManagementSubTab
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onSelectTeam: (teamId: string) => void
   readonly onSelectSubTab: (subTab: TeamManagementSubTab) => void
   readonly onOpenNewProject: () => void
@@ -55,11 +55,11 @@ export function TeamManagementPage({
     <div className={styles.shell}>
       <header className={styles.header}>
         <div className={styles.headerGroup}>
-          <label htmlFor="tb-mgmt-project-select" className={styles.muted}>
+          <label htmlFor="tc-mgmt-project-select" className={styles.muted}>
             {t('projectFilterLabel')}
           </label>
           <select
-            id="tb-mgmt-project-select"
+            id="tc-mgmt-project-select"
             className={styles.teamSelect}
             value={activeTeamId || snapshot.team.id}
             onChange={e => onSelectTeam(e.target.value)}

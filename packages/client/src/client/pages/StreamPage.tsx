@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { Member, Message, Run, RunEvent, Task, TeamSnapshot, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi } from '../types.js'
+import type { Member, Message, Run, RunEvent, Task, TeamSnapshot, Thread } from '@magic-agents/dsh-team-craft/shared'
+import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamCraftClientApi } from '../types.js'
 import { formatMemberState, formatRunStatus, formatRuntime, formatTaskStatus, useI18n } from '../i18n.js'
 import { MemberAvatar, resolveMemberAvatarId } from '../MemberAvatar.js'
 import { buildMemberColorIndexMap } from '../member-colors.js'
@@ -12,7 +12,7 @@ export interface StreamPageProps {
   readonly rightSidebarOpen?: boolean
   /** True when mounted inside DSH's native ConversationHeader (which already renders title + native Right Sidebar button). */
   readonly hideHeader?: boolean
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onToggleRightSidebar?: (teamId: string) => void
   readonly onRefresh: () => Promise<void>
 }
@@ -383,7 +383,7 @@ export function StreamPage({
   return (
     <div className={`${styles.convShell} ${hideHeader ? styles.convShellNoHeader : ''}`}>
       {!hideHeader && (
-        <header className={styles.convHeader} data-tb-conv-header="">
+        <header className={styles.convHeader} data-tc-conv-header="">
           <div className={styles.row}>
             <h3 className={styles.convTitle}>
               {activeThread?.kind === 'main'
@@ -644,16 +644,16 @@ export function StreamPage({
                               ? snapshot.tasks.find(tk => tk.id === bucket.taskId)
                               : undefined
                             return (
-                              <div key={bucket.queueId} className={styles.tbQueueBucketCard}>
+                              <div key={bucket.queueId} className={styles.tcQueueBucketCard}>
                                 <div className={styles.row} style={{ justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                                   <div className={styles.row} style={{ gap: 6, flexWrap: 'wrap' }}>
                                     <span
                                       className={`${styles.badge} ${
                                         bucket.priority === 0
-                                          ? styles.tbQueueP0
+                                          ? styles.tcQueueP0
                                           : bucket.priority === 1
-                                            ? styles.tbQueueP1
-                                            : styles.tbQueueP2
+                                            ? styles.tcQueueP1
+                                            : styles.tcQueueP2
                                       }`}
                                     >
                                       {bucket.priorityLabel}
@@ -676,7 +676,7 @@ export function StreamPage({
                                     })}
                                   </div>
                                 )}
-                                <div className={styles.tbQueueBucketPreview}>{bucket.preview}</div>
+                                <div className={styles.tcQueueBucketPreview}>{bucket.preview}</div>
                               </div>
                             )
                           })
@@ -784,7 +784,7 @@ export function StreamPage({
 
                       {run.status === 'running' && (
                         <div className={styles.row} style={{ marginTop: 8, gap: 6 }}>
-                          <span className={styles.tbRunningSpinner} aria-hidden="true" />
+                          <span className={styles.tcRunningSpinner} aria-hidden="true" />
                           <span className={styles.muted}>{t('memberRunRunningText')}</span>
                         </div>
                       )}
@@ -826,7 +826,7 @@ export function StreamPage({
                       <div className={styles.row} style={{ marginTop: 8 }}>
                         <button
                           type="button"
-                          className={styles.tbMiniBtn}
+                          className={styles.tcMiniBtn}
                           onClick={() => void toggleRunSteps(run.id)}
                         >
                           {stepsExpanded ? t('memberRunHideSteps') : t('memberRunShowSteps')}
@@ -926,7 +926,7 @@ export function StreamPage({
                     <div
                       className={isHuman ? styles.convMessageBubbleHuman : undefined}
                       style={isHuman ? undefined : { whiteSpace: 'pre-wrap', marginTop: 6, lineHeight: 1.55 }}
-                      data-tb-message-body=""
+                      data-tc-message-body=""
                     >
                       {isMainThread ? renderMessageBodyWithMentions(msg.body, memberColorByHandle) : msg.body}
                     </div>
@@ -1041,7 +1041,7 @@ export function StreamPage({
                   <button
                     key={m.id}
                     type="button"
-                    className={styles.tbMiniBtn}
+                    className={styles.tcMiniBtn}
                     onClick={() => insertMention(m.handle)}
                   >
                     @{m.handle}

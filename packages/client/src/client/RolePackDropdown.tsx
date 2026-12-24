@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { LoadedRolePack } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { LoadedRolePack } from '@magic-agents/dsh-team-craft/shared'
 import { formatScope, useI18n } from './i18n.js'
 import styles from './styles.module.css'
 
@@ -111,7 +111,7 @@ export function RolePackDropdown({
     open && placement ? (
       <div
         ref={menuRef}
-        className={styles.tbRoleSelectMenu}
+        className={styles.tcRoleSelectMenu}
         role="listbox"
         aria-label={ariaLabel}
         style={{
@@ -121,10 +121,10 @@ export function RolePackDropdown({
           maxHeight: placement.maxHeight,
         }}
       >
-        <div className={styles.tbRoleSelectSearchWrap}>
+        <div className={styles.tcRoleSelectSearchWrap}>
           <input
             type="text"
-            className={styles.tbTaskInput}
+            className={styles.tcTaskInput}
             style={{ padding: '5px 9px', fontSize: 12 }}
             placeholder={t('rolesSearchPlaceholder')}
             value={query}
@@ -132,7 +132,7 @@ export function RolePackDropdown({
             autoFocus
           />
         </div>
-        <div className={styles.tbRoleSelectList}>
+        <div className={styles.tcRoleSelectList}>
           {filteredRoles.length === 0 ? (
             <div className={styles.muted} style={{ padding: '10px 12px', textAlign: 'center' }}>
               {t('rolesNoMatches')}
@@ -149,17 +149,17 @@ export function RolePackDropdown({
                   role="option"
                   aria-selected={active}
                   title={fullTitle}
-                  className={`${styles.tbRoleSelectOption} ${active ? styles.tbRoleSelectOptionActive : ''}`}
+                  className={`${styles.tcRoleSelectOption} ${active ? styles.tcRoleSelectOptionActive : ''}`}
                   onClick={() => {
                     onChange(key, r)
                     setOpen(false)
                     setQuery('')
                   }}
                 >
-                  <span className={styles.tbRoleSelectOptionMain}>
+                  <span className={styles.tcRoleSelectOptionMain}>
                     [{formatScope(t, r.scope)}] {r.config.name}
                   </span>
-                  <span className={`${styles.mono} ${styles.tbRoleSelectOptionId}`}>{r.id}</span>
+                  <span className={`${styles.mono} ${styles.tcRoleSelectOptionId}`}>{r.id}</span>
                 </button>
               )
             })
@@ -180,15 +180,15 @@ export function RolePackDropdown({
         aria-haspopup="listbox"
         title={triggerLabel}
         disabled={disabled || roles.length === 0}
-        className={`${styles.tbRoleSelectTrigger} ${open ? styles.tbRoleSelectTriggerOpen : ''}`}
+        className={`${styles.tcRoleSelectTrigger} ${open ? styles.tcRoleSelectTriggerOpen : ''}`}
         onClick={() => {
           if (disabled || roles.length === 0) return
           setQuery('')
           setOpen(prev => !prev)
         }}
       >
-        <span className={styles.tbRoleSelectText}>{triggerLabel}</span>
-        <span className={styles.tbRoleSelectCaret} aria-hidden="true">
+        <span className={styles.tcRoleSelectText}>{triggerLabel}</span>
+        <span className={styles.tcRoleSelectCaret} aria-hidden="true">
           {open ? '▲' : '▼'}
         </span>
       </button>

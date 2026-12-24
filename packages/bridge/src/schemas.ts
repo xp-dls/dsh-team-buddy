@@ -1,19 +1,19 @@
-/** Canonical JSON Schema definitions for all 17 `tb_*` Team Buddy collaboration tools. */
+/** Canonical JSON Schema definitions for all 17 `tc_*` Team Craft collaboration tools. */
 
-import type { TbToolName } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { TcToolName } from '@magic-agents/dsh-team-craft/shared'
 
-export interface TbToolSchemaSpec {
-  readonly name: TbToolName
+export interface TcToolSchemaSpec {
+  readonly name: TcToolName
   readonly description: string
   readonly mutating: boolean
   readonly inputSchema: Readonly<Record<string, unknown>>
 }
 
-export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
+export const TC_TOOL_SCHEMAS: readonly TcToolSchemaSpec[] = Object.freeze([
   {
-    name: 'tb_context',
+    name: 'tc_context',
     description:
-      'Read your current Team Buddy context: team metadata, your role, project-wide specification (.team-buddy/PROJECT.md), project workflow & human-gate policy, active threads, open tasks, and concise teammate roster.',
+      'Read your current Team Craft context: team metadata, your role, project-wide specification (.team-craft/PROJECT.md), project workflow & human-gate policy, active threads, open tasks, and concise teammate roster.',
     mutating: false,
     inputSchema: {
       type: 'object',
@@ -24,7 +24,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_inbox',
+    name: 'tc_inbox',
     description: 'Read unread messages and task assignments waiting for you. Optionally mark returned messages as read.',
     mutating: false,
     inputSchema: {
@@ -37,7 +37,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_post',
+    name: 'tc_post',
     description: 'Post a peer-visible Markdown message to the Main stream or a specific Task thread. Mention teammates with @handle.',
     mutating: true,
     inputSchema: {
@@ -52,7 +52,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_reply',
+    name: 'tc_reply',
     description: 'Reply directly to a specific earlier message in the same thread.',
     mutating: true,
     inputSchema: {
@@ -68,9 +68,9 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_dm',
+    name: 'tc_dm',
     description:
-      'Send a private direct message to "human" (in your own Human <-> Member private chat). Teammate-to-teammate messages must happen in Project Main Chat via tb_post/tb_handoff; passing a teammate handle here automatically routes to Project Main Chat.',
+      'Send a private direct message to "human" (in your own Human <-> Member private chat). Teammate-to-teammate messages must happen in Project Main Chat via tc_post/tc_handoff; passing a teammate handle here automatically routes to Project Main Chat.',
     mutating: true,
     inputSchema: {
       type: 'object',
@@ -84,7 +84,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_task_list',
+    name: 'tc_task_list',
     description: 'List tasks on the current Team board with kind, stage, status, dependencies, artifacts, owner, reviewer, branch/commit, and threadId.',
     mutating: false,
     inputSchema: {
@@ -96,7 +96,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_task_create',
+    name: 'tc_task_create',
     description:
       'Create a structured work task or dedicated artifact review/merge task (`kind: "review_merge"`) on the team board with optional stage, dependencies (`dependsOn`), deliverable paths (`artifacts`), and source git branch/commit.',
     mutating: true,
@@ -123,7 +123,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_task_claim',
+    name: 'tc_task_claim',
     description: 'Claim an open task as its owner and move it to in_progress (fails if any `dependsOn` prerequisite task is not done).',
     mutating: true,
     inputSchema: {
@@ -137,7 +137,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_task_update',
+    name: 'tc_task_update',
     description:
       'Update task state/stage/artifacts, submit committed branch/commitSha for review (enforces clean git commit in worktree mode), or record a review decision (reviewer cannot be owner; repeated rejections auto-block and escalate to @human).',
     mutating: true,
@@ -194,7 +194,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_handoff',
+    name: 'tc_handoff',
     description:
       'Hand off committed deliverables or a work item to another teammate or "human". In Git worktree mode, verifies deliverables are committed first and auto-attaches branch/commitSha. Set `createReviewTask: true` to open a dedicated `review_merge` task for commit review & merge.',
     mutating: true,
@@ -261,7 +261,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_status',
+    name: 'tc_status',
     description: 'Inspect your current member state, active run, today token usage, and budget limits.',
     mutating: false,
     inputSchema: {
@@ -271,7 +271,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_memory_read',
+    name: 'tc_memory_read',
     description:
       'Read your own private member memory index (`memory.md`) or a detailed private note under `notes/`. Strictly scoped to your own tasks and notes.',
     mutating: false,
@@ -292,7 +292,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_memory_write',
+    name: 'tc_memory_write',
     description:
       'Persist your own task-focused private memory (`memory.md` index <= 8 KiB, or a detailed note in `notes/<note>.md`). Record only your own progress, technical decisions, file/branch pointers, and next steps — do NOT store other teammates\' work here.',
     mutating: true,
@@ -317,7 +317,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_team_summary',
+    name: 'tc_team_summary',
     description:
       'Query the project-level event-driven rolling summary of milestones across all teammates (task submissions, reviews, merges, handoffs, completions, approvals). Use this when you need to catch up on what other teammates have done.',
     mutating: false,
@@ -347,7 +347,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_queue_claim',
+    name: 'tc_queue_claim',
     description:
       'Absorb one or more related queued delivery buckets listed under `Queued Next` into your current run. Transitioned items leave the pending queue immediately (marked delivered when this run completes, or rolled back to pending if this run fails/cancels). Do NOT claim unrelated tasks — leave them queued for subsequent turns.',
     mutating: true,
@@ -368,7 +368,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_verify_run',
+    name: 'tc_verify_run',
     description:
       'Execute objective verification commands on the Host in your workspace/worktree, record unforgeable exit codes, duration, output tail, independent validator test files, and real `git diff --stat`, and bind the verification evidence to `taskId`.',
     mutating: true,
@@ -393,7 +393,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_blackboard_post',
+    name: 'tc_blackboard_post',
     description:
       'Post a concise shared project knowledge / interface change / environment pitfall note to the team Shared Blackboard. Other teammates receive it automatically on their next turn; set `breaking: true` to live-alert currently running teammates.',
     mutating: true,
@@ -419,7 +419,7 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_file_lock',
+    name: 'tc_file_lock',
     description:
       'Acquire a cooperative short-lived file lease on a shared workspace file (e.g. a shared Excel workbook or master spec) before modifying it in a shared/non-Git directory. Automatically released when your run finishes or TTL expires. Not needed for brand-new member-owned files.',
     mutating: true,
@@ -436,8 +436,8 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
     },
   },
   {
-    name: 'tb_file_unlock',
-    description: 'Release a cooperative file lease previously acquired via `tb_file_lock`.',
+    name: 'tc_file_unlock',
+    description: 'Release a cooperative file lease previously acquired via `tc_file_lock`.',
     mutating: true,
     inputSchema: {
       type: 'object',
@@ -450,6 +450,6 @@ export const TB_TOOL_SCHEMAS: readonly TbToolSchemaSpec[] = Object.freeze([
   },
 ])
 
-export const TB_TOOL_SCHEMA_MAP: ReadonlyMap<string, TbToolSchemaSpec> = new Map(
-  TB_TOOL_SCHEMAS.map(schema => [schema.name, schema]),
+export const TC_TOOL_SCHEMA_MAP: ReadonlyMap<string, TcToolSchemaSpec> = new Map(
+  TC_TOOL_SCHEMAS.map(schema => [schema.name, schema]),
 )

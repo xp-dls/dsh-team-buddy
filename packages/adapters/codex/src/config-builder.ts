@@ -6,8 +6,8 @@
  * 2. `codex app-server -c mcp_servers.<name>....` CLI TOML overrides
  */
 
-import type { McpJsonConfig } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { BridgeConnectionSpec } from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+import type { McpJsonConfig } from '@magic-agents/dsh-team-craft/shared'
+import type { BridgeConnectionSpec } from '@magic-agents/dsh-team-craft/adapters/contract'
 import type { CodexMcpServerSpec } from './protocol.js'
 
 function tomlQuote(value: string): string {
@@ -37,7 +37,7 @@ export function buildCodexMcpServersMap(
         bridge.allowedTools.join(','),
       ],
       env: {
-        TB_BRIDGE_TOKEN: bridge.token,
+        TC_BRIDGE_TOKEN: bridge.token,
         ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       },
     }

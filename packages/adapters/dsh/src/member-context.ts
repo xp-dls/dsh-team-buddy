@@ -1,5 +1,5 @@
 /**
- * Member-scoped prompt context plugin for DSH Team Buddy members.
+ * Member-scoped prompt context plugin for DSH Team Craft members.
  * Injects the member's private space paths and bounded `memory.md` index (<= 8 KiB)
  * on every prompt assembly without leaking into ordinary DSH sessions.
  */
@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
-export const name = 'team-buddy-member-context'
+export const name = 'team-craft-member-context'
 export const inject = ['systemPrompt']
 
 export interface MemberContextConfig {
@@ -29,7 +29,7 @@ export function apply(ctx: Context, config: MemberContextConfig = {}): void {
   const skillsPath = join(privateDir, '.agents', 'skills')
 
   ctx.systemPrompt.context({
-    name: 'team-buddy:member-memory',
+    name: 'team-craft:member-memory',
     order: 420,
     interpolate: false,
     text: () => {
@@ -46,14 +46,14 @@ export function apply(ctx: Context, config: MemberContextConfig = {}): void {
       }
 
       return [
-        '<team-buddy-private-space>',
+        '<team-craft-private-space>',
         `Member: @${config.handle ?? 'unknown'} (${config.memberId ?? ''}, role: ${config.roleId ?? ''})`,
         `Memory Index: ${memoryPath}`,
         `Notes Dir: ${notesPath}`,
         `Private Skills Dir: ${skillsPath}`,
         '',
         memoryBody,
-        '</team-buddy-private-space>',
+        '</team-craft-private-space>',
       ].join('\n')
     },
   })

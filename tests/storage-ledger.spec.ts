@@ -3,12 +3,12 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { memberDirName, teamDirName } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { TeamBuddyEngine, TeamBuddyStore } from '@dsh-team-buddy/dsh-team-buddy/host'
+import { memberDirName, teamDirName } from '@magic-agents/dsh-team-craft/shared'
+import { TeamCraftEngine, TeamCraftStore } from '@magic-agents/dsh-team-craft/host'
 
-describe('TeamBuddyStore (Single SQLite WAL ledger + projections)', () => {
+describe('TeamCraftStore (Single SQLite WAL ledger + projections)', () => {
   it('commits atomically, enforces idempotency, and rebuilds identical projections from ledger_ops', () => {
-    const store = new TeamBuddyStore(':memory:')
+    const store = new TeamCraftStore(':memory:')
     try {
       const r1 = store.commitOp({
         teamId: 'team-1',
@@ -105,7 +105,7 @@ describe('TeamBuddyStore (Single SQLite WAL ledger + projections)', () => {
   })
 
   it('recovers unfinished runs cleanly on restart and enforces single active run per member', () => {
-    const store = new TeamBuddyStore(':memory:')
+    const store = new TeamCraftStore(':memory:')
     try {
       store.commitOp({
         teamId: 'team-1',
@@ -151,7 +151,7 @@ describe('TeamBuddyStore (Single SQLite WAL ledger + projections)', () => {
   })
 
   it('tracks both todayTokens and cumulative totalTokens per member and per project across days', () => {
-    const store = new TeamBuddyStore(':memory:')
+    const store = new TeamCraftStore(':memory:')
     try {
       store.commitOp({
         teamId: 'team-1',
@@ -263,7 +263,7 @@ describe('Project-Autonomous Storage (Sinking, Global Uniqueness Re-key, Role Hy
     }
   })
 
-  const makeCustomRoleYaml = (id: string, name: string) => `apiVersion: team-buddy/v1
+  const makeCustomRoleYaml = (id: string, name: string) => `apiVersion: team-craft/v1
 kind: Role
 id: ${id}
 name: ${name}
@@ -282,27 +282,27 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: shared
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 12
   maxTokensPerDay: 10000000
 `
 
-  it('sinks DB, memory, and role snapshots into .team-buddy/, restores across machines with global role hydration & conflict-safe project overrides, and atomically re-keys cloned folders', async () => {
-    const dataDirA = await makeTemp('tb-sink-data-a-')
-    const dataDirB = await makeTemp('tb-sink-data-b-')
-    const dataDirC = await makeTemp('tb-sink-data-c-')
-    const wsA = await makeTemp('tb-sink-ws-a-')
-    const wsMigratedB = await makeTemp('tb-sink-ws-b-')
-    const wsMigratedC = await makeTemp('tb-sink-ws-c-')
-    const wsCloneA = await makeTemp('tb-sink-ws-clone-a-')
+  it('sinks DB, memory, and role snapshots into .team-craft/, restores across machines with global role hydration & conflict-safe project overrides, and atomically re-keys cloned folders', async () => {
+    const dataDirA = await makeTemp('tc-sink-data-a-')
+    const dataDirB = await makeTemp('tc-sink-data-b-')
+    const dataDirC = await makeTemp('tc-sink-data-c-')
+    const wsA = await makeTemp('tc-sink-ws-a-')
+    const wsMigratedB = await makeTemp('tc-sink-ws-b-')
+    const wsMigratedC = await makeTemp('tc-sink-ws-c-')
+    const wsCloneA = await makeTemp('tc-sink-ws-clone-a-')
 
     const bundledRolesDir = resolve(import.meta.dirname, '..', 'roles')
     const bridgeScriptPath = resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts')
 
     // ---- 1. Machine A: create project, custom global role + skill, member, memory, task, run, run_event, approval ----
-    const engineA = new TeamBuddyEngine({ dataDir: dataDirA, bundledRolesDir, bridgeScriptPath, adapters: {} })
+    const engineA = new TeamCraftEngine({ dataDir: dataDirA, bundledRolesDir, bridgeScriptPath, adapters: {} })
     await engineA.start()
     let originalTeamId = ''
     let originalMemberId = ''
@@ -316,7 +316,7 @@ budget:
         workMode: 'office',
       })
       originalTeamId = teamA.id
-      expect(existsSync(join(wsA, '.team-buddy', 'team-buddy.sqlite'))).toBe(true)
+      expect(existsSync(join(wsA, '.team-craft', 'team-craft.sqlite'))).toBe(true)
 
       await engineA.saveRolePack(teamA.id, {
         roleId: 'custom-finance-global',
@@ -342,10 +342,10 @@ budget:
       })
       originalMemberId = memA.id
 
-      // Global role snapshot & member private memory must be sunk into `<wsA>/.team-buddy/`
-      expect(existsSync(join(wsA, '.team-buddy', 'role-snapshots', 'custom-finance-global', 'role.yaml'))).toBe(true)
-      expect(existsSync(join(wsA, '.team-buddy', 'role-snapshots', 'custom-finance-global', 'skills', 'risk-check', 'SKILL.md'))).toBe(true)
-      const memFileA = join(wsA, '.team-buddy', 'members', memberDirName(memA.id), 'memory.md')
+      // Global role snapshot & member private memory must be sunk into `<wsA>/.team-craft/`
+      expect(existsSync(join(wsA, '.team-craft', 'role-snapshots', 'custom-finance-global', 'role.yaml'))).toBe(true)
+      expect(existsSync(join(wsA, '.team-craft', 'role-snapshots', 'custom-finance-global', 'skills', 'risk-check', 'SKILL.md'))).toBe(true)
+      const memFileA = join(wsA, '.team-craft', 'members', memberDirName(memA.id), 'memory.md')
       expect(existsSync(memFileA)).toBe(true)
       await writeFile(memFileA, '# Member Memory\n\n- Key finding from Machine A\n', 'utf8')
 
@@ -422,7 +422,7 @@ budget:
       expect(clonedMembers[0]!.avatar).toBe('alpaca')
       expect(clonedMembers[0]!.binding).toBeUndefined()
       // Cloned member memory directory was renamed to follow the new memberId
-      const clonedMemFile = join(wsCloneA, '.team-buddy', 'members', memberDirName(clonedMembers[0]!.id), 'memory.md')
+      const clonedMemFile = join(wsCloneA, '.team-craft', 'members', memberDirName(clonedMembers[0]!.id), 'memory.md')
       expect(await readFile(clonedMemFile, 'utf8')).toContain('Key finding from Machine A')
       // Cloned tasks/runs are preserved under brand-new unique IDs and do not collide with wsA
       const clonedTasks = engineA.store.listTasks(clonedTeam.id)
@@ -446,7 +446,7 @@ budget:
     }
 
     // ---- 4. Machine B (does NOT have `custom-finance-global`): auto-hydrates global role + restores everything ----
-    const engineB = new TeamBuddyEngine({ dataDir: dataDirB, bundledRolesDir, bridgeScriptPath, adapters: {} })
+    const engineB = new TeamCraftEngine({ dataDir: dataDirB, bundledRolesDir, bridgeScriptPath, adapters: {} })
     await engineB.start()
     try {
       expect(existsSync(join(dataDirB, 'roles', 'custom-finance-global', 'role.yaml'))).toBe(false)
@@ -480,7 +480,7 @@ budget:
     }
 
     // ---- 5. Machine C (ALREADY has `custom-finance-global` with DIFFERENT content): NEVER overwrites global -> project override! ----
-    const engineC = new TeamBuddyEngine({ dataDir: dataDirC, bundledRolesDir, bridgeScriptPath, adapters: {} })
+    const engineC = new TeamCraftEngine({ dataDir: dataDirC, bundledRolesDir, bridgeScriptPath, adapters: {} })
     await engineC.start()
     try {
       const preGlobalDir = join(dataDirC, 'roles', 'custom-finance-global')
@@ -502,7 +502,7 @@ budget:
 
       // Migrated snapshot MUST be materialized as a project-level override and member updated to roleScope='project'!
       const projOverrideCharter = await readFile(
-        join(wsMigratedC, '.team-buddy', 'roles', 'custom-finance-global', 'AGENTS.md'),
+        join(wsMigratedC, '.team-craft', 'roles', 'custom-finance-global', 'AGENTS.md'),
         'utf8',
       )
       expect(projOverrideCharter).toContain('来自机器 A 的定制全局角色规范')
@@ -513,15 +513,15 @@ budget:
     }
   })
 
-  it('migrates legacy global team-buddy.sqlite into per-project .team-buddy/ stores losslessly and preserves .v1.bak backup', async () => {
-    const dataDir = await makeTemp('tb-legacy-mig-data-')
-    const wsDir = await makeTemp('tb-legacy-mig-ws-')
-    const legacyDbPath = join(dataDir, 'team-buddy.sqlite')
+  it('migrates legacy global team-craft.sqlite into per-project .team-craft/ stores losslessly and preserves .v1.bak backup', async () => {
+    const dataDir = await makeTemp('tc-legacy-mig-data-')
+    const wsDir = await makeTemp('tc-legacy-mig-ws-')
+    const legacyDbPath = join(dataDir, 'team-craft.sqlite')
     const bundledRolesDir = resolve(import.meta.dirname, '..', 'roles')
     const bridgeScriptPath = resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts')
 
     // 1. Create a legacy global database + legacy member memory directory
-    const legacyStore = new TeamBuddyStore(legacyDbPath)
+    const legacyStore = new TeamCraftStore(legacyDbPath)
     const legacyTeamId = 'team-legacy-1'
     const legacyMemberId = 'member-legacy-1'
     try {
@@ -592,16 +592,16 @@ budget:
     await mkdir(join(legacyMemDir, 'notes'), { recursive: true })
     await writeFile(join(legacyMemDir, 'memory.md'), '# Legacy Memory\n\n- Preserved across v1->v2 migration', 'utf8')
 
-    // 2. Boot new TeamBuddyEngine -> auto-migrates to per-project `.team-buddy/team-buddy.sqlite`
-    const engine = new TeamBuddyEngine({ dataDir, bundledRolesDir, bridgeScriptPath, adapters: {} })
+    // 2. Boot new TeamCraftEngine -> auto-migrates to per-project `.team-craft/team-craft.sqlite`
+    const engine = new TeamCraftEngine({ dataDir, bundledRolesDir, bridgeScriptPath, adapters: {} })
     await engine.start()
     try {
       expect(existsSync(legacyDbPath)).toBe(false)
       expect(existsSync(`${legacyDbPath}.v1.bak`)).toBe(true)
-      expect(existsSync(join(wsDir, '.team-buddy', 'team-buddy.sqlite'))).toBe(true)
-      expect(existsSync(join(wsDir, '.team-buddy', 'role-snapshots', 'senior-developer', 'role.yaml'))).toBe(true)
+      expect(existsSync(join(wsDir, '.team-craft', 'team-craft.sqlite'))).toBe(true)
+      expect(existsSync(join(wsDir, '.team-craft', 'role-snapshots', 'senior-developer', 'role.yaml'))).toBe(true)
 
-      const migratedMemFile = join(wsDir, '.team-buddy', 'members', memberDirName(legacyMemberId), 'memory.md')
+      const migratedMemFile = join(wsDir, '.team-craft', 'members', memberDirName(legacyMemberId), 'memory.md')
       expect(await readFile(migratedMemFile, 'utf8')).toContain('Preserved across v1->v2 migration')
 
       const snap = await engine.getSnapshot(legacyTeamId)

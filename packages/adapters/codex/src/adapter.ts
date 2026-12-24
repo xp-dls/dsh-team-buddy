@@ -24,7 +24,7 @@ import {
   type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
   type DeliveryBatch,
@@ -36,7 +36,7 @@ import {
   type RuntimeSession,
   type RuntimeSnapshot,
   type StartRequest,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 import { buildCodexCliOverrides, buildCodexMcpServersMap } from './config-builder.js'
 import type {
   CodexApprovalPolicy,
@@ -557,7 +557,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
             jsonrpc: '2.0',
             id: 1,
             method: 'initialize',
-            params: { clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' } },
+            params: { clientInfo: { name: 'dsh-team-craft', version: '0.1.0' } },
           })}\n`,
         )
       })
@@ -580,7 +580,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     const mcpServers = buildCodexMcpServersMap(req.role.mcp, req.bridge)
     const cliOverrides = buildCodexCliOverrides(mcpServers)
 
-    // Materialize role-specific skills into `<worktree>/.agents/skills/tb-<member>-<skill>/`
+    // Materialize role-specific skills into `<worktree>/.agents/skills/tc-<member>-<skill>/`
     // so Codex CLI natively discovers them while `.git/info/exclude` keeps git completely clean.
     const roleOnlySkills = req.role.skills.filter(s => s.source !== 'workspace')
     const managedWorktreePaths: string[] = []
@@ -589,7 +589,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
     if (this.materializeRoleSkillsIntoWorktree && roleOnlySkills.length > 0) {
       const skillsTargetRoot = join(req.worktreePath, '.agents', 'skills')
       await mkdir(skillsTargetRoot, { recursive: true })
-      const memberPrefix = `tb-${safeMember}-`
+      const memberPrefix = `tc-${safeMember}-`
       const activeTargetNames = new Set<string>()
 
       for (const skill of roleOnlySkills) {
@@ -621,7 +621,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
       const skillsTargetRoot = join(req.worktreePath, '.agents', 'skills')
       try {
         if ((await stat(skillsTargetRoot)).isDirectory()) {
-          const memberPrefix = `tb-${safeMember}-`
+          const memberPrefix = `tc-${safeMember}-`
           const existingEntries = await readdir(skillsTargetRoot, { withFileTypes: true })
           for (const entry of existingEntries) {
             if (entry.isDirectory() && entry.name.startsWith(memberPrefix)) {
@@ -722,7 +722,7 @@ export class CodexRuntimeAdapter implements RuntimeAdapter {
 
     // 1. JSON-RPC initialize handshake
     await this.rpcCall(session, 'initialize', {
-      clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+      clientInfo: { name: 'dsh-team-craft', version: '0.1.0' },
       capabilities: {},
     })
     this.rpcNotify(session, 'initialized', {})

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Task, TaskDiffResult, TaskStatus, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi } from '../types.js'
+import type { Task, TaskDiffResult, TaskStatus, TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
+import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamCraftClientApi } from '../types.js'
 import { formatTaskStatus, useI18n, type I18nKey } from '../i18n.js'
 import {
   EMPTY_PROJECT_TASK_FILTER,
@@ -14,7 +14,7 @@ import styles from '../styles.module.css'
 export interface TasksPageProps {
   readonly snapshots: readonly TeamSnapshot[]
   readonly activeTeamId?: string
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onRefresh: (teamId: string) => Promise<void>
 }
 
@@ -289,11 +289,11 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
       <header className={styles.header}>
         <div className={styles.headerGroup}>
           <h3 style={{ margin: 0 }}>{t('tabTasks')}</h3>
-          <label htmlFor="tb-tasks-project-filter" className={styles.muted}>
+          <label htmlFor="tc-tasks-project-filter" className={styles.muted}>
             {t('projectFilterLabel')}
           </label>
           <select
-            id="tb-tasks-project-filter"
+            id="tc-tasks-project-filter"
             className={styles.teamSelect}
             value={filterTeamId}
             onChange={e => setFilterTeamId(e.target.value)}
@@ -339,14 +339,14 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
             ),
           }))
           return (
-          <section key={snap.team.id} data-tb-tasks-project={snap.team.id} style={{ marginBottom: 18 }}>
+          <section key={snap.team.id} data-tc-tasks-project={snap.team.id} style={{ marginBottom: 18 }}>
             <div
-              className={styles.tbProjectSectionHeader}
+              className={styles.tcProjectSectionHeader}
               onClick={() => toggleProjectCollapsed(snap.team.id)}
             >
               <button
                 type="button"
-                className={styles.tbProjectSectionToggle}
+                className={styles.tcProjectSectionToggle}
                 aria-expanded={!isCollapsed}
                 aria-label={t('tasksProjectToggleAria', { name: snap.team.name })}
                 onClick={e => {
@@ -397,7 +397,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
             <div className={styles.kanban}>
               {colCounts.map(({ col, items }) => {
                 return (
-                  <div key={col.status} className={`${styles.card} ${styles.kanbanCol}`} data-tb-kanban-col={col.status}>
+                  <div key={col.status} className={`${styles.card} ${styles.kanbanCol}`} data-tc-kanban-col={col.status}>
                     <h4 className={styles.kanbanColHeader}>
                       {t(col.labelKey)} ({items.length})
                     </h4>
@@ -428,7 +428,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                       return (
                         <div
                           key={task.id}
-                          className={`${styles.card} ${styles.tbTaskCard}`}
+                          className={`${styles.card} ${styles.tcTaskCard}`}
                           data-task-card={task.id}
                           style={{
                             borderColor: needsHumanConfirm
@@ -441,7 +441,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                           onClick={() => setInspectTarget({ teamId: snap.team.id, taskId: task.id })}
                         >
                           <div className={styles.row} style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                            <strong className={styles.tbTaskCardTitle} title={task.title}>
+                            <strong className={styles.tcTaskCardTitle} title={task.title}>
                               {task.title}
                             </strong>
                             <div className={styles.row} style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -471,11 +471,11 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                             </div>
                           </div>
                           {task.description && (
-                            <p className={`${styles.muted} ${styles.tbTaskCardDesc}`}>
+                            <p className={`${styles.muted} ${styles.tcTaskCardDesc}`}>
                               {task.description}
                             </p>
                           )}
-                          <div className={styles.tbTaskCardMeta}>
+                          <div className={styles.tcTaskCardMeta}>
                             <span className={styles.muted}>
                               {t('tasksOwnerLine', { owner: formatActor(snap, task.ownerMemberId) })}
                             </span>
@@ -509,7 +509,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                           </div>
 
                           {task.verificationEvidence && (
-                            <div className={styles.tbTrustBadgeRow}>
+                            <div className={styles.tcTrustBadgeRow}>
                               {task.verificationEvidence.commands && task.verificationEvidence.commands.length > 0 && (
                                 <span
                                   className={`${styles.badge} ${
@@ -746,10 +746,10 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
               className={styles.modalDialog}
               role="dialog"
               aria-modal="true"
-              aria-labelledby="tb-remove-task-modal-title"
+              aria-labelledby="tc-remove-task-modal-title"
             >
               <div className={styles.modalHeader}>
-                <h3 id="tb-remove-task-modal-title" style={{ margin: 0, fontSize: 16 }}>
+                <h3 id="tc-remove-task-modal-title" style={{ margin: 0, fontSize: 16 }}>
                   {t('tasksRemoveModalTitle')}
                 </h3>
               </div>
@@ -790,18 +790,18 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
             }}
           >
             <div
-              className={`${styles.modalDialog} ${styles.tbTaskModalDialog}`}
+              className={`${styles.modalDialog} ${styles.tcTaskModalDialog}`}
               role="dialog"
               aria-modal="true"
-              aria-labelledby="tb-create-task-modal-title"
+              aria-labelledby="tc-create-task-modal-title"
             >
               <div className={styles.modalHeader}>
-                <h3 id="tb-create-task-modal-title" style={{ margin: 0, fontSize: 16 }}>
+                <h3 id="tc-create-task-modal-title" style={{ margin: 0, fontSize: 16 }}>
                   {t('tasksCreateHeading')}
                 </h3>
                 <button
                   type="button"
-                  className={styles.tbIconBtn}
+                  className={styles.tcIconBtn}
                   aria-label={t('cancel')}
                   disabled={creating}
                   onClick={closeCreateModal}
@@ -813,13 +813,13 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
               <form onSubmit={handleCreate}>
                 {snapshots.length > 1 ? (
                   <div className={styles.modalField}>
-                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-project">
+                    <label className={styles.tcTaskFieldLabel} htmlFor="tc-task-modal-project">
                       {t('tasksProjectLabel')}
                     </label>
                     <select
-                      id="tb-task-modal-project"
+                      id="tc-task-modal-project"
                       aria-label={t('tasksProjectLabel')}
-                      className={styles.tbTaskSelect}
+                      className={styles.tcTaskSelect}
                       value={createTarget.team.id}
                       onChange={e => {
                         setModalTeamId(e.target.value)
@@ -837,7 +837,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   </div>
                 ) : (
                   <div className={styles.modalField}>
-                    <span className={styles.tbTaskFieldLabel}>{t('tasksProjectLabel')}</span>
+                    <span className={styles.tcTaskFieldLabel}>{t('tasksProjectLabel')}</span>
                     <div className={styles.row} style={{ gap: 8 }}>
                       <span className={styles.badge}>{createTarget.team.name}</span>
                       <span className={styles.muted}>{createTarget.team.workspacePath}</span>
@@ -846,13 +846,13 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                 )}
 
                 <div className={styles.modalField}>
-                  <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-title">
+                  <label className={styles.tcTaskFieldLabel} htmlFor="tc-task-modal-title">
                     {t('tasksTitleAria')} *
                   </label>
                   <input
-                    id="tb-task-modal-title"
+                    id="tc-task-modal-title"
                     aria-label={t('tasksTitleAria')}
-                    className={styles.tbTaskInput}
+                    className={styles.tcTaskInput}
                     placeholder={t('tasksTitlePlaceholder')}
                     value={title}
                     onChange={e => {
@@ -863,15 +863,15 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   />
                 </div>
 
-                <div className={styles.tbTaskModalGrid2}>
+                <div className={styles.tcTaskModalGrid2}>
                   <div className={styles.modalField}>
-                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-owner">
+                    <label className={styles.tcTaskFieldLabel} htmlFor="tc-task-modal-owner">
                       {t('tasksOwnerAria')}
                     </label>
                     <select
-                      id="tb-task-modal-owner"
+                      id="tc-task-modal-owner"
                       aria-label={t('tasksOwnerAria')}
-                      className={styles.tbTaskSelect}
+                      className={styles.tcTaskSelect}
                       value={ownerId}
                       onChange={e => {
                         setOwnerId(e.target.value)
@@ -890,13 +890,13 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   </div>
 
                   <div className={styles.modalField}>
-                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-reviewer">
+                    <label className={styles.tcTaskFieldLabel} htmlFor="tc-task-modal-reviewer">
                       {t('tasksReviewerAria')}
                     </label>
                     <select
-                      id="tb-task-modal-reviewer"
+                      id="tc-task-modal-reviewer"
                       aria-label={t('tasksReviewerAria')}
-                      className={styles.tbTaskSelect}
+                      className={styles.tcTaskSelect}
                       value={reviewerId}
                       onChange={e => {
                         setReviewerId(e.target.value)
@@ -916,13 +916,13 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                 </div>
 
                 <div className={styles.modalField}>
-                  <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-desc">
+                  <label className={styles.tcTaskFieldLabel} htmlFor="tc-task-modal-desc">
                     {t('tasksDescAria')}
                   </label>
                   <textarea
-                    id="tb-task-modal-desc"
+                    id="tc-task-modal-desc"
                     aria-label={t('tasksDescAria')}
-                    className={styles.tbTaskTextarea}
+                    className={styles.tcTaskTextarea}
                     rows={5}
                     placeholder={t('tasksDescPlaceholder')}
                     value={description}
@@ -931,13 +931,13 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                 </div>
 
                 <div className={styles.modalField}>
-                  <label className={styles.tbTaskFieldLabel} htmlFor="tb-task-modal-acceptance">
+                  <label className={styles.tcTaskFieldLabel} htmlFor="tc-task-modal-acceptance">
                     {t('tasksAcceptanceAria')}
                   </label>
                   <textarea
-                    id="tb-task-modal-acceptance"
+                    id="tc-task-modal-acceptance"
                     aria-label={t('tasksAcceptanceAria')}
-                    className={`${styles.tbTaskTextarea} ${styles.tbTaskTextareaCompact}`}
+                    className={`${styles.tcTaskTextarea} ${styles.tcTaskTextareaCompact}`}
                     rows={4}
                     placeholder={t('tasksAcceptancePlaceholder')}
                     value={acceptance}
@@ -1016,14 +1016,14 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
               }}
             >
               <div
-                className={`${styles.modalDialog} ${styles.tbEvidenceModalDialog}`}
+                className={`${styles.modalDialog} ${styles.tcEvidenceModalDialog}`}
                 role="dialog"
                 aria-modal="true"
-                aria-labelledby="tb-evidence-modal-title"
+                aria-labelledby="tc-evidence-modal-title"
               >
                 <div className={styles.modalHeader}>
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <h3 id="tb-evidence-modal-title" style={{ margin: 0, fontSize: 16, wordBreak: 'break-word' }}>
+                    <h3 id="tc-evidence-modal-title" style={{ margin: 0, fontSize: 16, wordBreak: 'break-word' }}>
                       {ev ? `${t('tasksEvidenceModalTitle')}: ` : `${t('tasksDetailModalTitle')}: `}
                       {inspectTask.title}
                     </h3>
@@ -1059,7 +1059,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   </div>
                   <button
                     type="button"
-                    className={styles.tbIconBtn}
+                    className={styles.tcIconBtn}
                     aria-label={t('tasksCloseBtn')}
                     onClick={() => setInspectTarget(null)}
                   >
@@ -1067,9 +1067,9 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   </button>
                 </div>
 
-                <div className={styles.tbEvidenceModalBody}>
-                  <div className={styles.tbEvidenceSection}>
-                    <div className={styles.tbTaskDetailMetaGrid}>
+                <div className={styles.tcEvidenceModalBody}>
+                  <div className={styles.tcEvidenceSection}>
+                    <div className={styles.tcTaskDetailMetaGrid}>
                       <div className={styles.muted}>
                         {t('tasksOwnerLine', { owner: formatActor(inspectSnap, inspectTask.ownerMemberId) })}
                       </div>
@@ -1103,10 +1103,10 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                     </div>
                   </div>
 
-                  <div className={styles.tbEvidenceSection}>
-                    <h4 className={styles.tbEvidenceSectionTitle}>{t('tasksDetailDescHeading')}</h4>
+                  <div className={styles.tcEvidenceSection}>
+                    <h4 className={styles.tcEvidenceSectionTitle}>{t('tasksDetailDescHeading')}</h4>
                     {inspectTask.description ? (
-                      <div className={styles.tbTaskDetailPre}>{inspectTask.description}</div>
+                      <div className={styles.tcTaskDetailPre}>{inspectTask.description}</div>
                     ) : (
                       <p className={styles.muted} style={{ margin: 0 }}>
                         {t('tasksDetailNoDesc')}
@@ -1115,18 +1115,18 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   </div>
 
                   {inspectTask.acceptance && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>{t('tasksDetailAcceptanceHeading')}</h4>
-                      <div className={styles.tbTaskDetailPre}>{inspectTask.acceptance}</div>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>{t('tasksDetailAcceptanceHeading')}</h4>
+                      <div className={styles.tcTaskDetailPre}>{inspectTask.acceptance}</div>
                     </div>
                   )}
 
                   {inspectTask.dependsOn && inspectTask.dependsOn.length > 0 && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>
                         {t('tasksCardDepsCount', { count: inspectTask.dependsOn.length })}
                       </h4>
-                      <ul className={styles.tbTaskArtifactList}>
+                      <ul className={styles.tcTaskArtifactList}>
                         {inspectTask.dependsOn.map(depId => {
                           const depTask = inspectSnap.tasks.find(tk => tk.id === depId)
                           return (
@@ -1140,11 +1140,11 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   )}
 
                   {inspectTask.artifacts && inspectTask.artifacts.length > 0 && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>
                         {t('tasksCardArtifactsCount', { count: inspectTask.artifacts.length })}
                       </h4>
-                      <ul className={`${styles.tbTaskArtifactList} ${styles.mono}`}>
+                      <ul className={`${styles.tcTaskArtifactList} ${styles.mono}`}>
                         {inspectTask.artifacts.map(art => (
                           <li key={art}>{art}</li>
                         ))}
@@ -1153,15 +1153,15 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   )}
 
                   {ev?.auditSummary && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>{t('tasksEvidenceSummaryHeading')}</h4>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>{t('tasksEvidenceSummaryHeading')}</h4>
                       <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{ev.auditSummary}</div>
                     </div>
                   )}
 
                   {ev?.risks && ev.risks.length > 0 && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>{t('tasksEvidenceRisksHeading')}</h4>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>{t('tasksEvidenceRisksHeading')}</h4>
                       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
                         {ev.risks.map((risk, idx) => (
                           <li key={idx}>{risk}</li>
@@ -1171,12 +1171,12 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   )}
 
                   {checklist.length > 0 && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>
                         {t('tasksEvidenceChecklistHeading', { passed: passedChecklist, total: checklist.length })}
                       </h4>
                       {checklist.map((entry, idx) => (
-                        <div key={idx} className={styles.tbChecklistRow}>
+                        <div key={idx} className={styles.tcChecklistRow}>
                           <span aria-hidden="true">
                             {entry.status === 'pass' ? '✅' : entry.status === 'warn' ? '⚠️' : '❌'}
                           </span>
@@ -1192,8 +1192,8 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   )}
 
                   {(commands.length > 0 || (ev?.validatorTestFiles && ev.validatorTestFiles.length > 0)) && (
-                    <div className={styles.tbEvidenceSection}>
-                      <h4 className={styles.tbEvidenceSectionTitle}>
+                    <div className={styles.tcEvidenceSection}>
+                      <h4 className={styles.tcEvidenceSectionTitle}>
                         {t('tasksEvidenceCommandsHeading', { passed: passedCmds, total: commands.length })}
                       </h4>
                       {ev?.validatorTestFiles && ev.validatorTestFiles.length > 0 && (
@@ -1202,7 +1202,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                         </div>
                       )}
                       {commands.map((cmd, idx) => (
-                        <div key={idx} className={styles.tbVerifyCmdItem}>
+                        <div key={idx} className={styles.tcVerifyCmdItem}>
                           <div className={styles.row} style={{ justifyContent: 'space-between' }}>
                             <code className={styles.mono}>{cmd.command}</code>
                             <div className={styles.row} style={{ gap: 6 }}>
@@ -1230,9 +1230,9 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                   )}
 
                   {(hasMergeable || effectiveDiffStat) && (
-                    <div className={styles.tbEvidenceSection}>
+                    <div className={styles.tcEvidenceSection}>
                       <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                        <h4 className={styles.tbEvidenceSectionTitle} style={{ margin: 0 }}>
+                        <h4 className={styles.tcEvidenceSectionTitle} style={{ margin: 0 }}>
                           {effectiveDiffStat
                             ? t('tasksEvidenceDiffHeading', {
                                 files: effectiveDiffStat.filesChanged,
@@ -1263,7 +1263,7 @@ export function TasksPage({ snapshots, activeTeamId, api, onRefresh }: TasksPage
                           {diffError}
                         </p>
                       ) : taskDiff?.diffText ? (
-                        <pre className={styles.tbDiffPre}>{taskDiff.diffText}</pre>
+                        <pre className={styles.tcDiffPre}>{taskDiff.diffText}</pre>
                       ) : (
                         <p className={styles.muted} style={{ margin: 0 }}>
                           {t('tasksEvidenceDiffEmpty')}

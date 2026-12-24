@@ -1,13 +1,13 @@
 import React, { useState } from 'react'
-import type { PermissionDecision, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { TeamBuddyClientApi } from '../types.js'
+import type { PermissionDecision, TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
+import type { TeamCraftClientApi } from '../types.js'
 import { formatApprovalState, useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
 
 export interface ApprovalsPageProps {
   readonly snapshots: readonly TeamSnapshot[]
   readonly activeTeamId?: string
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onRefresh: (teamId: string) => Promise<void>
 }
 
@@ -35,11 +35,11 @@ export function ApprovalsPage({ snapshots, activeTeamId, api, onRefresh }: Appro
       <header className={styles.header}>
         <div className={styles.headerGroup}>
           <h3 style={{ margin: 0 }}>{t('tabApprovals')}</h3>
-          <label htmlFor="tb-approvals-project-filter" className={styles.muted}>
+          <label htmlFor="tc-approvals-project-filter" className={styles.muted}>
             {t('projectFilterLabel')}
           </label>
           <select
-            id="tb-approvals-project-filter"
+            id="tc-approvals-project-filter"
             className={styles.teamSelect}
             value={filterTeamId}
             onChange={e => setFilterTeamId(e.target.value)}
@@ -69,14 +69,14 @@ export function ApprovalsPage({ snapshots, activeTeamId, api, onRefresh }: Appro
           const isCollapsed = Boolean(collapsedTeamIds[snap.team.id])
 
           return (
-            <section key={snap.team.id} data-tb-approvals-project={snap.team.id} style={{ marginBottom: 18 }}>
+            <section key={snap.team.id} data-tc-approvals-project={snap.team.id} style={{ marginBottom: 18 }}>
               <div
-                className={styles.tbProjectSectionHeader}
+                className={styles.tcProjectSectionHeader}
                 onClick={() => toggleProjectCollapsed(snap.team.id)}
               >
                 <button
                   type="button"
-                  className={styles.tbProjectSectionToggle}
+                  className={styles.tcProjectSectionToggle}
                   aria-expanded={!isCollapsed}
                   aria-label={t('approvalsProjectToggleAria', { name: snap.team.name })}
                   onClick={e => {
@@ -123,11 +123,11 @@ export function ApprovalsPage({ snapshots, activeTeamId, api, onRefresh }: Appro
 
               {!isCollapsed && (
                 <>
-                  <div className={`${styles.card} ${styles.tbApprovalModule}`} data-tb-approval-module="pending">
-                    <h4 className={styles.tbApprovalModuleHeader}>
+                  <div className={`${styles.card} ${styles.tcApprovalModule}`} data-tc-approval-module="pending">
+                    <h4 className={styles.tcApprovalModuleHeader}>
                       {t('approvalsPendingHeading', { count: pending.length })}
                     </h4>
-                    <div className={styles.tbApprovalModuleBody}>
+                    <div className={styles.tcApprovalModuleBody}>
                       {pending.length === 0 ? (
                         <p className={styles.muted} style={{ margin: 0 }}>{t('approvalsEmpty')}</p>
                       ) : (
@@ -176,11 +176,11 @@ export function ApprovalsPage({ snapshots, activeTeamId, api, onRefresh }: Appro
                     </div>
                   </div>
 
-                  <div className={`${styles.card} ${styles.tbApprovalModule}`} data-tb-approval-module="history">
-                    <h4 className={styles.tbApprovalModuleHeader}>
+                  <div className={`${styles.card} ${styles.tcApprovalModule}`} data-tc-approval-module="history">
+                    <h4 className={styles.tcApprovalModuleHeader}>
                       {t('approvalsHistoryHeading', { count: history.length })}
                     </h4>
-                    <div className={styles.tbApprovalModuleBody}>
+                    <div className={styles.tcApprovalModuleBody}>
                       {history.length === 0 ? (
                         <p className={styles.muted} style={{ margin: 0 }}>{t('approvalsHistoryEmpty')}</p>
                       ) : (

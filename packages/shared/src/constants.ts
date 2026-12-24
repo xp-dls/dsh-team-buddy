@@ -1,6 +1,6 @@
-/** Core protocol constants, tool names, and default policies for DSH Team Buddy. */
+/** Core protocol constants, tool names, and default policies for DSH Team Craft. */
 
-export const PLUGIN_PACKAGE_NAME = '@dsh-team-buddy/dsh-team-buddy'
+export const PLUGIN_PACKAGE_NAME = '@magic-agents/dsh-team-craft'
 export const PLUGIN_VERSION = '0.1.0'
 export const DSH_COMPAT_RANGE = '>=0.2.2-rc.5 <0.2.3'
 export const LEDGER_SCHEMA_VERSION = 1
@@ -8,46 +8,46 @@ export const LEDGER_RULES_VERSION = 1
 export const HUMAN_ACTOR_ID = 'human'
 export const HUMAN_MENTION_ALIASES: ReadonlySet<string> = new Set(['human', 'user', '用户'])
 
-export const TB_TOOL_NAMES = Object.freeze([
-  'tb_context',
-  'tb_inbox',
-  'tb_post',
-  'tb_reply',
-  'tb_dm',
-  'tb_task_list',
-  'tb_task_create',
-  'tb_task_claim',
-  'tb_task_update',
-  'tb_handoff',
-  'tb_status',
-  'tb_memory_read',
-  'tb_memory_write',
-  'tb_team_summary',
-  'tb_queue_claim',
-  'tb_verify_run',
-  'tb_blackboard_post',
+export const TC_TOOL_NAMES = Object.freeze([
+  'tc_context',
+  'tc_inbox',
+  'tc_post',
+  'tc_reply',
+  'tc_dm',
+  'tc_task_list',
+  'tc_task_create',
+  'tc_task_claim',
+  'tc_task_update',
+  'tc_handoff',
+  'tc_status',
+  'tc_memory_read',
+  'tc_memory_write',
+  'tc_team_summary',
+  'tc_queue_claim',
+  'tc_verify_run',
+  'tc_blackboard_post',
 ] as const)
 
 /**
  * Cooperative file-lease tools mounted ONLY for members working in a shared physical directory
  * (non-Git or `shared` mode). Independent Git worktree members never mount these tools.
  */
-export const TB_SHARED_DIR_TOOL_NAMES = Object.freeze([
-  'tb_file_lock',
-  'tb_file_unlock',
+export const TC_SHARED_DIR_TOOL_NAMES = Object.freeze([
+  'tc_file_lock',
+  'tc_file_unlock',
 ] as const)
 
-export const TB_ALL_TOOL_NAMES = Object.freeze([
-  ...TB_TOOL_NAMES,
-  ...TB_SHARED_DIR_TOOL_NAMES,
+export const TC_ALL_TOOL_NAMES = Object.freeze([
+  ...TC_TOOL_NAMES,
+  ...TC_SHARED_DIR_TOOL_NAMES,
 ] as const)
 
-export type TbToolName = (typeof TB_ALL_TOOL_NAMES)[number]
+export type TcToolName = (typeof TC_ALL_TOOL_NAMES)[number]
 
 /**
  * Tools registered unconditionally on the Host plane by DSH 0.2.2-rc.5's built-in
  * `@deepseek-ai/dsh-tool-agent-team` or competing team bundles.
- * Must always be excluded from Team Buddy DSH member sessions.
+ * Must always be excluded from Team Craft DSH member sessions.
  */
 export const DSH_CONFLICTING_TEAM_TOOLS: ReadonlySet<string> = new Set([
   'team_task_create',
@@ -79,8 +79,8 @@ export const DSH_SKILL_TOOLS = Object.freeze(['skill'] as const)
 
 export const RESERVED_MCP_TEAM_NAME = 'team'
 
-export const MANAGED_EXCLUDE_START = '# team-buddy managed start'
-export const MANAGED_EXCLUDE_END = '# team-buddy managed end'
+export const MANAGED_EXCLUDE_START = '# team-craft managed start'
+export const MANAGED_EXCLUDE_END = '# team-craft managed end'
 
 export const DEFAULT_TEAM_SETTINGS = Object.freeze({
   maxConcurrentRuns: 4,

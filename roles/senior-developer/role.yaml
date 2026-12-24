@@ -1,4 +1,4 @@
-apiVersion: team-buddy/v1
+apiVersion: team-craft/v1
 kind: Role
 id: senior-developer
 name: 高级开发工程师
@@ -40,7 +40,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: worktree
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 50

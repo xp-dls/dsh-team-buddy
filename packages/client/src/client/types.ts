@@ -1,4 +1,4 @@
-/** Decoupled client API contract consumed by Team Buddy React views. */
+/** Decoupled client API contract consumed by Team Craft React views. */
 
 import type {
   Approval,
@@ -25,11 +25,11 @@ import type {
   WorkMode,
   WorkflowTemplateRecord,
   WorkspaceMode,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 
 export const CLIENT_HUMAN_ACTOR_ID = 'human' as const
 
-export type TeamBuddyTab =
+export type TeamCraftTab =
   | 'stream'
   | 'members'
   | 'tasks'
@@ -38,7 +38,7 @@ export type TeamBuddyTab =
   | 'approvals'
   | 'settings'
 
-export type TeamBuddyPage = 'conversation' | 'management' | 'workflow' | 'runs' | 'tasks' | 'approvals' | 'settings'
+export type TeamCraftPage = 'conversation' | 'management' | 'workflow' | 'runs' | 'tasks' | 'approvals' | 'settings'
 export type TeamManagementSubTab = 'roles' | 'members'
 export type ProjectSpecSubTab = 'project' | 'collaboration'
 
@@ -48,7 +48,7 @@ export interface DshWorkspaceChoice {
   readonly path: string
 }
 
-export interface TeamBuddyClientApi {
+export interface TeamCraftClientApi {
   listTeams(): Promise<Team[]>
   initTeam(req: {
     workspaceId: string

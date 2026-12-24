@@ -1,4 +1,4 @@
-apiVersion: team-buddy/v1
+apiVersion: team-craft/v1
 kind: Role
 id: triad-builder
 name: 三元构建者 (Builder)
@@ -41,7 +41,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: worktree
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 50

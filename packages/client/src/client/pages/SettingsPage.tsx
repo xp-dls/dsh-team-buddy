@@ -5,15 +5,15 @@ import type {
   SharedDirLockMode,
   Team,
   TeamSnapshot,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { TeamBuddyClientApi } from '../types.js'
+} from '@magic-agents/dsh-team-craft/shared'
+import type { TeamCraftClientApi } from '../types.js'
 import { formatRuntime, useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
 
 export interface SettingsPageProps {
   readonly teams?: readonly Team[]
   readonly snapshot: TeamSnapshot
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onSelectTeam?: (teamId: string) => void
   readonly onRefresh: (teamId: string) => Promise<void>
 }
@@ -140,11 +140,11 @@ export function SettingsPage({
           <h3 style={{ margin: 0 }}>{t('tabSettings')}</h3>
           {teams && teams.length > 0 && onSelectTeam && (
             <>
-              <label htmlFor="tb-settings-project-select" className={styles.muted}>
+              <label htmlFor="tc-settings-project-select" className={styles.muted}>
                 {t('projectFilterLabel')}
               </label>
               <select
-                id="tb-settings-project-select"
+                id="tc-settings-project-select"
                 className={styles.teamSelect}
                 value={snapshot.team.id}
                 onChange={e => onSelectTeam(e.target.value)}
@@ -161,7 +161,7 @@ export function SettingsPage({
       </header>
 
       <div className={styles.content}>
-        <div className={styles.settingsGrid} data-tb-settings-grid="">
+        <div className={styles.settingsGrid} data-tc-settings-grid="">
           <form onSubmit={handleSave} className={styles.card}>
             <h4 style={{ margin: '0 0 10px' }}>{t('settingsHeading')}</h4>
             <div style={{ marginBottom: 8 }}>
@@ -210,11 +210,11 @@ export function SettingsPage({
               />
             </div>
             <div style={{ marginBottom: 10 }}>
-              <label htmlFor="tb-settings-shared-dir-mode" className={styles.muted}>
+              <label htmlFor="tc-settings-shared-dir-mode" className={styles.muted}>
                 {t('settingsSharedDirLockMode')}
               </label>
               <select
-                id="tb-settings-shared-dir-mode"
+                id="tc-settings-shared-dir-mode"
                 className={styles.select}
                 value={sharedDirLockMode}
                 onChange={e => setSharedDirLockMode(e.target.value as SharedDirLockMode)}
@@ -266,7 +266,7 @@ export function SettingsPage({
               const modelEntry = runtimeModels?.[kind]
               const models = modelEntry?.models ?? []
               return (
-                <div key={kind} className={styles.card} data-tb-runtime-health={kind}>
+                <div key={kind} className={styles.card} data-tc-runtime-health={kind}>
                   <div className={styles.row} style={{ justifyContent: 'space-between' }}>
                     <strong>{formatRuntime(t, kind)}</strong>
                     <span className={`${styles.badge} ${probe.available ? styles.badgeSuccess : styles.badgeDanger}`}>

@@ -26,7 +26,7 @@ import {
   type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
   type BridgeConnectionSpec,
@@ -39,7 +39,7 @@ import {
   type RuntimeSession,
   type RuntimeSnapshot,
   type StartRequest,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 
 const execFileAsync = promisify(execFile)
 const CLAUDE_PROBE_TIMEOUT_MS = 12_000
@@ -284,7 +284,7 @@ export function buildClaudeMcpConfig(
 
   if (bridge) {
     const bridgeEnv: Record<string, string> = {
-      TB_BRIDGE_TOKEN: bridge.token,
+      TC_BRIDGE_TOKEN: bridge.token,
     }
     if (process.versions.electron) {
       bridgeEnv.ELECTRON_RUN_AS_NODE = '1'
@@ -381,7 +381,7 @@ export function buildClaudeSpawnArgs(opts: BuildClaudeSpawnArgsOptions): string[
     args.push('--effort', opts.reasoningEffort.trim())
   }
 
-  // Explicitly pre-allow Team Buddy MCP bridge tools so Claude never stalls on team messaging/task updates.
+  // Explicitly pre-allow Team Craft MCP bridge tools so Claude never stalls on team messaging/task updates.
   const allowedTools: string[] = ['mcp__team__*']
   for (const name of Object.keys(opts.role.mcp.mcpServers)) {
     allowedTools.push(`mcp__${name}__*`)
@@ -452,9 +452,9 @@ const CLAUDE_WEB_TOOLS = new Set(['webfetch', 'websearch'])
 
 /**
  * Evaluate a Claude Code `can_use_tool` permission request against the member's RolePack capabilities.
- * - Always auto-allows Team Buddy MCP tools (`mcp__team__tb_*`) and declared external MCP servers.
+ * - Always auto-allows Team Craft MCP tools (`mcp__team__tc_*`) and declared external MCP servers.
  * - Auto-allows non-destructive fs/shell/web tools within role capabilities.
- * - Always escalates destructive shell commands and out-of-scope actions to the Team Buddy Approval Queue UI.
+ * - Always escalates destructive shell commands and out-of-scope actions to the Team Craft Approval Queue UI.
  */
 export function evaluateClaudeToolPermission(
   toolName: string,
@@ -737,7 +737,7 @@ export class ClaudeRuntimeAdapter implements RuntimeAdapter {
                 type?: string
                 response?: { subtype?: string; request_id?: string; response?: unknown; error?: string }
               }
-              if (msg.type === 'control_response' && msg.response?.request_id === 'tb-models-init') {
+              if (msg.type === 'control_response' && msg.response?.request_id === 'tc-models-init') {
                 if (msg.response.subtype === 'error') {
                   finish(new Error(msg.response.error ?? 'Claude Code initialize failed'))
                 } else {
@@ -754,7 +754,7 @@ export class ClaudeRuntimeAdapter implements RuntimeAdapter {
         proc.stdin?.write(
           `${JSON.stringify({
             type: 'control_request',
-            request_id: 'tb-models-init',
+            request_id: 'tc-models-init',
             request: { subtype: 'initialize' },
           })}\n`,
         )
@@ -1035,7 +1035,7 @@ export class ClaudeRuntimeAdapter implements RuntimeAdapter {
     request: Record<string, unknown>,
     timeoutMs = 15_000,
   ): Promise<unknown> {
-    const requestId = `tb-ctrl-${session.nextControlSeq++}`
+    const requestId = `tc-ctrl-${session.nextControlSeq++}`
     return new Promise((resolveReq, rejectReq) => {
       const timer = setTimeout(() => {
         session.pendingControls.delete(requestId)
@@ -1374,7 +1374,7 @@ export class ClaudeRuntimeAdapter implements RuntimeAdapter {
       } else {
         this.sendControlResponse(session, requestId, {
           behavior: 'deny',
-          message: 'Denied by Team Buddy human approval policy.',
+          message: 'Denied by Team Craft human approval policy.',
         })
       }
     })

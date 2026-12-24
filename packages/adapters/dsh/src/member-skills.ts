@@ -1,5 +1,5 @@
 /**
- * Preset-private skill router for DSH Team Buddy members.
+ * Preset-private skill router for DSH Team Craft members.
  * Mounted inside each member preset's nested `isolate: { skills: true }` group
  * so Host-global skills never leak into role-scoped member sessions.
  */
@@ -16,11 +16,11 @@ import type {
 } from '@deepseek-ai/dsh-skill'
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
 
-export const name = 'team-buddy-member-skills'
+export const name = 'team-craft-member-skills'
 export const inject = ['skills']
 
-const routerKey = Symbol.for('@dsh-team-buddy/dsh-team-buddy/skill-router')
-type RoutedSkillRegistry = SkillRegistry & { [routerKey]?: TeamBuddySkillRouter }
+const routerKey = Symbol.for('@magic-agents/dsh-team-craft/skill-router')
+type RoutedSkillRegistry = SkillRegistry & { [routerKey]?: TeamCraftSkillRouter }
 
 export interface MemberSkillMountConfig {
   readonly skillDirs: readonly string[]
@@ -35,11 +35,11 @@ export interface MemberSkillMountHandle {
 export function apply(ctx: Context): void {
   const registry = ctx.skills as RoutedSkillRegistry
   if (registry[routerKey] !== undefined) {
-    throw new Error('Team Buddy skill router is already mounted in this isolated skills registry')
+    throw new Error('Team Craft skill router is already mounted in this isolated skills registry')
   }
-  let router!: TeamBuddySkillRouter
+  let router!: TeamCraftSkillRouter
   registry.registerProvider(control => {
-    router = new TeamBuddySkillRouter(control)
+    router = new TeamCraftSkillRouter(control)
     return router
   })
   Object.defineProperty(registry, routerKey, { configurable: true, value: router })
@@ -63,8 +63,8 @@ interface MountedEntry {
   readonly controller: AbortController
 }
 
-class TeamBuddySkillRouter implements SkillProvider {
-  readonly name = 'team-buddy-role-skills'
+class TeamCraftSkillRouter implements SkillProvider {
+  readonly name = 'team-craft-role-skills'
   private readonly mounted = new Map<Context, MountedEntry>()
 
   constructor(private readonly control: SkillProviderControl) {}
@@ -123,7 +123,7 @@ class TeamBuddySkillRouter implements SkillProvider {
     const entry = this.mounted.get(agentCtx)
     if (!entry || (expected && entry !== expected)) return
     this.mounted.delete(agentCtx)
-    entry.controller.abort(new Error('Team Buddy member skill mount disposed'))
+    entry.controller.abort(new Error('Team Craft member skill mount disposed'))
     this.control.invalidate()
   }
 }
@@ -139,7 +139,7 @@ class MemberScopedSkillProvider implements SkillProvider {
     config: MemberSkillMountConfig,
   ) {
     this.allow = config.allow
-    this.name = `tb-skills:${config.skillDirs.join('|')}`
+    this.name = `tc-skills:${config.skillDirs.join('|')}`
     this.fsProvider = new FileSystemSkillProvider(ctx, control, {
       providerName: this.name,
       includeDefaultRoots: false,

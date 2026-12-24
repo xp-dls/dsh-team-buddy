@@ -1,22 +1,22 @@
 /**
- * Project-level directory & document placement specification (`.team-buddy/PROJECT.md`).
+ * Project-level directory & document placement specification (`.team-craft/PROJECT.md`).
  *
  * - Read-only workspace scanner that inspects up to 3 levels of existing directories/files
- *   (skipping noise folders like `.git`, `node_modules`, `dist`, `.team-buddy`, etc.),
- *   detects tech stack & build/test commands, and synthesizes a clear `.team-buddy/PROJECT.md`.
- * - Persisted per-project inside `<workspacePath>/.team-buddy/PROJECT.md` (zero pollution of
- *   the repository root) and injected into every member's dynamic delivery prompt & `tb_context`.
+ *   (skipping noise folders like `.git`, `node_modules`, `dist`, `.team-craft`, etc.),
+ *   detects tech stack & build/test commands, and synthesizes a clear `.team-craft/PROJECT.md`.
+ * - Persisted per-project inside `<workspacePath>/.team-craft/PROJECT.md` (zero pollution of
+ *   the repository root) and injected into every member's dynamic delivery prompt & `tc_context`.
  */
 
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import type { WorkMode } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { WorkMode } from '@magic-agents/dsh-team-craft/shared'
 
-export const PROJECT_SPEC_REL_PATH = '.team-buddy/PROJECT.md'
+export const PROJECT_SPEC_REL_PATH = '.team-craft/PROJECT.md'
 
 const IGNORED_DIRS = new Set([
   '.git',
-  '.team-buddy',
+  '.team-craft',
   'node_modules',
   'dist',
   'build',
@@ -415,7 +415,7 @@ export async function scanWorkspaceAndGenerateProjectSpec(
     placementRules.push(`- **Build / Automation Scripts**: Place utility and build scripts under \`${scriptsDir}/\`.`)
   }
   placementRules.push(
-    '- **Protected / Unmanaged Areas**: Never commit temporary scratch files, secrets (`.env`), or `.team-buddy/worktrees/` artifacts; do not place loose ad-hoc documents in the repository root unless explicitly requested.',
+    '- **Protected / Unmanaged Areas**: Never commit temporary scratch files, secrets (`.env`), or `.team-craft/worktrees/` artifacts; do not place loose ad-hoc documents in the repository root unless explicitly requested.',
   )
 
   const lines: string[] = [
@@ -465,7 +465,7 @@ export async function scanWorkspaceAndGenerateProjectSpec(
 }
 
 export async function readProjectSpecContent(workspacePath: string): Promise<string> {
-  const filePath = join(workspacePath, '.team-buddy', 'PROJECT.md')
+  const filePath = join(workspacePath, '.team-craft', 'PROJECT.md')
   try {
     return await readFile(filePath, 'utf8')
   } catch {
@@ -474,7 +474,7 @@ export async function readProjectSpecContent(workspacePath: string): Promise<str
 }
 
 export async function writeProjectSpecContent(workspacePath: string, content: string): Promise<string> {
-  const dir = join(workspacePath, '.team-buddy')
+  const dir = join(workspacePath, '.team-craft')
   await mkdir(dir, { recursive: true })
   const filePath = join(dir, 'PROJECT.md')
   await writeFile(filePath, content, 'utf8')
@@ -487,7 +487,7 @@ export function formatProjectSpecPromptSection(content: string): string | undefi
   if (trimmed.length <= MAX_PROJECT_SPEC_PROMPT_CHARS) {
     return trimmed
   }
-  return `${trimmed.slice(0, MAX_PROJECT_SPEC_PROMPT_CHARS - 64).trimEnd()}\n...(truncated; call tb_context for full .team-buddy/PROJECT.md)`
+  return `${trimmed.slice(0, MAX_PROJECT_SPEC_PROMPT_CHARS - 64).trimEnd()}\n...(truncated; call tc_context for full .team-craft/PROJECT.md)`
 }
 
 /**

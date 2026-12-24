@@ -2,8 +2,8 @@
 import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_TEAM_SETTINGS, type TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { resolveUiLanguage, TeamBuddyApp, type TeamBuddyClientApi } from '@dsh-team-buddy/dsh-team-buddy/client'
+import { DEFAULT_TEAM_SETTINGS, type TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
+import { resolveUiLanguage, TeamCraftApp, type TeamCraftClientApi } from '@magic-agents/dsh-team-craft/client'
 
 afterEach(() => {
   cleanup()
@@ -27,7 +27,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
         state: 'idle',
         configHash: 'abc123',
         configStale: false,
-        binding: { runtime: 'dsh', sessionId: 'dsh-sess-1', presetId: 'tb-member-1' },
+        binding: { runtime: 'dsh', sessionId: 'dsh-sess-1', presetId: 'tc-member-1' },
         dmThreadId: 'th-dm-1',
         consecutiveFailures: 0,
         todayTokens: 500,
@@ -47,10 +47,10 @@ function buildFixtureSnapshot(): TeamSnapshot {
       {
         id: 'reviewer',
         scope: 'project',
-        packPath: 'F:\\repo\\.team-buddy\\roles\\reviewer',
+        packPath: 'F:\\repo\\.team-craft\\roles\\reviewer',
         packHash: 'abc123',
         config: {
-          apiVersion: 'team-buddy/v1',
+          apiVersion: 'team-craft/v1',
           kind: 'Role',
           id: 'reviewer',
           name: 'Reviewer',
@@ -59,10 +59,10 @@ function buildFixtureSnapshot(): TeamSnapshot {
           runtime: { default: 'dsh', allowed: ['dsh', 'codex', 'antigravity', 'claude', 'qoder'] },
           capabilities: { fs: 'read', shell: 'readonly', network: false, mcp: ['team'] },
           skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
-          workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
+          workspace: { mode: 'worktree', branchPrefix: 'tc/', cleanup: 'keep' },
           budget: { maxTurnsPerRun: 12, maxTokensPerDay: 200000 },
         },
-        roleYamlText: 'apiVersion: team-buddy/v1\nkind: Role\nid: reviewer\nname: Reviewer\n',
+        roleYamlText: 'apiVersion: team-craft/v1\nkind: Role\nid: reviewer\nname: Reviewer\n',
         charterContent: '# Reviewer Charter',
         mcp: { mcpServers: {} },
         mcpJsonText: '{\n  "mcpServers": {}\n}\n',
@@ -70,8 +70,8 @@ function buildFixtureSnapshot(): TeamSnapshot {
           {
             name: 'project-guide',
             description: 'Guide',
-            skillDir: 'F:\\repo\\.team-buddy\\roles\\reviewer\\skills\\project-guide',
-            skillFile: 'F:\\repo\\.team-buddy\\roles\\reviewer\\skills\\project-guide\\SKILL.md',
+            skillDir: 'F:\\repo\\.team-craft\\roles\\reviewer\\skills\\project-guide',
+            skillFile: 'F:\\repo\\.team-craft\\roles\\reviewer\\skills\\project-guide\\SKILL.md',
             source: 'role',
             content: '---\nname: project-guide\n---\nGuide body',
           },
@@ -82,10 +82,10 @@ function buildFixtureSnapshot(): TeamSnapshot {
       {
         id: 'unused-role',
         scope: 'project',
-        packPath: 'F:\\repo\\.team-buddy\\roles\\unused-role',
+        packPath: 'F:\\repo\\.team-craft\\roles\\unused-role',
         packHash: 'def456',
         config: {
-          apiVersion: 'team-buddy/v1',
+          apiVersion: 'team-craft/v1',
           kind: 'Role',
           id: 'unused-role',
           name: 'Unused Role',
@@ -94,7 +94,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
           runtime: { default: 'dsh', allowed: ['dsh'] },
           capabilities: { fs: 'read', shell: 'none', network: false, mcp: ['team'] },
           skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
-          workspace: { mode: 'readonly', branchPrefix: 'tb/', cleanup: 'keep' },
+          workspace: { mode: 'readonly', branchPrefix: 'tc/', cleanup: 'keep' },
           budget: { maxTurnsPerRun: 10, maxTokensPerDay: 100000 },
         },
         charterContent: '# Unused',
@@ -106,10 +106,10 @@ function buildFixtureSnapshot(): TeamSnapshot {
       {
         id: 'archived-role',
         scope: 'project',
-        packPath: 'F:\\repo\\.team-buddy\\roles\\archived-role',
+        packPath: 'F:\\repo\\.team-craft\\roles\\archived-role',
         packHash: 'ghi789',
         config: {
-          apiVersion: 'team-buddy/v1',
+          apiVersion: 'team-craft/v1',
           kind: 'Role',
           id: 'archived-role',
           name: 'Archived Role',
@@ -118,7 +118,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
           runtime: { default: 'dsh', allowed: ['dsh'] },
           capabilities: { fs: 'read', shell: 'none', network: false, mcp: ['team'] },
           skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
-          workspace: { mode: 'readonly', branchPrefix: 'tb/', cleanup: 'keep' },
+          workspace: { mode: 'readonly', branchPrefix: 'tc/', cleanup: 'keep' },
           budget: { maxTurnsPerRun: 10, maxTokensPerDay: 100000 },
         },
         charterContent: '# Archived',
@@ -149,7 +149,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
       dshVersion: '0.2.2-rc.5',
       dshCompatible: true,
       bridgeEndpoint: 'http://127.0.0.1:45678',
-      sqlitePath: 'F:\\team-buddy.sqlite',
+      sqlitePath: 'F:\\team-craft.sqlite',
       sqliteOk: true,
       runtimes: {
         dsh: { runtime: 'dsh', available: true, version: '0.2.2-rc.5', capabilities: ['native-session'], checkedAt: now },
@@ -162,7 +162,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
   }
 }
 
-function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> = {}): TeamBuddyClientApi {
+function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamCraftClientApi> = {}): TeamCraftClientApi {
   return {
     listTeams: async () => [...snap.teams],
     initTeam: async () => snap.team,
@@ -208,9 +208,9 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
     previewRolePack: async (_teamId, roleId, scope) => ({
       roleId,
       scope,
-      dshPresetYaml: `id: tb-preview-${roleId}`,
+      dshPresetYaml: `id: tc-preview-${roleId}`,
       codexConfigPreview: `sandbox = "read-only"`,
-      antigravityAgentMd: `name: tb-preview-${roleId}`,
+      antigravityAgentMd: `name: tc-preview-${roleId}`,
       antigravityExcludeEntries: [],
       warnings: [],
     }),
@@ -282,7 +282,7 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
   }
 }
 
-describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
+describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
   it('renders project sidebar (main + sub conversations), Team Management (Members/Roles/Runs), Tasks (with human member), Approvals, and Settings', async () => {
     const snap = buildFixtureSnapshot()
     const openNativeSession = vi.fn()
@@ -343,13 +343,13 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     const previewRolePack = vi.fn(async (_teamId: string, roleId: string, scope: 'project' | 'global') => ({
       roleId,
       scope,
-      dshPresetYaml: `id: tb-preview-${roleId}`,
+      dshPresetYaml: `id: tc-preview-${roleId}`,
       codexConfigPreview: `sandbox = "read-only"`,
-      antigravityAgentMd: `name: tb-preview-${roleId}`,
+      antigravityAgentMd: `name: tc-preview-${roleId}`,
       antigravityExcludeEntries: [],
       warnings: [],
     }))
-    const onLeaveTeamBuddy = vi.fn()
+    const onLeaveTeamCraft = vi.fn()
     const onToggleRightSidebar = vi.fn()
     const reviewTask = vi.fn(async req => ({
       id: req.taskId,
@@ -390,7 +390,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
           status: 'review',
           ownerMemberId: 'member-1',
           reviewerMemberId: 'human',
-          sourceBranch: 'tb/team-1/member-1',
+          sourceBranch: 'tc/team-1/member-1',
           sourceCommitSha: '1234567890abcdef',
           artifacts: ['docs/spec.md'],
           workspaceMode: 'worktree',
@@ -408,7 +408,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
           status: 'done',
           ownerMemberId: 'member-1',
           reviewerMemberId: 'human',
-          sourceBranch: 'tb/team-1/member-1',
+          sourceBranch: 'tc/team-1/member-1',
           sourceCommitSha: 'fedcba0987654321',
           workspaceMode: 'worktree',
           threadId: 'th-task-2',
@@ -436,15 +436,15 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       previewRolePack,
     })
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', onLeaveTeamBuddy, onToggleRightSidebar }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', onLeaveTeamCraft, onToggleRightSidebar }))
 
     // Default conversation view shows Main Team Chat message, Back button, collapsible Projects section, and sub-conversation
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
     expect(screen.getAllByText(/Architecture Sync/).length).toBeGreaterThanOrEqual(1)
 
     // Left sidebar shows Tasks, Approvals, and More by default; clicking More reveals Roles & Members, Project Specs, Runs, Settings & Health
-    const nav = screen.getByRole('navigation', { name: 'Team Buddy navigation' })
+    const nav = screen.getByRole('navigation', { name: 'Team Craft navigation' })
     const collapsedNavButtons = Array.from(nav.querySelectorAll('button')).map(btn => btn.textContent?.replace(/\d+$/, '').trim())
     expect(collapsedNavButtons).toEqual(['Tasks', 'Approvals', 'More'])
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
@@ -496,7 +496,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     // Project header '...' menu exposes non-destructive Remove Project action with confirmation
     fireEvent.click(screen.getByRole('button', { name: 'Project actions for Core Repo Team' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove Project' }))
-    expect(screen.getByText(/only unlinks the working directory from Team Buddy metadata/i)).toBeTruthy()
+    expect(screen.getByText(/only unlinks the working directory from Team Craft metadata/i)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Remove Project' }))
     await waitFor(() => expect(removeTeam).toHaveBeenCalledWith({ teamId: 'team-1' }))
 
@@ -536,7 +536,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     const reviewerRow = screen.getByRole('button', { name: 'Reviewer (reviewer)' })
     fireEvent.click(reviewerRow)
     await waitFor(() => expect(previewRolePack).toHaveBeenCalledWith('team-1', 'reviewer', 'project'))
-    expect(await screen.findByText('id: tb-preview-reviewer')).toBeTruthy()
+    expect(await screen.findByText('id: tc-preview-reviewer')).toBeTruthy()
     expect(reviewerRow.getAttribute('aria-pressed')).toBe('true')
     // Create RolePack is now opened via modal rather than rendered inline at the bottom
     expect(screen.queryByRole('form', { name: 'Create RolePack' })).toBeNull()
@@ -687,9 +687,9 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
 
     // Navigate to Project Specs page: defaults to Project Spec tab in read-only mode until Edit is clicked
     fireEvent.click(screen.getByRole('button', { name: 'Project Specs' }))
-    expect(screen.getByText('Project Specification (.team-buddy/PROJECT.md)')).toBeTruthy()
+    expect(screen.getByText('Project Specification (.team-craft/PROJECT.md)')).toBeTruthy()
     const projectSpecEditor = screen.getByLabelText(
-      'Project Specification (.team-buddy/PROJECT.md)',
+      'Project Specification (.team-craft/PROJECT.md)',
     ) as HTMLTextAreaElement
     const rescanBtn = screen.getByRole('button', { name: 'Rescan Workspace & Regenerate' }) as HTMLButtonElement
     expect(projectSpecEditor.disabled).toBe(true)
@@ -725,7 +725,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.getByText('Team Collaboration Workflow')).toBeTruthy()
     expect(screen.queryByText('Global Workflow Templates')).toBeNull()
     const templateSelect = screen.getByLabelText('Workflow Playbook Template') as HTMLSelectElement
-    const playbookTextarea = screen.getByLabelText('Project Playbook (.team-buddy/WORKFLOW.md)') as HTMLTextAreaElement
+    const playbookTextarea = screen.getByLabelText('Project Playbook (.team-craft/WORKFLOW.md)') as HTMLTextAreaElement
     const humanGateSelect = screen.getByLabelText('Human Confirmation Gate') as HTMLSelectElement
     const humanGateHeading = screen.getByRole('heading', { name: 'Human Confirmation Gate' })
     expect(templateSelect.compareDocumentPosition(playbookTextarea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -803,9 +803,9 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     const snap = buildFixtureSnapshot()
     const api = makeMockApi(snap)
 
-    const { rerender } = render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    const { rerender } = render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
     expect(screen.getByRole('button', { name: '任务看板' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /^审批队列/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: '更多' })).toBeTruthy()
@@ -832,7 +832,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(screen.getByText('运行时健康状态')).toBeTruthy()
 
     // Switching DSH language to a non-Chinese language (e.g. Japanese) falls back to English immediately
-    rerender(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'ja' }))
+    rerender(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'ja' }))
     expect(screen.getByRole('button', { name: 'Roles & Members' })).toBeTruthy()
     expect(screen.getByText('Runtime Health')).toBeTruthy()
 
@@ -851,8 +851,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
     const api = makeMockApi(snap)
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'Member conversation actions for rev' })).toBeNull()
     expect(screen.queryByRole('button', { name: /@ rev/ })).toBeNull()
   })
@@ -892,7 +892,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     })
 
     render(
-      React.createElement(TeamBuddyApp, {
+      React.createElement(TeamCraftApp, {
         api,
         locale: 'zh-CN',
         activeWorkspace: { id: 'ws-active', name: 'Active Repo', path: 'F:\\active-repo' },
@@ -984,7 +984,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
           status: 'review',
           ownerMemberId: 'member-1',
           reviewerMemberId: 'human',
-          sourceBranch: 'tb/team-1/validator-1',
+          sourceBranch: 'tc/team-1/validator-1',
           sourceCommitSha: 'abc1234567890',
           workspaceMode: 'worktree',
           threadId: 'th-task-triad',
@@ -1027,8 +1027,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       detectProjectVerificationCommands,
     })
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. Open More -> Project Specs -> Collaboration Spec, click Edit, switch to Triad Contract, configure commands + checkbox + debate rounds
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
@@ -1124,8 +1124,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }))
 
     const api = makeMockApi(base, { addMember, listRuntimeModels })
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. Sidebar '+' button opens CreateMemberModal with unified title '添加团队成员'
     fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
@@ -1227,8 +1227,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(snap)
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. DSH idle member: has DSH harness icon, no '@' prefix, no spinner/queue badge
     const revActionBtn = screen.getByRole('button', { name: '成员对话操作 rev' })
@@ -1294,7 +1294,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(snap)
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
     // 1. In Project Main Chat: empty-state @member buttons, composer footer @member chips, and '@' autocomplete all work
     await waitFor(() => expect(screen.getByRole('button', { name: '@product (DSH 原生)' })).toBeTruthy())
@@ -1337,9 +1337,9 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       },
     })
 
-    const dataStore = new (await import('@dsh-team-buddy/dsh-team-buddy/client')).TeamBuddyDataStore(api)
-    render(React.createElement(TeamBuddyApp, { api, dataStore, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    const dataStore = new (await import('@magic-agents/dsh-team-craft/client')).TeamCraftDataStore(api)
+    render(React.createElement(TeamCraftApp, { api, dataStore, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // Open Project Specs -> Collaboration Spec (starts read-only)
     fireEvent.click(screen.getByRole('button', { name: '更多' }))
@@ -1422,7 +1422,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       },
     })
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
     // 1. Before conversion: shows '@用户 · 待确认' badge, '转为待确认任务' button, and sidebar '@1'
     await waitFor(() => expect(screen.getByText('@用户 · 待确认')).toBeTruthy())
@@ -1447,7 +1447,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     const base = buildFixtureSnapshot()
     const now = new Date().toISOString()
     const listRunEvents = vi.fn(async () => [
-      { seq: 1, runId: 'run-prod-1', kind: 'tool.call' as const, payload: { name: 'tb_post' }, createdAt: now },
+      { seq: 1, runId: 'run-prod-1', kind: 'tool.call' as const, payload: { name: 'tc_post' }, createdAt: now },
     ])
     const snap: TeamSnapshot = {
       ...base,
@@ -1522,11 +1522,11 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(snap, { listRunEvents })
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
     await waitFor(() =>
       expect(
         screen.getByText(
-          (_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === '@architect 请评审 AI 网关产品功能树',
+          (_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === '@architect 请评审 AI 网关产品功能树',
         ),
       ).toBeTruthy(),
     )
@@ -1549,7 +1549,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     // Expanding Execution Steps fetches and renders run events inline
     fireEvent.click(screen.getByRole('button', { name: '查看执行步骤' }))
     await waitFor(() => expect(listRunEvents).toHaveBeenCalledWith('run-prod-1'))
-    expect(await screen.findByText(/tb_post/)).toBeTruthy()
+    expect(await screen.findByText(/tc_post/)).toBeTruthy()
   })
 
   it('highlights and bolds @member mentions with 7 round-robin colors distinct from @human without falsely highlighting email addresses', async () => {
@@ -1594,7 +1594,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(snap)
-    const { container } = render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    const { container } = render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
     await waitFor(() => expect(container.querySelector('[data-mention-handle="m8"]')).toBeTruthy())
     const highlighted = Array.from(container.querySelectorAll('strong[data-mention-handle]')).map(el => ({
@@ -1654,7 +1654,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       deleteTask,
     })
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
     fireEvent.click(await screen.findByRole('button', { name: /任务看板/ }))
     await waitFor(() => expect(screen.getByText('AI 网关架构评审')).toBeTruthy())
 
@@ -1748,7 +1748,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       initTeam,
     })
 
-    render(React.createElement(TeamBuddyApp, { api, locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, locale: 'zh-CN' }))
     await waitFor(() => expect(screen.getByText('初始化工作区团队')).toBeTruthy())
 
     const workModeSelect = screen.getByLabelText('工作模式') as HTMLSelectElement
@@ -1821,7 +1821,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       setMemberState,
     })
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
     await waitFor(() => expect(screen.getByText('已暂停')).toBeTruthy())
 
     // 1. Hover title on sidebar paused badge shows exact reason
@@ -1908,7 +1908,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(nonGitSnap, { updateTask })
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
     await waitFor(() => expect(screen.getByRole('button', { name: /任务看板/ })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: /任务看板/ }))
@@ -1999,7 +1999,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(richSnap, { updateTask })
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
     // 1. Clicking sidebar queue count badge opens Pending Delivery Buckets modal
     const queueBtn = await screen.findByRole('button', { name: '排队中：1 个待执行任务桶' })
@@ -2056,17 +2056,17 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(sharedDirSelect.value).toBe('parallel')
     fireEvent.change(sharedDirSelect, { target: { value: 'serialized' } })
     expect(sharedDirSelect.value).toBe('serialized')
-    expect(document.querySelector('[data-tb-settings-grid]')).toBeTruthy()
-    expect(document.querySelector('[data-tb-runtime-health="dsh"]')).toBeTruthy()
-    expect(document.querySelector('[data-tb-runtime-health="codex"]')).toBeTruthy()
-    expect(document.querySelector('[data-tb-runtime-health="antigravity"]')).toBeTruthy()
+    expect(document.querySelector('[data-tc-settings-grid]')).toBeTruthy()
+    expect(document.querySelector('[data-tc-runtime-health="dsh"]')).toBeTruthy()
+    expect(document.querySelector('[data-tc-runtime-health="codex"]')).toBeTruthy()
+    expect(document.querySelector('[data-tc-runtime-health="antigravity"]')).toBeTruthy()
     expect(await screen.findByText('DeepSeek Chat')).toBeTruthy()
     expect(screen.getByText('DeepSeek Reasoner')).toBeTruthy()
     expect(screen.getByText('GPT-6-Luna')).toBeTruthy()
     expect(screen.getByText('Gemini 4 Neon (High)')).toBeTruthy()
   })
 
-  it('deduplicates tb_handoff & system @human messages in StreamPage and shows empty custom HumanGate fallback hint in WorkflowPage', async () => {
+  it('deduplicates tc_handoff & system @human messages in StreamPage and shows empty custom HumanGate fallback hint in WorkflowPage', async () => {
     const base = buildFixtureSnapshot()
     const now = new Date().toISOString()
     const snap: TeamSnapshot = {
@@ -2150,9 +2150,9 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }
 
     const api = makeMockApi(snap)
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
-    // Only the plain unlinked @human message gets the "转为待确认任务" button (not the tb_handoff or system alert messages)
+    // Only the plain unlinked @human message gets the "转为待确认任务" button (not the tc_handoff or system alert messages)
     await waitFor(() => expect(screen.getByText(/Could you confirm budget cap/)).toBeTruthy())
     const convertButtons = screen.getAllByRole('button', { name: '转为待确认任务' })
     expect(convertButtons).toHaveLength(1)
@@ -2178,7 +2178,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
 
   it('supports selecting reasoning effort across DSH, Codex, and flattened Antigravity ACP models in both Add Member modals', async () => {
     const base = buildFixtureSnapshot()
-    const addMember = vi.fn(async (req: Parameters<TeamBuddyClientApi['addMember']>[0]) => ({
+    const addMember = vi.fn(async (req: Parameters<TeamCraftClientApi['addMember']>[0]) => ({
       ...base.members[0]!,
       id: `member-${req.handle}`,
       handle: req.handle,
@@ -2273,8 +2273,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     }))
 
     const api = makeMockApi(base, { addMember, listRuntimeModels })
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. Sidebar CreateMemberModal: switch to Antigravity -> pick Gemini Neon + xhigh, then switch to Claude Opus 5.5 (which lacks xhigh -> resets), then pick high
     fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
@@ -2377,17 +2377,17 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       ],
     }
     const api = makeMockApi(snap)
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tb-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: /任务看板/ }))
     const projectSection = await waitFor(() => {
-      const el = document.querySelector('[data-tb-tasks-project="team-1"]') as HTMLElement | null
+      const el = document.querySelector('[data-tc-tasks-project="team-1"]') as HTMLElement | null
       expect(el).toBeTruthy()
       return el!
     })
     // Expanded by default: 4 kanban columns + filter buttons visible
-    expect(projectSection.querySelectorAll('[data-tb-kanban-col]').length).toBe(4)
+    expect(projectSection.querySelectorAll('[data-tc-kanban-col]').length).toBe(4)
     expect(within(projectSection).getByText('Alpha Auth Task')).toBeTruthy()
     expect(within(projectSection).getByText('Beta Docs Task')).toBeTruthy()
     expect(within(projectSection).getByRole('button', { name: '筛选条件' })).toBeTruthy()
@@ -2426,30 +2426,30 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
 
     // 3. Collapse project section -> kanban & filter buttons hidden, summary badges & expand button visible
     fireEvent.click(within(projectSection).getByRole('button', { name: '收起' }))
-    expect(projectSection.querySelectorAll('[data-tb-kanban-col]').length).toBe(0)
-    expect(projectSection.querySelector('[data-tb-project-filters="team-1"]')).toBeNull()
+    expect(projectSection.querySelectorAll('[data-tc-kanban-col]').length).toBe(0)
+    expect(projectSection.querySelector('[data-tc-project-filters="team-1"]')).toBeNull()
     expect(within(projectSection).getByRole('button', { name: '展开' })).toBeTruthy()
     expect(within(projectSection).getByText('待验收 1')).toBeTruthy()
 
     // Expand again -> columns & filter buttons restored
     fireEvent.click(within(projectSection).getByRole('button', { name: '展开' }))
-    expect(projectSection.querySelectorAll('[data-tb-kanban-col]').length).toBe(4)
-    expect(projectSection.querySelector('[data-tb-project-filters="team-1"]')).toBeTruthy()
+    expect(projectSection.querySelectorAll('[data-tc-kanban-col]').length).toBe(4)
+    expect(projectSection.querySelector('[data-tc-project-filters="team-1"]')).toBeTruthy()
 
     // 4. ApprovalsPage also supports per-project collapse/expand and separate scrollable pending/history modules
     fireEvent.click(screen.getByRole('button', { name: /审批队列/ }))
     const approvalSection = await waitFor(() => {
-      const el = document.querySelector('[data-tb-approvals-project="team-1"]') as HTMLElement | null
+      const el = document.querySelector('[data-tc-approvals-project="team-1"]') as HTMLElement | null
       expect(el).toBeTruthy()
       return el!
     })
-    expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(2)
+    expect(approvalSection.querySelectorAll('[data-tc-approval-module]').length).toBe(2)
     fireEvent.click(within(approvalSection).getByRole('button', { name: '收起' }))
-    expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(0)
+    expect(approvalSection.querySelectorAll('[data-tc-approval-module]').length).toBe(0)
     expect(within(approvalSection).getByRole('button', { name: '展开' })).toBeTruthy()
     expect(within(approvalSection).getByText('待审批（1）')).toBeTruthy()
     fireEvent.click(within(approvalSection).getByRole('button', { name: '展开' }))
-    expect(approvalSection.querySelectorAll('[data-tb-approval-module]').length).toBe(2)
+    expect(approvalSection.querySelectorAll('[data-tc-approval-module]').length).toBe(2)
   })
 
   it('offers 8 illustrated cartoon avatars in Add Member modals, renders two-line sidebar member rows with handle fallback, and shows unified avatar + runtime badge in sidebar and StreamPage', async () => {
@@ -2503,7 +2503,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         },
       ],
     }
-    const addMember = vi.fn(async (req: Parameters<TeamBuddyClientApi['addMember']>[0]) => ({
+    const addMember = vi.fn(async (req: Parameters<TeamCraftClientApi['addMember']>[0]) => ({
       ...base.members[0]!,
       id: `member-${req.handle}`,
       handle: req.handle,
@@ -2512,7 +2512,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       avatar: req.avatar,
     }))
     const api = makeMockApi(snap, { addMember })
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
     await waitFor(() => expect(screen.getByText('Hello team!')).toBeTruthy())
 
     // 1. Sidebar renders two-line named row (产品经理 + product) and handle-only row (coder without duplicate line),
@@ -2559,7 +2559,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '更多' }))
     fireEvent.click(screen.getByRole('button', { name: '设置与健康' }))
     const claudeHealthCard = await waitFor(() => {
-      const el = document.querySelector('[data-tb-runtime-health="claude"]') as HTMLElement | null
+      const el = document.querySelector('[data-tc-runtime-health="claude"]') as HTMLElement | null
       expect(el).toBeTruthy()
       return el!
     })
@@ -2567,7 +2567,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(within(claudeHealthCard).getByText('2.1.356')).toBeTruthy()
     expect(within(claudeHealthCard).getByText('Fable')).toBeTruthy()
 
-    const qoderHealthCard = document.querySelector('[data-tb-runtime-health="qoder"]') as HTMLElement | null
+    const qoderHealthCard = document.querySelector('[data-tc-runtime-health="qoder"]') as HTMLElement | null
     expect(qoderHealthCard).toBeTruthy()
     expect(within(qoderHealthCard!).getByText('Qoder CN CLI')).toBeTruthy()
     expect(within(qoderHealthCard!).getByText('1.1.108')).toBeTruthy()
@@ -2674,7 +2674,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       updateMember,
     })
 
-    render(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
+    render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
     await waitFor(() => expect(screen.getByRole('button', { name: '成员对话操作 coder' })).toBeTruthy())
 
     // 1. Sidebar `...` menu for IDLE member (`coder`) MUST NOT show `编辑`

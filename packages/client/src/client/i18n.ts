@@ -7,7 +7,7 @@ import type {
   RuntimeKind,
   TaskStatus,
   ThreadKind,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 
 export type UiLanguage = 'zh' | 'en'
 
@@ -25,8 +25,8 @@ export function resolveUiLanguage(localeId?: string | null): UiLanguage {
 
 export const en = {
   // Sidebar & global
-  sidebarLabel: 'Team Buddy',
-  loading: 'Loading Team Buddy...',
+  sidebarLabel: 'Team Craft',
+  loading: 'Loading Team Craft...',
   retry: 'Retry',
   refresh: 'Refresh',
   cancel: 'Cancel',
@@ -38,7 +38,7 @@ export const en = {
   // Onboarding
   initTitle: 'Initialize Workspace Team',
   initDescription:
-    'Each DSH Workspace maps to one isolated Team Buddy team with its own members, RolePacks, and git worktrees.',
+    'Each DSH Workspace maps to one isolated Team Craft team with its own members, RolePacks, and git worktrees.',
   teamNameLabel: 'Team Name',
   defaultTeamName: 'My Workspace Team',
   workspacePathLabel: 'Workspace Path',
@@ -57,7 +57,7 @@ export const en = {
   badgeTotalTokens: 'Total Tokens: {tokens}',
   resumeScheduling: 'Resume Scheduling',
   stopAll: 'Stop All',
-  navAriaLabel: 'Team Buddy navigation',
+  navAriaLabel: 'Team Craft navigation',
   tabStream: 'Stream',
   tabManagement: 'Roles & Members',
   tabWorkflow: 'Project Specs',
@@ -120,7 +120,7 @@ export const en = {
   removeProjectBtn: 'Remove Project',
   removeProjectModalTitle: 'Remove Project',
   removeProjectModalNotice:
-    'Remove project "{name}"? This only unlinks the working directory from Team Buddy metadata. Workspace files, members, roles, tasks, and history are preserved and will return if you add the same directory again.',
+    'Remove project "{name}"? This only unlinks the working directory from Team Craft metadata. Workspace files, members, roles, tasks, and history are preserved and will return if you add the same directory again.',
   removeProjectConfirmBtn: 'Remove Project',
   toggleRightSidebarBtn: 'Toggle Right Sidebar',
   streamSteerCompact: 'Steer',
@@ -137,14 +137,14 @@ export const en = {
   newProjectWorkflowLabel: 'Collaboration Spec (editable later in Project Specs)',
   specSubTabProject: 'Project Spec',
   specSubTabCollaboration: 'Collaboration Spec',
-  projectSpecHeading: 'Project Specification (.team-buddy/PROJECT.md)',
+  projectSpecHeading: 'Project Specification (.team-craft/PROJECT.md)',
   projectSpecHint:
     'Project-wide rules and conventions shared by all members (such as directory layout, document placement, coding/style standards, language & terminology, security redlines, verification commands, or any other project-level constraints). Automatically injected into every team member.',
   projectSpecScanBtn: 'Rescan Workspace & Regenerate',
   projectSpecScanningBtn: 'Scanning workspace...',
   projectSpecScannedMsg: 'Regenerated draft from workspace ({dirs} dirs, {files} files). Review and click Save Project Spec to apply.',
   projectSpecSaveBtn: 'Save Project Spec',
-  projectSpecSavedMsg: 'Project specification (.team-buddy/PROJECT.md) saved.',
+  projectSpecSavedMsg: 'Project specification (.team-craft/PROJECT.md) saved.',
   projectSpecPlaceholder:
     'Define project-wide rules for all members (e.g. directory layout, docs/code standards, language, domain terms, security redlines, verification commands, or other constraints)...',
   workflowPageSaveProjectBtn: 'Save Collaboration Spec',
@@ -467,8 +467,8 @@ export const en = {
   rolesIdInvalidError: 'Role ID must use lowercase letters, digits, "-" or "_" (e.g. test-member). Put Chinese display names in role.yaml "name".',
   rolesIdMismatchError: 'role.yaml "id" must stay "{id}" (Role ID cannot be changed).',
   rolesScopeAria: 'Role scope',
-  rolesScopeProjectOption: 'Current Project (.team-buddy/roles)',
-  rolesScopeGlobalOption: 'Global ($DSH_HOME/team-buddy/roles)',
+  rolesScopeProjectOption: 'Current Project (.team-craft/roles)',
+  rolesScopeGlobalOption: 'Global ($DSH_HOME/team-craft/roles)',
   rolesSaveBtn: 'Save RolePack',
   rolesCreateBtn: 'Create RolePack',
   rolesUpdateBtn: 'Save Changes',
@@ -507,7 +507,7 @@ export const en = {
   runsHeading: 'Runs ({count})',
   runsEmpty: 'No runs recorded yet.',
   runsTokens: 'tokens: {tokens}',
-  runsNoPostBadge: 'no tb_post',
+  runsNoPostBadge: 'no tc_post',
   runsStartedAt: '{id} · started {time}',
   runsDetailHeading: 'Run Detail',
   runsTrigger: 'Trigger: {trigger}',
@@ -535,7 +535,7 @@ export const en = {
   settingsDefaultRuntime: 'Default Runtime',
   settingsIdleRecycle: 'External Runtime Idle Recycle (minutes)',
   settingsWorktreeRoot: 'Custom Worktree Root (optional)',
-  settingsWorktreeRootPlaceholder: 'Default: <project>/.team-buddy/worktrees',
+  settingsWorktreeRootPlaceholder: 'Default: <project>/.team-craft/worktrees',
   settingsSharedDirLockMode: 'Shared Directory Concurrency Mode',
   settingsSharedDirLockParallel: 'Parallel + Soft File Leases & Conflict Backup (Recommended)',
   settingsSharedDirLockSerialized: 'Serialized Directory Write Lock (Single Writer)',
@@ -567,7 +567,7 @@ export const en = {
     'No custom criteria specified — runtime automatically falls back to "End-to-End Automatic" to avoid unintended @human interruptions.',
   settingsMaxAutoHandoffHops: 'Max Consecutive Auto-Handoff Hops (loop guardrail)',
   settingsMaxTaskRejections: 'Max Rejections per Task Before Auto-Escalate to @human',
-  settingsWorkflowContentLabel: 'Project Playbook (.team-buddy/WORKFLOW.md)',
+  settingsWorkflowContentLabel: 'Project Playbook (.team-craft/WORKFLOW.md)',
   settingsSaveBtn: 'Save Settings',
   settingsSavedMsg: 'Settings saved.',
   settingsHealthHeading: 'Runtime Health',
@@ -596,7 +596,7 @@ export type I18nKey = keyof typeof en
 export const zh: Record<I18nKey, string> = {
   // Sidebar & global
   sidebarLabel: '团队协作',
-  loading: '正在加载 Team Buddy…',
+  loading: '正在加载 Team Craft…',
   retry: '重试',
   refresh: '刷新',
   cancel: '取消',
@@ -608,7 +608,7 @@ export const zh: Record<I18nKey, string> = {
   // Onboarding
   initTitle: '初始化工作区团队',
   initDescription:
-    '每个 DSH 工作区对应一个独立的 Team Buddy 团队，拥有独立的成员、角色包（RolePack）和 Git Worktree。',
+    '每个 DSH 工作区对应一个独立的 Team Craft 团队，拥有独立的成员、角色包（RolePack）和 Git Worktree。',
   teamNameLabel: '团队名称',
   defaultTeamName: '我的工作区团队',
   workspacePathLabel: '工作区路径',
@@ -627,7 +627,7 @@ export const zh: Record<I18nKey, string> = {
   badgeTotalTokens: '总 Token：{tokens}',
   resumeScheduling: '恢复调度',
   stopAll: '全部停止',
-  navAriaLabel: 'Team Buddy 导航',
+  navAriaLabel: 'Team Craft 导航',
   tabStream: '协作流',
   tabManagement: '角色与成员',
   tabWorkflow: '项目规范',
@@ -707,14 +707,14 @@ export const zh: Record<I18nKey, string> = {
   newProjectWorkflowLabel: '协作规范（初始化后可随时在「项目规范 → 协作规范」页修改）',
   specSubTabProject: '项目规范',
   specSubTabCollaboration: '协作规范',
-  projectSpecHeading: '项目规范（.team-buddy/PROJECT.md）',
+  projectSpecHeading: '项目规范（.team-craft/PROJECT.md）',
   projectSpecHint:
     '面向当前项目全体成员生效的通用规范与约束（例如目录结构、文档归档、代码与风格要求、语言与业务术语口径、安全与依赖红线、构建验证命令以及其他任何项目级约束），会自动同步注入给该项目的所有成员。',
   projectSpecScanBtn: '扫描当前目录重新生成',
   projectSpecScanningBtn: '正在扫描项目目录…',
   projectSpecScannedMsg: '已根据当前工作目录重新生成规范草案（扫描到 {dirs} 个目录、{files} 个文件），确认后请点击「保存项目规范」生效。',
   projectSpecSaveBtn: '保存项目规范',
-  projectSpecSavedMsg: '项目规范（.team-buddy/PROJECT.md）已保存。',
+  projectSpecSavedMsg: '项目规范（.team-craft/PROJECT.md）已保存。',
   projectSpecPlaceholder:
     '编写适用于当前项目全体成员的通用规范与约束（例如目录与文档归档、代码与风格要求、默认语言、业务口径、安全红线、验证命令等，不限于上述类别）…',
   workflowPageSaveProjectBtn: '保存协作规范',
@@ -1037,8 +1037,8 @@ export const zh: Record<I18nKey, string> = {
   rolesIdInvalidError: '角色 ID 仅支持小写英文、数字、- 或 _（如 test-member）；中文显示名请填写在 role.yaml 的 name 字段中。',
   rolesIdMismatchError: '编辑模式下 role.yaml 中的 id 必须保持为「{id}」，不允许修改角色 ID。',
   rolesScopeAria: '角色作用域',
-  rolesScopeProjectOption: '当前项目（.team-buddy/roles）',
-  rolesScopeGlobalOption: '全局（$DSH_HOME/team-buddy/roles）',
+  rolesScopeProjectOption: '当前项目（.team-craft/roles）',
+  rolesScopeGlobalOption: '全局（$DSH_HOME/team-craft/roles）',
   rolesSaveBtn: '保存角色包',
   rolesCreateBtn: '创建角色包',
   rolesUpdateBtn: '保存修改',
@@ -1076,7 +1076,7 @@ export const zh: Record<I18nKey, string> = {
   runsHeading: '运行记录（{count}）',
   runsEmpty: '暂无运行记录。',
   runsTokens: 'tokens：{tokens}',
-  runsNoPostBadge: '未发 tb_post',
+  runsNoPostBadge: '未发 tc_post',
   runsStartedAt: '{id} · 开始于 {time}',
   runsDetailHeading: '运行详情',
   runsTrigger: '触发源：{trigger}',
@@ -1104,7 +1104,7 @@ export const zh: Record<I18nKey, string> = {
   settingsDefaultRuntime: '默认运行时',
   settingsIdleRecycle: '外部运行时空闲回收时间（分钟）',
   settingsWorktreeRoot: '自定义 Worktree 根目录（可选）',
-  settingsWorktreeRootPlaceholder: '默认：<项目目录>/.team-buddy/worktrees',
+  settingsWorktreeRootPlaceholder: '默认：<项目目录>/.team-craft/worktrees',
   settingsSharedDirLockMode: '共享目录并发策略',
   settingsSharedDirLockParallel: '并行协作 + 软文件租约与冲突备份（推荐）',
   settingsSharedDirLockSerialized: '严格串行目录写锁（单写者独占）',
@@ -1136,7 +1136,7 @@ export const zh: Record<I18nKey, string> = {
     '当前未填写自定义确认规则，运行时将自动回退为「端到端自动推进」，以避免成员无依据地频繁触发 @用户 人工确认。',
   settingsMaxAutoHandoffHops: '最大连续自动交接跳数（防死循环护栏）',
   settingsMaxTaskRejections: '单任务最大打回次数（超限自动阻塞并升级 @用户 裁决）',
-  settingsWorkflowContentLabel: '项目协作手册（.team-buddy/WORKFLOW.md）',
+  settingsWorkflowContentLabel: '项目协作手册（.team-craft/WORKFLOW.md）',
   settingsSaveBtn: '保存设置',
   settingsSavedMsg: '设置已保存。',
   settingsHealthHeading: '运行时健康状态',

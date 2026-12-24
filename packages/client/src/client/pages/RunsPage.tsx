@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import type { RunEvent, Team, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { TeamBuddyClientApi } from '../types.js'
+import type { RunEvent, Team, TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
+import type { TeamCraftClientApi } from '../types.js'
 import { formatRunStatus, useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
 
@@ -8,7 +8,7 @@ export interface RunsPageProps {
   readonly teams?: readonly Team[]
   readonly activeTeamId?: string
   readonly snapshot: TeamSnapshot | undefined
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onSelectTeam?: (teamId: string) => void
   readonly onRefresh: (teamId: string) => Promise<void>
 }
@@ -58,11 +58,11 @@ export function RunsPage({
           <h3 style={{ margin: 0, fontSize: 15 }}>{t('tabRuns')}</h3>
           {teams && teams.length > 0 && onSelectTeam && (
             <>
-              <label htmlFor="tb-runs-project-select" className={styles.muted}>
+              <label htmlFor="tc-runs-project-select" className={styles.muted}>
                 {t('projectFilterLabel')}
               </label>
               <select
-                id="tb-runs-project-select"
+                id="tc-runs-project-select"
                 className={styles.teamSelect}
                 value={activeTeamId || snapshot.team.id}
                 onChange={e => onSelectTeam(e.target.value)}

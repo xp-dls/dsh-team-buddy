@@ -13,13 +13,13 @@ import {
   MANAGED_EXCLUDE_START,
   memberDirName,
   sanitizeBranchSegment,
-  TeamBuddyError,
+  TeamCraftError,
   teamDirName,
   type GitDiffStatFile,
   type GitDiffStatSummary,
   type WorkspaceMode,
   type WorktreeRecord,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 
 const execFileAsync = promisify(execFile)
 
@@ -33,7 +33,7 @@ async function runGit(cwd: string, args: readonly string[]): Promise<{ stdout: s
     return { stdout: res.stdout.trim(), stderr: res.stderr.trim() }
   } catch (error) {
     const err = error as Error & { stderr?: string; stdout?: string }
-    throw new TeamBuddyError(
+    throw new TeamCraftError(
       'worktree/git-failed',
       `git ${args.join(' ')} failed: ${err.stderr?.trim() || err.message}`,
     )
@@ -158,17 +158,17 @@ export class WorktreeManager {
   }): Promise<MainWorkspaceMergeResult> {
     const resolvedWs = resolve(params.workspacePath)
     if (!(await this.isGitRepoRoot(resolvedWs))) {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/not-git-repo',
         `Workspace "${resolvedWs}" is not a Git repository root; cannot merge into main branch.`,
       )
     }
 
-    const dirtyFiles = await this.listBusinessDirtyFiles(resolvedWs, ['.team-buddy/'])
+    const dirtyFiles = await this.listBusinessDirtyFiles(resolvedWs, ['.team-craft/'])
     if (dirtyFiles.length > 0) {
       const sample = dirtyFiles.slice(0, 6).join(', ')
       const extra = dirtyFiles.length > 6 ? ` (+${dirtyFiles.length - 6} more)` : ''
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/main-dirty',
         `Main workspace "${resolvedWs}" has uncommitted changes (${sample}${extra}); refusing to merge.`,
         'Commit or stash your uncommitted changes in the project root directory before merging.',
@@ -177,7 +177,7 @@ export class WorktreeManager {
 
     const sourceRef = params.sourceCommitSha?.trim() || params.sourceBranch?.trim()
     if (!sourceRef) {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/missing-merge-ref',
         'Task has no recorded sourceCommitSha or sourceBranch to merge.',
       )
@@ -186,7 +186,7 @@ export class WorktreeManager {
     try {
       await runGit(resolvedWs, ['rev-parse', '--verify', `${sourceRef}^{commit}`])
     } catch {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/unknown-commit',
         `Git commit or branch "${sourceRef}" does not exist in "${resolvedWs}".`,
       )
@@ -216,7 +216,7 @@ export class WorktreeManager {
         // ignore if merge did not enter conflicted state
       }
       if (conflictFiles.length > 0) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'worktree/merge-conflict',
           `Merge conflict while merging "${sourceRef}" into "${targetBranch}" (${conflictFiles.join(', ')}). Merge was safely aborted.`,
           'Resolve conflicts on the member branch by merging the main branch into it, re-commit, and retry.',
@@ -227,7 +227,7 @@ export class WorktreeManager {
 
     const mergeCommitSha = await this.resolveHeadCommitSha(resolvedWs)
     if (!mergeCommitSha) {
-      throw new TeamBuddyError('worktree/git-failed', 'Merge succeeded but failed to resolve HEAD commit SHA.')
+      throw new TeamCraftError('worktree/git-failed', 'Merge succeeded but failed to resolve HEAD commit SHA.')
     }
     return {
       targetBranch,
@@ -379,7 +379,7 @@ export class WorktreeManager {
    * - `shared`, non-git directories, nested subdirectories of a parent repo, or empty repos without commits:
    *   reuses the workspace path directly without creating a worktree.
    * - `worktree` / `readonly` on an independent Git repository root:
-   *   creates an isolated git worktree under `<workspacePath>/.team-buddy/worktrees/<memberDir>`
+   *   creates an isolated git worktree under `<workspacePath>/.team-craft/worktrees/<memberDir>`
    *   (or `<customWorktreeRoot>/<teamDir>/<memberDir>` when explicitly configured in settings)
    *   and registers the worktree root in `.git/info/exclude` without touching `.gitignore`.
    */
@@ -434,7 +434,7 @@ export class WorktreeManager {
       worktreeParent = assertInsideRoot(rootBase, join(rootBase, safeTeam))
       worktreePath = assertInsideRoot(worktreeParent, join(worktreeParent, safeMember))
     } else {
-      worktreeParent = assertInsideRoot(resolvedWs, join(resolvedWs, '.team-buddy', 'worktrees'))
+      worktreeParent = assertInsideRoot(resolvedWs, join(resolvedWs, '.team-craft', 'worktrees'))
       worktreePath = assertInsideRoot(worktreeParent, join(worktreeParent, safeMember))
     }
 
@@ -466,7 +466,7 @@ export class WorktreeManager {
       }
 
       // If this member's branch is currently checked out at a DIFFERENT worktree (e.g., migrating from
-      // legacy `$DSH_HOME/team-buddy/worktrees/...` into `<workspacePath>/.team-buddy/worktrees/...`),
+      // legacy `$DSH_HOME/team-craft/worktrees/...` into `<workspacePath>/.team-craft/worktrees/...`),
       // cleanly detach the old worktree when clean, or mint a fresh branch to preserve dirty work.
       const attachedAt = await this.findWorktreeByBranch(resolvedWs, branch)
       if (attachedAt && (await canonicalPath(attachedAt)) !== (await canonicalPath(worktreePath))) {
@@ -523,7 +523,7 @@ export class WorktreeManager {
   }
 
   /**
-   * Idempotently install/update the `# team-buddy managed start/end` block in git info/exclude
+   * Idempotently install/update the `# team-craft managed start/end` block in git info/exclude
    * for a specific member's runtime-materialized entries.
    */
   async syncManagedExclude(worktreePath: string, memberKey: string, entries: readonly string[]): Promise<void> {
@@ -563,7 +563,7 @@ export class WorktreeManager {
   }
 
   /**
-   * Inspect uncommitted business changes, ignoring managed Team Buddy materialized paths.
+   * Inspect uncommitted business changes, ignoring managed Team Craft materialized paths.
    */
   async listBusinessDirtyFiles(worktreePath: string, managedEntries: readonly string[] = []): Promise<string[]> {
     if (!(await this.isGitRepo(worktreePath))) return []
@@ -581,7 +581,7 @@ export class WorktreeManager {
   }
 
   /**
-   * Guard before task submission / handoff: ensure no managed `tb-*` runtime artifacts were staged or committed.
+   * Guard before task submission / handoff: ensure no managed `tc-*` runtime artifacts were staged or committed.
    */
   async assertNoManagedPollutionInGit(worktreePath: string, managedEntries: readonly string[]): Promise<void> {
     if (managedEntries.length === 0 || !(await this.isGitRepo(worktreePath))) return
@@ -599,9 +599,9 @@ export class WorktreeManager {
       }
     }
     if (polluted.size > 0) {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/managed-files-tracked',
-        `Managed Team Buddy runtime files are tracked or staged in git: ${[...polluted].join(', ')}`,
+        `Managed Team Craft runtime files are tracked or staged in git: ${[...polluted].join(', ')}`,
         'Unstage/remove the managed files with `git rm --cached` before submitting this branch.',
       )
     }

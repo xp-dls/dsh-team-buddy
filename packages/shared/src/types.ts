@@ -59,7 +59,7 @@ export interface McpJsonConfig {
 }
 
 export interface RoleYamlConfig {
-  readonly apiVersion: 'team-buddy/v1'
+  readonly apiVersion: 'team-craft/v1'
   readonly kind: 'Role'
   readonly id: string
   readonly name: string
@@ -456,8 +456,8 @@ export interface TeamSettings {
   readonly worktreeRoot: string
   /**
    * Concurrency strategy when multiple members share the same physical directory (non-Git or `shared` mode).
-   * - `parallel`: allow concurrent runs up to `maxConcurrentRuns` with cooperative `tb_file_lock` leases and
-   *   automatic conflict detection + pre-overwrite backup into `.team-buddy/conflict-backups/`.
+   * - `parallel`: allow concurrent runs up to `maxConcurrentRuns` with cooperative `tc_file_lock` leases and
+   *   automatic conflict detection + pre-overwrite backup into `.team-craft/conflict-backups/`.
    * - `serialized`: enforce a whole-run fair per-directory RWLock (single writer exclusive).
    * Has zero effect on independent Git worktree members, which always run in full parallel.
    */

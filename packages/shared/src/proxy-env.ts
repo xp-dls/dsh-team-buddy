@@ -6,7 +6,7 @@
  *   (`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`) with a short cache
  *   so Go/Rust/Node child CLIs reliably use the system proxy even without TUN mode.
  * - Always ensures `NO_PROXY` / `no_proxy` bypass loopback (`127.0.0.1`, `localhost`, `::1`)
- *   so local language servers and Team Buddy's loopback MCP Bridge never route through a proxy.
+ *   so local language servers and Team Craft's loopback MCP Bridge never route through a proxy.
  */
 
 import { execFile } from 'node:child_process'

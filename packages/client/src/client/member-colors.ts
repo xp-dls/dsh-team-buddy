@@ -1,4 +1,4 @@
-import type { Member } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Member } from '@magic-agents/dsh-team-craft/shared'
 
 export const MEMBER_TONE_COUNT = 7
 

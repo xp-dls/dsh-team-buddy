@@ -1,25 +1,25 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { Member, Team, Thread } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Member, Team, Thread } from '@magic-agents/dsh-team-craft/shared'
 import { formatMemberState, formatRuntime, formatThreadKind, useI18n } from './i18n.js'
-import type { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
+import type { TeamCraftDataStore, TeamCraftNavigation } from './navigation.js'
 import { CreateMemberModal } from './CreateMemberModal.js'
 import { EditMemberModal } from './EditMemberModal.js'
 import { MemberAvatar, resolveMemberAvatarId } from './MemberAvatar.js'
 import { buildMemberColorIndexMap } from './member-colors.js'
 import { findConfirmTaskForMessage } from './pages/StreamPage.js'
-import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamBuddyClientApi, type TeamBuddyPage } from './types.js'
+import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID, type TeamCraftClientApi, type TeamCraftPage } from './types.js'
 import styles from './styles.module.css'
 
-export interface TeamBuddySidebarProps {
+export interface TeamCraftSidebarProps {
   readonly wide?: boolean
   readonly expandSidebar?: () => void
-  readonly navigation: TeamBuddyNavigation
-  readonly dataStore: TeamBuddyDataStore
-  readonly api: TeamBuddyClientApi
+  readonly navigation: TeamCraftNavigation
+  readonly dataStore: TeamCraftDataStore
+  readonly api: TeamCraftClientApi
   readonly onOpenConversation: (teamId: string, threadId: string) => void
-  readonly onSelectPage: (page: TeamBuddyPage) => void
-  readonly onLeaveTeamBuddy?: () => void
+  readonly onSelectPage: (page: TeamCraftPage) => void
+  readonly onLeaveTeamCraft?: () => void
 }
 
 function PlusIcon(): React.ReactElement {
@@ -108,7 +108,7 @@ function computeMenuAnchor(trigger: HTMLElement, estimatedHeight: number): { top
   return { top, left, flipUp }
 }
 
-export function TeamBuddySidebar({
+export function TeamCraftSidebar({
   wide = true,
   expandSidebar,
   navigation,
@@ -116,8 +116,8 @@ export function TeamBuddySidebar({
   api,
   onOpenConversation,
   onSelectPage,
-  onLeaveTeamBuddy,
-}: TeamBuddySidebarProps): React.ReactElement {
+  onLeaveTeamCraft,
+}: TeamCraftSidebarProps): React.ReactElement {
   const { t } = useI18n()
   const nav = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot)
   const data = useSyncExternalStore(dataStore.subscribe, dataStore.getSnapshot, dataStore.getSnapshot)
@@ -174,7 +174,7 @@ export function TeamBuddySidebar({
   )
 
   useEffect(() => {
-    if (nav.mode !== 'team-buddy' || data.teams.length === 0) return
+    if (nav.mode !== 'team-craft' || data.teams.length === 0) return
     const intervalMs = hasActiveMemberWork ? 2000 : 5000
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
@@ -187,7 +187,7 @@ export function TeamBuddySidebar({
     if (!openMenu) return
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null
-      if (target?.closest('[data-tb-dropdown]')) return
+      if (target?.closest('[data-tc-dropdown]')) return
       setOpenMenu(null)
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -334,21 +334,21 @@ export function TeamBuddySidebar({
 
   if (!wide) {
     return (
-      <nav className={styles.tbSidebarRail} aria-label={t('navAriaLabel')}>
-        {onLeaveTeamBuddy && (
+      <nav className={styles.tcSidebarRail} aria-label={t('navAriaLabel')}>
+        {onLeaveTeamCraft && (
           <button
             type="button"
-            className={styles.tbRailBtn}
+            className={styles.tcRailBtn}
             title={t('sidebarBackToDsh')}
             aria-label={t('sidebarBackToDsh')}
-            onClick={onLeaveTeamBuddy}
+            onClick={onLeaveTeamCraft}
           >
             ←
           </button>
         )}
         <button
           type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'tasks' ? styles.tbRailBtnActive : ''}`}
+          className={`${styles.tcRailBtn} ${nav.page === 'tasks' ? styles.tcRailBtnActive : ''}`}
           title={t('tabTasks')}
           aria-label={t('tabTasks')}
           onClick={() => {
@@ -360,7 +360,7 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbRailBtn} ${nav.page === 'approvals' ? styles.tbRailBtnActive : ''}`}
+          className={`${styles.tcRailBtn} ${nav.page === 'approvals' ? styles.tcRailBtnActive : ''}`}
           title={t('tabApprovals')}
           aria-label={t('tabApprovals')}
           onClick={() => {
@@ -372,7 +372,7 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbRailBtn} ${isMoreNavPageActive ? styles.tbRailBtnActive : ''}`}
+          className={`${styles.tcRailBtn} ${isMoreNavPageActive ? styles.tcRailBtnActive : ''}`}
           title={t('tabMore')}
           aria-label={t('tabMore')}
           onClick={() => {
@@ -406,7 +406,7 @@ export function TeamBuddySidebar({
           </h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={renameBusy}
             onClick={() => setRenamingMember(null)}
@@ -416,11 +416,11 @@ export function TeamBuddySidebar({
         </div>
         <form onSubmit={e => void submitRenameMember(e)}>
           <div className={styles.modalField}>
-            <label className={styles.muted} htmlFor="tb-sidebar-rename-member">
+            <label className={styles.muted} htmlFor="tc-sidebar-rename-member">
               {t('membersDisplayNameAria')}
             </label>
             <input
-              id="tb-sidebar-rename-member"
+              id="tc-sidebar-rename-member"
               aria-label={t('membersDisplayNameAria')}
               className={styles.input}
               placeholder={t('memberDisplayNamePlaceholder')}
@@ -467,7 +467,7 @@ export function TeamBuddySidebar({
           <h3 style={{ margin: 0, fontSize: 16 }}>{t('clearQueueModalTitle')}</h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={clearQueueBusy}
             onClick={() => setClearingQueueMember(null)}
@@ -526,7 +526,7 @@ export function TeamBuddySidebar({
           <h3 style={{ margin: 0, fontSize: 16 }}>{t('archiveMemberModalTitle')}</h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={archiveBusy}
             onClick={() => setArchivingMember(null)}
@@ -575,7 +575,7 @@ export function TeamBuddySidebar({
           <h3 style={{ margin: 0, fontSize: 16 }}>{t('removeProjectModalTitle')}</h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={removeBusy}
             onClick={() => setRemovingProject(null)}
@@ -622,18 +622,18 @@ export function TeamBuddySidebar({
         }}
       >
         <div
-          className={`${styles.modalDialog} ${styles.tbMemberModalDialog}`}
+          className={`${styles.modalDialog} ${styles.tcMemberModalDialog}`}
           role="dialog"
           aria-modal="true"
-          aria-labelledby="tb-sidebar-queue-modal-title"
+          aria-labelledby="tc-sidebar-queue-modal-title"
         >
           <div className={styles.modalHeader}>
-            <h3 id="tb-sidebar-queue-modal-title" style={{ margin: 0, fontSize: 16 }}>
+            <h3 id="tc-sidebar-queue-modal-title" style={{ margin: 0, fontSize: 16 }}>
               {t('queueModalTitle', { handle: inspectQueueMemberObj.handle })}
             </h3>
             <button
               type="button"
-              className={styles.tbIconBtn}
+              className={styles.tcIconBtn}
               aria-label={t('tasksCloseBtn')}
               onClick={() => setInspectingQueueMember(null)}
             >
@@ -647,7 +647,7 @@ export function TeamBuddySidebar({
               </span>
             </div>
           )}
-          <div className={styles.tbEvidenceModalBody} style={{ maxHeight: '56vh' }}>
+          <div className={styles.tcEvidenceModalBody} style={{ maxHeight: '56vh' }}>
             {inspectQueueBuckets.length === 0 ? (
               <p className={styles.muted}>{t('queueModalEmpty')}</p>
             ) : (
@@ -656,16 +656,16 @@ export function TeamBuddySidebar({
                   ? inspectQueueSnap?.tasks.find(tk => tk.id === bucket.taskId)
                   : undefined
                 return (
-                  <div key={bucket.queueId} className={styles.tbQueueBucketCard}>
+                  <div key={bucket.queueId} className={styles.tcQueueBucketCard}>
                     <div className={styles.row} style={{ justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                       <div className={styles.row} style={{ gap: 6, flexWrap: 'wrap' }}>
                         <span
                           className={`${styles.badge} ${
                             bucket.priority === 0
-                              ? styles.tbQueueP0
+                              ? styles.tcQueueP0
                               : bucket.priority === 1
-                                ? styles.tbQueueP1
-                                : styles.tbQueueP2
+                                ? styles.tcQueueP1
+                                : styles.tcQueueP2
                           }`}
                         >
                           {bucket.priorityLabel}
@@ -688,7 +688,7 @@ export function TeamBuddySidebar({
                         })}
                       </div>
                     )}
-                    <div className={styles.tbQueueBucketPreview}>{bucket.preview}</div>
+                    <div className={styles.tcQueueBucketPreview}>{bucket.preview}</div>
                   </div>
                 )
               })
@@ -723,18 +723,18 @@ export function TeamBuddySidebar({
     ) : null
 
   return (
-    <section className={styles.tbSidebar} aria-label={t('navAriaLabel')}>
-      {onLeaveTeamBuddy && (
-        <button type="button" className={styles.tbSidebarBack} onClick={onLeaveTeamBuddy}>
+    <section className={styles.tcSidebar} aria-label={t('navAriaLabel')}>
+      {onLeaveTeamCraft && (
+        <button type="button" className={styles.tcSidebarBack} onClick={onLeaveTeamCraft}>
           <span aria-hidden="true">←</span>
           <span>{t('sidebarBackToDsh')}</span>
         </button>
       )}
 
-      <nav className={styles.tbSidebarNavGroup} aria-label={t('navAriaLabel')}>
+      <nav className={styles.tcSidebarNavGroup} aria-label={t('navAriaLabel')}>
         <button
           type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'tasks' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+          className={`${styles.tcSidebarNavBtn} ${nav.page === 'tasks' && !nav.viewingMemberSessionId ? styles.tcSidebarNavBtnActive : ''}`}
           onClick={() => onSelectPage('tasks')}
         >
           <span>{t('tabTasks')}</span>
@@ -744,7 +744,7 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbSidebarNavBtn} ${nav.page === 'approvals' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+          className={`${styles.tcSidebarNavBtn} ${nav.page === 'approvals' && !nav.viewingMemberSessionId ? styles.tcSidebarNavBtnActive : ''}`}
           onClick={() => onSelectPage('approvals')}
         >
           <span>{t('tabApprovals')}</span>
@@ -754,7 +754,7 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={`${styles.tbSidebarNavBtn} ${!moreNavExpanded && isMoreNavPageActive ? styles.tbSidebarNavBtnActive : ''}`}
+          className={`${styles.tcSidebarNavBtn} ${!moreNavExpanded && isMoreNavPageActive ? styles.tcSidebarNavBtnActive : ''}`}
           aria-expanded={moreNavExpanded}
           onClick={() => setMoreNavExpanded(v => !v)}
         >
@@ -762,31 +762,31 @@ export function TeamBuddySidebar({
           <ChevronIcon collapsed={!moreNavExpanded} />
         </button>
         {moreNavExpanded && (
-          <div className={styles.tbSidebarMoreGroup}>
+          <div className={styles.tcSidebarMoreGroup}>
             <button
               type="button"
-              className={`${styles.tbSidebarNavBtn} ${nav.page === 'management' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              className={`${styles.tcSidebarNavBtn} ${nav.page === 'management' && !nav.viewingMemberSessionId ? styles.tcSidebarNavBtnActive : ''}`}
               onClick={() => onSelectPage('management')}
             >
               <span>{t('tabManagement')}</span>
             </button>
             <button
               type="button"
-              className={`${styles.tbSidebarNavBtn} ${nav.page === 'workflow' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              className={`${styles.tcSidebarNavBtn} ${nav.page === 'workflow' && !nav.viewingMemberSessionId ? styles.tcSidebarNavBtnActive : ''}`}
               onClick={() => onSelectPage('workflow')}
             >
               <span>{t('tabWorkflow')}</span>
             </button>
             <button
               type="button"
-              className={`${styles.tbSidebarNavBtn} ${nav.page === 'runs' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              className={`${styles.tcSidebarNavBtn} ${nav.page === 'runs' && !nav.viewingMemberSessionId ? styles.tcSidebarNavBtnActive : ''}`}
               onClick={() => onSelectPage('runs')}
             >
               <span>{t('tabRuns')}</span>
             </button>
             <button
               type="button"
-              className={`${styles.tbSidebarNavBtn} ${nav.page === 'settings' && !nav.viewingMemberSessionId ? styles.tbSidebarNavBtnActive : ''}`}
+              className={`${styles.tcSidebarNavBtn} ${nav.page === 'settings' && !nav.viewingMemberSessionId ? styles.tcSidebarNavBtnActive : ''}`}
               onClick={() => onSelectPage('settings')}
             >
               <span>{t('tabSettings')}</span>
@@ -795,10 +795,10 @@ export function TeamBuddySidebar({
         )}
       </nav>
 
-      <div className={styles.tbSidebarSectionHead}>
+      <div className={styles.tcSidebarSectionHead}>
         <button
           type="button"
-          className={styles.tbSectionToggleBtn}
+          className={styles.tcSectionToggleBtn}
           aria-expanded={!projectsCollapsed}
           aria-label={t('sidebarToggleProjects')}
           onClick={() => setProjectsCollapsed(v => !v)}
@@ -808,7 +808,7 @@ export function TeamBuddySidebar({
         </button>
         <button
           type="button"
-          className={styles.tbIconBtn}
+          className={styles.tcIconBtn}
           title={t('sidebarNewProject')}
           aria-label={t('sidebarNewProject')}
           onClick={() => {
@@ -821,7 +821,7 @@ export function TeamBuddySidebar({
       </div>
 
       {!projectsCollapsed && (
-        <div className={styles.tbSidebarProjectsScroll} onScroll={() => openMenu && setOpenMenu(null)}>
+        <div className={styles.tcSidebarProjectsScroll} onScroll={() => openMenu && setOpenMenu(null)}>
           {data.teams.length === 0 ? (
             <p className={styles.muted} style={{ padding: '4px 6px' }}>
               {t('sidebarNoProjects')}
@@ -846,11 +846,11 @@ export function TeamBuddySidebar({
               const projectMenuOpen = openMenu?.key === projectMenuId
 
               return (
-                <div key={team.id} className={styles.tbProjectBlock}>
-                  <div className={styles.tbProjectHeader}>
+                <div key={team.id} className={styles.tcProjectBlock}>
+                  <div className={styles.tcProjectHeader}>
                     <button
                       type="button"
-                      className={styles.tbProjectTitleBtn}
+                      className={styles.tcProjectTitleBtn}
                       aria-expanded={!isProjectCollapsed}
                       aria-label={t('sidebarToggleProjectCard', { name: team.name })}
                       title={`${team.name} (${team.workspacePath})`}
@@ -862,10 +862,10 @@ export function TeamBuddySidebar({
                         📁 {team.name}
                       </span>
                     </button>
-                    <div className={styles.tbProjectHeaderActions}>
+                    <div className={styles.tcProjectHeaderActions}>
                       <button
                         type="button"
-                        className={styles.tbIconBtn}
+                        className={styles.tcIconBtn}
                         title={t('sidebarNewMember')}
                         aria-label={`${t('sidebarNewMember')} (${team.name})`}
                         onClick={() => {
@@ -875,10 +875,10 @@ export function TeamBuddySidebar({
                       >
                         <PlusIcon />
                       </button>
-                      <div className={styles.tbActionAnchor} data-tb-dropdown="">
+                      <div className={styles.tcActionAnchor} data-tc-dropdown="">
                         <button
                           type="button"
-                          className={styles.tbIconBtn}
+                          className={styles.tcIconBtn}
                           title={t('projectMenuAria', { name: team.name })}
                           aria-label={t('projectMenuAria', { name: team.name })}
                           aria-expanded={projectMenuOpen}
@@ -901,11 +901,11 @@ export function TeamBuddySidebar({
 
                   {!isProjectCollapsed && (
                     <>
-                      <div className={styles.tbProjectPath} title={team.workspacePath}>
+                      <div className={styles.tcProjectPath} title={team.workspacePath}>
                         {team.workspacePath}
                       </div>
 
-                      <div className={styles.tbThreadList}>
+                      <div className={styles.tcThreadList}>
                         {visibleThreads.map((th, thIdx) => {
                           const isActive =
                             nav.page === 'conversation' &&
@@ -950,14 +950,14 @@ export function TeamBuddySidebar({
 
                           return (
                             <React.Fragment key={th.id}>
-                              {showDividerBefore && <div className={styles.tbThreadDivider} />}
-                              <div className={styles.tbThreadRow}>
+                              {showDividerBefore && <div className={styles.tcThreadDivider} />}
+                              <div className={styles.tcThreadRow}>
                                 <button
                                   type="button"
-                                  className={`${styles.tbThreadBtn} ${member ? styles.tbThreadBtnMember : ''} ${isActive ? styles.tbThreadBtnActive : ''}`}
+                                  className={`${styles.tcThreadBtn} ${member ? styles.tcThreadBtnMember : ''} ${isActive ? styles.tcThreadBtnActive : ''}`}
                                   onClick={() => onOpenConversation(team.id, th.id)}
                                 >
-                                  <span className={styles.tbThreadLabelWrap}>
+                                  <span className={styles.tcThreadLabelWrap}>
                                     {member ? (
                                       <MemberAvatar
                                         kind="member"
@@ -973,19 +973,19 @@ export function TeamBuddySidebar({
                                       </span>
                                     )}
                                     {member ? (
-                                      <span className={styles.tbMemberNameStack}>
+                                      <span className={styles.tcMemberNameStack}>
                                         <span
-                                          className={styles.tbMemberPrimaryName}
+                                          className={styles.tcMemberPrimaryName}
                                           title={hasDistinctDisplayName ? `${member.displayName} (${member.handle})` : member.handle}
                                         >
                                           {hasDistinctDisplayName ? member.displayName : member.handle}
                                         </span>
                                         {hasDistinctDisplayName && (
-                                          <span className={styles.tbMemberSecondaryId}>{member.handle}</span>
+                                          <span className={styles.tcMemberSecondaryId}>{member.handle}</span>
                                         )}
                                       </span>
                                     ) : (
-                                      <span className={styles.tbThreadTitleText}>
+                                      <span className={styles.tcThreadTitleText}>
                                         {label}
                                         {th.kind !== 'main' && th.kind !== 'dm' && (
                                           <span className={styles.muted} style={{ marginLeft: 4 }}>
@@ -1000,12 +1000,12 @@ export function TeamBuddySidebar({
                                   )}
                                 </button>
                               {member && (isMemberActive || isMemberPausedOrError || pendingQueueCount > 0) && (
-                                <div className={styles.tbThreadStatusCluster} data-member-status={member.handle}>
+                                <div className={styles.tcThreadStatusCluster} data-member-status={member.handle}>
                                   {isMemberActive && (
                                     <span
                                       role="status"
-                                      className={`${styles.tbRunningSpinner} ${
-                                        member.state === 'waiting_approval' ? styles.tbRunningSpinnerWaiting : ''
+                                      className={`${styles.tcRunningSpinner} ${
+                                        member.state === 'waiting_approval' ? styles.tcRunningSpinnerWaiting : ''
                                       }`}
                                       title={
                                         member.state === 'waiting_approval'
@@ -1021,8 +1021,8 @@ export function TeamBuddySidebar({
                                   )}
                                   {isMemberPausedOrError && (
                                     <span
-                                      className={`${styles.tbPausedHintBadge} ${
-                                        member.state === 'error' ? styles.tbErrorHintBadge : ''
+                                      className={`${styles.tcPausedHintBadge} ${
+                                        member.state === 'error' ? styles.tcErrorHintBadge : ''
                                       }`}
                                       title={
                                         member.state === 'error'
@@ -1040,7 +1040,7 @@ export function TeamBuddySidebar({
                                   {pendingQueueCount > 0 && (
                                     <button
                                       type="button"
-                                      className={styles.tbQueueCountBadge}
+                                      className={styles.tcQueueCountBadge}
                                       data-queue-count={pendingQueueCount}
                                       title={t('sidebarPendingQueueTitle', { count: pendingQueueCount })}
                                       aria-label={t('sidebarPendingQueueTitle', { count: pendingQueueCount })}
@@ -1055,10 +1055,10 @@ export function TeamBuddySidebar({
                                 </div>
                               )}
                               {member && (
-                                <div className={styles.tbActionAnchor} data-tb-dropdown="">
+                                <div className={styles.tcActionAnchor} data-tc-dropdown="">
                                   <button
                                     type="button"
-                                    className={`${styles.tbThreadMoreBtn} ${threadMenuOpen ? styles.tbThreadMoreBtnOpen : ''}`}
+                                    className={`${styles.tcThreadMoreBtn} ${threadMenuOpen ? styles.tcThreadMoreBtnOpen : ''}`}
                                     title={t('memberThreadMenuAria', { handle: member.handle })}
                                     aria-label={t('memberThreadMenuAria', { handle: member.handle })}
                                     aria-expanded={threadMenuOpen}
@@ -1153,11 +1153,11 @@ export function TeamBuddySidebar({
           }
           const menuNode =
             openMenu.kind === 'project' ? (
-              <div className={styles.tbDropdownMenu} style={menuStyle} role="menu" data-tb-dropdown="">
+              <div className={styles.tcDropdownMenu} style={menuStyle} role="menu" data-tc-dropdown="">
                 <button
                   type="button"
                   role="menuitem"
-                  className={`${styles.tbDropdownItem} ${styles.tbDropdownItemDanger}`}
+                  className={`${styles.tcDropdownItem} ${styles.tcDropdownItemDanger}`}
                   onClick={e => {
                     e.stopPropagation()
                     const targetTeam = openMenu.team
@@ -1170,12 +1170,12 @@ export function TeamBuddySidebar({
                 </button>
               </div>
             ) : (
-              <div className={styles.tbDropdownMenu} style={menuStyle} role="menu" data-tb-dropdown="">
+              <div className={styles.tcDropdownMenu} style={menuStyle} role="menu" data-tc-dropdown="">
                 {openMenu.member.state === 'paused' || openMenu.member.state === 'error' ? (
                   <button
                     type="button"
                     role="menuitem"
-                    className={styles.tbDropdownItem}
+                    className={styles.tcDropdownItem}
                     onClick={e => {
                       e.stopPropagation()
                       const { teamId, member } = openMenu
@@ -1190,7 +1190,7 @@ export function TeamBuddySidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    className={styles.tbDropdownItem}
+                    className={styles.tcDropdownItem}
                     onClick={e => {
                       e.stopPropagation()
                       const { teamId, member } = openMenu
@@ -1206,7 +1206,7 @@ export function TeamBuddySidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    className={styles.tbDropdownItem}
+                    className={styles.tcDropdownItem}
                     onClick={e => {
                       e.stopPropagation()
                       const { teamId, member } = openMenu
@@ -1221,7 +1221,7 @@ export function TeamBuddySidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    className={styles.tbDropdownItem}
+                    className={styles.tcDropdownItem}
                     onClick={e => {
                       e.stopPropagation()
                       const { teamId, member } = openMenu
@@ -1240,7 +1240,7 @@ export function TeamBuddySidebar({
                 <button
                   type="button"
                   role="menuitem"
-                  className={styles.tbDropdownItem}
+                  className={styles.tcDropdownItem}
                   onClick={e => {
                     e.stopPropagation()
                     const { teamId, member } = openMenu
@@ -1255,7 +1255,7 @@ export function TeamBuddySidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    className={styles.tbDropdownItem}
+                    className={styles.tcDropdownItem}
                     onClick={e => {
                       e.stopPropagation()
                       const { teamId, member } = openMenu
@@ -1269,7 +1269,7 @@ export function TeamBuddySidebar({
                 <button
                   type="button"
                   role="menuitem"
-                  className={styles.tbDropdownItem}
+                  className={styles.tcDropdownItem}
                   onClick={e => {
                     e.stopPropagation()
                     const { teamId, member } = openMenu
@@ -1284,7 +1284,7 @@ export function TeamBuddySidebar({
                 <button
                   type="button"
                   role="menuitem"
-                  className={`${styles.tbDropdownItem} ${styles.tbDropdownItemDanger}`}
+                  className={`${styles.tcDropdownItem} ${styles.tcDropdownItemDanger}`}
                   onClick={e => {
                     e.stopPropagation()
                     const { teamId, threadId, member } = openMenu

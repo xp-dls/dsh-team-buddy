@@ -2,11 +2,11 @@
  * DSH 0.2.2-rc.5 Native Session RuntimeAdapter.
  *
  * Design guarantees:
- * - Dynamic preset `tb-<member-dir>` is registered in the isolated `agentPresets`
+ * - Dynamic preset `tc-<member-dir>` is registered in the isolated `agentPresets`
  *   registry ONLY after Loader settle (never inside Host `[Service.init]`, avoiding
  *   `loader.await()` deadlock).
  * - Skills isolation lives inside each preset's nested `isolate: { skills: true }` group.
- * - Uses native `tb_*` tools ONLY — NEVER mounts `team-bridge` MCP for DSH members.
+ * - Uses native `tc_*` tools ONLY — NEVER mounts `team-bridge` MCP for DSH members.
  * - Enforces dual-layer `tools.restrict({ allow })` + `tools.guard()` + `agent/pre-step`
  *   blocking DSH 0.2.2-rc.5 built-in `@deepseek-ai/dsh-tool-agent-team` tools (`team_task_*`).
  * - Obeys DSH Session Format V4 closed `MessageSource` rules (plain user messages).
@@ -35,7 +35,7 @@ import {
   memberDirName,
   PLUGIN_PACKAGE_NAME,
   RESERVED_MCP_TEAM_NAME,
-  TB_TOOL_NAMES,
+  TC_TOOL_NAMES,
   type LoadedRolePack,
   type MemberState,
   type RuntimeEvent,
@@ -44,7 +44,7 @@ import {
   type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
   type DeliveryBatch,
@@ -56,7 +56,7 @@ import {
   type RuntimeSession,
   type RuntimeSnapshot,
   type StartRequest,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 import { mountMemberSkillRoots, type MemberSkillMountHandle } from './member-skills.js'
 
 export interface DshAdapterDeps {
@@ -92,7 +92,7 @@ export function computeDshAllowedTools(role: LoadedRolePack, allowedTbTools?: re
   const allow = new Set<string>()
 
   if (role.config.capabilities.mcp.includes(RESERVED_MCP_TEAM_NAME)) {
-    for (const tb of allowedTbTools ?? TB_TOOL_NAMES) allow.add(tb)
+    for (const tb of allowedTbTools ?? TC_TOOL_NAMES) allow.add(tb)
   }
 
   for (const s of DSH_SKILL_TOOLS) allow.add(s)
@@ -121,7 +121,7 @@ export function computeDshAllowedTools(role: LoadedRolePack, allowedTbTools?: re
 /**
  * Determine whether a tool execution name is permitted by the DSH member guard.
  * Blocks conflicting host-level DSH team tools unconditionally, permits allow-listed
- * native/tb_* tools, and accepts external MCP tool prefixes registered for this role
+ * native/tc_* tools, and accepts external MCP tool prefixes registered for this role
  * regardless of whether `@deepseek-ai/dsh-mcp-client` prefixes them with `mcp__` or `<serverName>`.
  */
 export function isDshToolAllowedByGuard(
@@ -136,7 +136,7 @@ export function isDshToolAllowedByGuard(
   if (allowSet.has(toolName)) {
     return true
   }
-  const memberMcpPrefix = `tb-${safeMember}-`
+  const memberMcpPrefix = `tc-${safeMember}-`
   if (
     toolName.startsWith(memberMcpPrefix) ||
     toolName.startsWith(`mcp__${memberMcpPrefix}`) ||
@@ -160,7 +160,7 @@ export function isDshToolAllowedByGuard(
 
 export function buildDshMemberPreset(req: MaterializeRequest): PresetDefinition {
   const safeMember = memberDirName(req.member.id)
-  const presetId = `tb-${safeMember}`
+  const presetId = `tc-${safeMember}`
   const isWin = process.platform === 'win32'
 
   const externalMcps = req.role.config.capabilities.mcp
@@ -237,13 +237,13 @@ export function buildDshMemberPreset(req: MaterializeRequest): PresetDefinition 
         privateDir: req.memberRootDir,
       },
     },
-    // Native `tb_*` tools ONLY (never mounts `team-bridge` MCP for DSH members).
+    // Native `tc_*` tools ONLY (never mounts `team-bridge` MCP for DSH members).
     ...(req.role.config.capabilities.mcp.includes(RESERVED_MCP_TEAM_NAME)
       ? [
           {
-            id: 'team-buddy-tools',
+            id: 'team-craft-tools',
             name: `${PLUGIN_PACKAGE_NAME}/tools`,
-            config: { only: [...(req.allowedTbTools ?? TB_TOOL_NAMES)] },
+            config: { only: [...(req.allowedTbTools ?? TC_TOOL_NAMES)] },
           },
         ]
       : []),
@@ -252,7 +252,7 @@ export function buildDshMemberPreset(req: MaterializeRequest): PresetDefinition 
       id: `mcp-${name}`,
       name: '@deepseek-ai/dsh-mcp-client',
       config: {
-        serverName: `tb-${safeMember}-${name}`,
+        serverName: `tc-${safeMember}-${name}`,
         failOnStartupError: false,
         ...(cfg.transport === 'stdio'
           ? { transport: 'stdio', command: cfg.command, args: cfg.args ?? [], env: cfg.env ?? {} }
@@ -333,7 +333,7 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
         'native-session',
         'dynamic-preset',
         'isolated-skills',
-        'native-tb-tools',
+        'native-tc-tools',
         'tools-restrict-guard',
         'native-ui-open',
       ],
@@ -653,7 +653,7 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
     const disposePreset = await ctx.agentPresets.register(preset)
     this.presetDisposers.set(preset.id, disposePreset)
 
-    const sessionId = (req.resumeBinding?.sessionId ?? `tb-session-${randomUUID()}`) as SessionId
+    const sessionId = (req.resumeBinding?.sessionId ?? `tc-session-${randomUUID()}`) as SessionId
     const queue = new AsyncEventQueue<RuntimeEvent>()
     const allowSet = new Set(allowedTools)
     const sandboxMode =
@@ -689,7 +689,7 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
       agentCtx.tools.guard(execution => {
         if (scope && execution.agent !== scope) return undefined
         if (DSH_CONFLICTING_TEAM_TOOLS.has(execution.name)) {
-          return `Tool "${execution.name}" is blocked for Team Buddy members; use tb_* tools instead.`
+          return `Tool "${execution.name}" is blocked for Team Craft members; use tc_* tools instead.`
         }
         if (!isDshToolAllowedByGuard(execution.name, allowSet, safeMember, externalMcpNames)) {
           return `Tool "${execution.name}" is not allowed by RolePack "${req.role.id}".`
@@ -716,7 +716,7 @@ export class DshRuntimeAdapter implements RuntimeAdapter {
         sessionOrigin = 'resumed'
       } catch {
         // Fallback to a fresh DSH native session if the prior session cannot be resumed.
-        const fallbackSessionId = `tb-session-${randomUUID()}` as SessionId
+        const fallbackSessionId = `tc-session-${randomUUID()}` as SessionId
         handle = await ctx.agents.create({
           sessionId: fallbackSessionId,
           ...(agentOptions ? { agentOptions } : {}),

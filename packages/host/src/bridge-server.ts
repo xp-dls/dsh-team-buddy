@@ -11,7 +11,7 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { ToolResult } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { ToolResult } from '@magic-agents/dsh-team-craft/shared'
 
 export interface SessionTokenRecord {
   readonly token: string
@@ -37,12 +37,12 @@ export interface BridgeServerOptions {
 }
 
 const WRITE_TOOLS = new Set([
-  'tb_post',
-  'tb_reply',
-  'tb_dm',
-  'tb_task_claim',
-  'tb_task_update',
-  'tb_handoff',
+  'tc_post',
+  'tc_reply',
+  'tc_dm',
+  'tc_task_claim',
+  'tc_task_update',
+  'tc_handoff',
 ])
 
 export class TeamBridgeServer {

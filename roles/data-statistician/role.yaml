@@ -1,4 +1,4 @@
-apiVersion: team-buddy/v1
+apiVersion: team-craft/v1
 kind: Role
 id: data-statistician
 name: 统计学家
@@ -41,7 +41,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: shared
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 50

@@ -13,8 +13,8 @@ await build({
   plugins: [react()],
   resolve: {
     alias: {
-      '@dsh-team-buddy/dsh-team-buddy/shared': resolve(root, 'packages/shared/src/index.ts'),
-      '@dsh-team-buddy/dsh-team-buddy/remote': resolve(root, 'packages/host/src/remote.ts'),
+      '@magic-agents/dsh-team-craft/shared': resolve(root, 'packages/shared/src/index.ts'),
+      '@magic-agents/dsh-team-craft/remote': resolve(root, 'packages/host/src/remote.ts'),
       '@deepseek-ai/dsh-typert-protocol/remote-info': resolve(
         root,
         'node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js',
@@ -44,7 +44,7 @@ await build({
 
 // Inline generated CSS and wrap CommonJS body in DSH's `window.__ModuleLoader__.load(...)` envelope.
 const jsPath = resolve(outDir, 'index.js')
-const cssPath = resolve(outDir, 'dsh-team-buddy.css')
+const cssPath = resolve(outDir, 'dsh-team-craft.css')
 let cssText = ''
 try {
   cssText = await readFile(cssPath, 'utf8')
@@ -54,7 +54,7 @@ try {
 }
 
 const cssInjector = cssText
-  ? `if(typeof document!=='undefined'&&!document.getElementById('dsh-team-buddy-styles')){var _tbStyle=document.createElement('style');_tbStyle.id='dsh-team-buddy-styles';_tbStyle.textContent=${JSON.stringify(cssText)};document.head.appendChild(_tbStyle);}\n`
+  ? `if(typeof document!=='undefined'&&!document.getElementById('dsh-team-craft-styles')){var _tcStyle=document.createElement('style');_tcStyle.id='dsh-team-craft-styles';_tcStyle.textContent=${JSON.stringify(cssText)};document.head.appendChild(_tcStyle);}\n`
   : ''
 
 const rawCjs = await readFile(jsPath, 'utf8')

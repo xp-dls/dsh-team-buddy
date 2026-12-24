@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { LoadedRolePack, MaterializationPreview, RoleScope, TeamSnapshot } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { TeamBuddyClientApi } from '../types.js'
+import type { LoadedRolePack, MaterializationPreview, RoleScope, TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
+import type { TeamCraftClientApi } from '../types.js'
 import { formatRuntime, formatScope, useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
 
 export interface RolesPageProps {
   readonly snapshot: TeamSnapshot
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onRefresh: () => Promise<void>
 }
 
@@ -19,7 +19,7 @@ interface EditableSkill {
 const ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 
 function buildDefaultRoleYaml(id: string): string {
-  return `apiVersion: team-buddy/v1
+  return `apiVersion: team-craft/v1
 kind: Role
 id: ${id}
 name: Project Specialist
@@ -48,7 +48,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: worktree
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 12
@@ -62,7 +62,7 @@ function buildFallbackRoleYaml(pack: LoadedRolePack): string {
   const claudeOpts = pack.config.runtime.options?.claude
   const qoderOpts = pack.config.runtime.options?.qoder
   return [
-    'apiVersion: team-buddy/v1',
+    'apiVersion: team-craft/v1',
     'kind: Role',
     `id: ${pack.config.id}`,
     `name: ${pack.config.name}`,
@@ -229,7 +229,7 @@ function RolePackFields({
         className={styles.card}
         style={{ padding: '10px 12px', marginBottom: 10, background: 'var(--dsw-alias-surface-s2, rgba(128,128,128,0.06))' }}
       >
-        <div className={styles.tbTaskFieldLabel} style={{ marginBottom: 8 }}>
+        <div className={styles.tcTaskFieldLabel} style={{ marginBottom: 8 }}>
           {t('rolesRuntimeOptionsHeading')}
         </div>
         <div className={styles.row} style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -336,28 +336,28 @@ function RolePackFields({
         </div>
       </div>
 
-      <div className={styles.tbRoleEditorGrid}>
-        <div className={styles.tbRoleEditorPane}>
-          <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-yaml-input`}>
+      <div className={styles.tcRoleEditorGrid}>
+        <div className={styles.tcRoleEditorPane}>
+          <label className={styles.tcTaskFieldLabel} htmlFor={`${idPrefix}-role-yaml-input`}>
             role.yaml
           </label>
           <textarea
             id={`${idPrefix}-role-yaml-input`}
             aria-label="role.yaml"
-            className={`${styles.textarea} ${styles.mono} ${styles.tbRoleEditorTextarea}`}
+            className={`${styles.textarea} ${styles.mono} ${styles.tcRoleEditorTextarea}`}
             rows={16}
             value={roleYamlText}
             onChange={e => onRoleYamlChange(e.target.value)}
           />
         </div>
-        <div className={styles.tbRoleEditorPane}>
-          <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-charter-input`}>
+        <div className={styles.tcRoleEditorPane}>
+          <label className={styles.tcTaskFieldLabel} htmlFor={`${idPrefix}-role-charter-input`}>
             {t('rolesCharterLabel')}
           </label>
           <textarea
             id={`${idPrefix}-role-charter-input`}
             aria-label={t('rolesCharterLabel')}
-            className={`${styles.textarea} ${styles.mono} ${styles.tbRoleEditorTextarea}`}
+            className={`${styles.textarea} ${styles.mono} ${styles.tcRoleEditorTextarea}`}
             rows={16}
             value={charterText}
             onChange={e => onCharterChange(e.target.value)}
@@ -366,13 +366,13 @@ function RolePackFields({
       </div>
 
       <div className={styles.modalField} style={{ marginTop: 10 }}>
-        <label className={styles.tbTaskFieldLabel} htmlFor={`${idPrefix}-role-mcp-input`}>
+        <label className={styles.tcTaskFieldLabel} htmlFor={`${idPrefix}-role-mcp-input`}>
           {t('rolesMcpLabel')}
         </label>
         <textarea
           id={`${idPrefix}-role-mcp-input`}
           aria-label={t('rolesMcpLabel')}
-          className={`${styles.tbTaskTextarea} ${styles.tbTaskTextareaCompact} ${styles.mono}`}
+          className={`${styles.tcTaskTextarea} ${styles.tcTaskTextareaCompact} ${styles.mono}`}
           rows={4}
           value={mcpJsonText}
           onChange={e => onMcpJsonChange(e.target.value)}
@@ -380,7 +380,7 @@ function RolePackFields({
       </div>
 
       <div className={styles.row} style={{ justifyContent: 'space-between', marginTop: 8, marginBottom: 6 }}>
-        <label className={styles.tbTaskFieldLabel}>{t('rolesSkillsSectionLabel')}</label>
+        <label className={styles.tcTaskFieldLabel}>{t('rolesSkillsSectionLabel')}</label>
         <button
           type="button"
           className={styles.btn}
@@ -403,7 +403,7 @@ function RolePackFields({
           <div className={styles.row} style={{ marginBottom: 6 }}>
             <input
               aria-label={`${t('rolesSkillLabel')} ${idx + 1}`}
-              className={styles.tbTaskInput}
+              className={styles.tcTaskInput}
               style={{ flex: 1 }}
               value={skill.name}
               placeholder={t('rolesSkillNamePlaceholder')}
@@ -420,7 +420,7 @@ function RolePackFields({
             </button>
           </div>
           <textarea
-            className={`${styles.tbTaskTextarea} ${styles.tbTaskTextareaCompact} ${styles.mono}`}
+            className={`${styles.tcTaskTextarea} ${styles.tcTaskTextareaCompact} ${styles.mono}`}
             rows={4}
             value={skill.content}
             onChange={e =>
@@ -706,14 +706,14 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
             const isEditing = editingTarget !== null && editingTarget.id === r.id && editingTarget.scope === r.scope
 
             return (
-              <div key={key} className={styles.tbRoleItem}>
+              <div key={key} className={styles.tcRoleItem}>
                 <div
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
                   aria-label={`${r.config.name} (${r.id})`}
-                  className={`${styles.tbRoleRow} ${isSelected ? styles.tbRoleRowSelected : ''} ${
-                    isEditing ? styles.tbRoleRowEditing : ''
+                  className={`${styles.tcRoleRow} ${isSelected ? styles.tcRoleRowSelected : ''} ${
+                    isEditing ? styles.tcRoleRowEditing : ''
                   }`}
                   style={{ opacity: r.archived ? 0.72 : 1 }}
                   onClick={() => void handlePreview(r.id, r.scope)}
@@ -823,7 +823,7 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
                   <form
                     aria-label={t('rolesEditHeading', { id: r.id })}
                     onSubmit={handleSaveEdit}
-                    className={styles.tbRoleInlineEditor}
+                    className={styles.tcRoleInlineEditor}
                   >
                     <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
                       <h5 style={{ margin: 0 }}>{t('rolesEditHeading', { id: r.id })}</h5>
@@ -860,7 +860,7 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
                     </div>
 
                     <RolePackFields
-                      idPrefix="tb-edit"
+                      idPrefix="tc-edit"
                       roleYamlText={editRoleYamlText}
                       onRoleYamlChange={setEditRoleYamlText}
                       charterText={editCharterText}
@@ -946,18 +946,18 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
             }}
           >
             <div
-              className={`${styles.modalDialog} ${styles.tbRoleModalDialog}`}
+              className={`${styles.modalDialog} ${styles.tcRoleModalDialog}`}
               role="dialog"
               aria-modal="true"
-              aria-labelledby="tb-create-role-modal-title"
+              aria-labelledby="tc-create-role-modal-title"
             >
               <div className={styles.modalHeader}>
-                <h3 id="tb-create-role-modal-title" style={{ margin: 0, fontSize: 16 }}>
+                <h3 id="tc-create-role-modal-title" style={{ margin: 0, fontSize: 16 }}>
                   {t('rolesCreateHeading')}
                 </h3>
                 <button
                   type="button"
-                  className={styles.tbIconBtn}
+                  className={styles.tcIconBtn}
                   aria-label={t('cancel')}
                   disabled={createBusy}
                   onClick={closeCreateModal}
@@ -967,15 +967,15 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
               </div>
 
               <form aria-label={t('rolesCreateHeading')} onSubmit={handleCreate}>
-                <div className={styles.tbTaskModalGrid2}>
+                <div className={styles.tcTaskModalGrid2}>
                   <div className={styles.modalField}>
-                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-create-role-id-input">
+                    <label className={styles.tcTaskFieldLabel} htmlFor="tc-create-role-id-input">
                       {t('rolesIdLabel')} *
                     </label>
                     <input
-                      id="tb-create-role-id-input"
+                      id="tc-create-role-id-input"
                       aria-label={t('rolesIdAria')}
-                      className={styles.tbTaskInput}
+                      className={styles.tcTaskInput}
                       value={createRoleId}
                       placeholder={t('rolesIdPlaceholder')}
                       onChange={e => handleCreateRoleIdChange(e.target.value)}
@@ -983,13 +983,13 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
                     />
                   </div>
                   <div className={styles.modalField}>
-                    <label className={styles.tbTaskFieldLabel} htmlFor="tb-create-role-scope-select">
+                    <label className={styles.tcTaskFieldLabel} htmlFor="tc-create-role-scope-select">
                       {t('rolesScopeAria')}
                     </label>
                     <select
-                      id="tb-create-role-scope-select"
+                      id="tc-create-role-scope-select"
                       aria-label={t('rolesScopeAria')}
-                      className={styles.tbTaskSelect}
+                      className={styles.tcTaskSelect}
                       value={createScope}
                       onChange={e => setCreateScope(e.target.value as RoleScope)}
                     >
@@ -1000,7 +1000,7 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
                 </div>
 
                 <RolePackFields
-                  idPrefix="tb-create"
+                  idPrefix="tc-create"
                   roleYamlText={createRoleYamlText}
                   onRoleYamlChange={setCreateRoleYamlText}
                   charterText={createCharterText}

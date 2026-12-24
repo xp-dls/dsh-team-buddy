@@ -2,7 +2,7 @@
 /**
  * Executable CLI entrypoint for `team-bridge` stdio MCP server.
  * Expects `--endpoint <url>` and `--member <memberId>`, with session Bearer token
- * supplied strictly via `process.env.TB_BRIDGE_TOKEN` (never CLI args).
+ * supplied strictly via `process.env.TC_BRIDGE_TOKEN` (never CLI args).
  */
 
 import { TeamBridgeMcpServer } from './server.js'
@@ -33,9 +33,9 @@ function parseArgs(argv: readonly string[]): { endpoint: string; memberId: strin
   return { endpoint, memberId, ...(allowedTools ? { allowedTools } : {}) }
 }
 
-const token = process.env.TB_BRIDGE_TOKEN?.trim()
+const token = process.env.TC_BRIDGE_TOKEN?.trim()
 if (!token) {
-  process.stderr.write('team-bridge: missing required TB_BRIDGE_TOKEN environment variable\n')
+  process.stderr.write('team-bridge: missing required TC_BRIDGE_TOKEN environment variable\n')
   process.exit(1)
 }
 

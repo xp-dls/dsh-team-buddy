@@ -1,8 +1,8 @@
 /**
- * DSH 0.2.2-rc.5 Host Plugin Entry (`@dsh-team-buddy/dsh-team-buddy/host`).
+ * DSH 0.2.2-rc.5 Host Plugin Entry (`@magic-agents/dsh-team-craft/host`).
  *
- * Mounts inside the isolated `team-buddy-scope` Cordis group (`isolate: { agentPresets: true }`),
- * exposes the `teamBuddy` TypertRemoteService for the Web UI, wires the native `tb_*` tool
+ * Mounts inside the isolated `team-craft-scope` Cordis group (`isolate: { agentPresets: true }`),
+ * exposes the `teamCraft` TypertRemoteService for the Web UI, wires the native `tc_*` tool
  * dispatcher, and strictly defers preset registration until after Loader settle to prevent
  * `AgentPresetRegistry` `loader.await()` deadlocks.
  */
@@ -13,7 +13,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  TeamBuddyError,
+  TeamCraftError,
   teamDirName,
   type Approval,
   type ChangeNotification,
@@ -40,18 +40,18 @@ import {
   type WorkflowTemplateRecord,
   type WorkMode,
   type WorkspaceMode,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { DshRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
-import { CodexRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/codex'
-import { AntigravityRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
-import { ClaudeRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/claude'
-import { QoderRuntimeAdapter } from '@dsh-team-buddy/dsh-team-buddy/adapters/qoder'
-import { registerNativeToolDispatcher } from '@dsh-team-buddy/dsh-team-buddy/tools'
-import { TeamBuddyEngine } from './service.js'
+} from '@magic-agents/dsh-team-craft/shared'
+import { DshRuntimeAdapter } from '@magic-agents/dsh-team-craft/adapters/dsh'
+import { CodexRuntimeAdapter } from '@magic-agents/dsh-team-craft/adapters/codex'
+import { AntigravityRuntimeAdapter } from '@magic-agents/dsh-team-craft/adapters/antigravity'
+import { ClaudeRuntimeAdapter } from '@magic-agents/dsh-team-craft/adapters/claude'
+import { QoderRuntimeAdapter } from '@magic-agents/dsh-team-craft/adapters/qoder'
+import { registerNativeToolDispatcher } from '@magic-agents/dsh-team-craft/tools'
+import { TeamCraftEngine } from './service.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    teamBuddy: TeamBuddyHostService
+    teamCraft: TeamCraftHostService
   }
 }
 
@@ -67,17 +67,17 @@ export * from './workflow-templates.js'
 export * from './bridge-server.js'
 export * from './service.js'
 
-export class TeamBuddyHostService extends TypertRemoteService {
+export class TeamCraftHostService extends TypertRemoteService {
   static inject = ['agents', 'agentPresets', 'tools', 'llm', 'agentDefaultModel']
 
-  private engine!: TeamBuddyEngine
+  private engine!: TeamCraftEngine
   private dshAdapter!: DshRuntimeAdapter
   private unregisterNativeDispatcher?: () => void
   private readonly changeWaiters = new Set<(notice: ChangeNotification) => void>()
   private readonly projectAnchorSessions = new Map<string, string>()
 
   constructor(ctx: Context) {
-    super(ctx, 'teamBuddy')
+    super(ctx, 'teamCraft')
   }
 
   protected async [Service.init](): Promise<void> {
@@ -85,7 +85,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
     const repoRoot = resolve(moduleDir, '../../..')
     const bundledRolesDir = resolve(repoRoot, 'roles')
     const bridgeScriptPath = resolve(repoRoot, 'packages/bridge/lib/cli.js')
-    const dataDir = dshHomePath('team-buddy')
+    const dataDir = dshHomePath('team-craft')
 
     this.dshAdapter = new DshRuntimeAdapter({
       ctx: this.ctx,
@@ -93,7 +93,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
       onSessionBound: (memberId, sessionId) => this.engine.registerDshSessionBinding(memberId, sessionId),
     })
 
-    this.engine = new TeamBuddyEngine({
+    this.engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir,
       bridgeScriptPath,
@@ -116,7 +116,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
           ok: false,
           error: {
             code: 'tool/unrecognized-caller',
-            message: 'Caller session is not a registered Team Buddy DSH member.',
+            message: 'Caller session is not a registered Team Craft DSH member.',
           },
         }
       }
@@ -337,7 +337,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
   @Remote('ensureProjectSession')
   async ensureProjectSession(req: { teamId: string }): Promise<{ sessionId: string | null }> {
     const team = this.engine.store.getTeam(req.teamId)
-    if (!team) throw new TeamBuddyError('team/not-found', `Team "${req.teamId}" not found`)
+    if (!team) throw new TeamCraftError('team/not-found', `Team "${req.teamId}" not found`)
     const agents = (
       this.ctx as unknown as {
         agents?: {
@@ -354,7 +354,7 @@ export class TeamBuddyHostService extends TypertRemoteService {
       return { sessionId: cached }
     }
 
-    const sessionId = `tb-project-${teamDirName(team.id)}`
+    const sessionId = `tc-project-${teamDirName(team.id)}`
     if (agents.get?.(sessionId)) {
       this.projectAnchorSessions.set(team.id, sessionId)
       return { sessionId }
@@ -555,4 +555,4 @@ export class TeamBuddyHostService extends TypertRemoteService {
   }
 }
 
-export default TeamBuddyHostService
+export default TeamCraftHostService

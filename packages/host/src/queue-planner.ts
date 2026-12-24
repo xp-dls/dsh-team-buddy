@@ -1,11 +1,11 @@
 /**
  * Smart per-member delivery bucketing, P0/P1/P2 priority sorting, and read-only
- * `Queued Next` radar formatting for Team Buddy's delivery scheduler.
+ * `Queued Next` radar formatting for Team Craft's delivery scheduler.
  *
  * Deterministic structured rules (NO free-text regex scraping of `task-...` from prose):
  * 1. Explicit task binding:
- *    - `delivery.taskId` (set explicitly at creation time by `tb_task_create`, `tb_handoff`,
- *      `reviewTask`, or `tb_task_update(approve/request_changes)`), OR
+ *    - `delivery.taskId` (set explicitly at creation time by `tc_task_create`, `tc_handoff`,
+ *      `reviewTask`, or `tc_task_update(approve/request_changes)`), OR
  *    - `thread.taskId` when posted directly into a dedicated task thread (`thread.kind === 'task'`).
  * 2. Same-runId absorption:
  *    - If a sender in a single agent run (`sourceActor` + `sourceRunId`) sends a plain message
@@ -33,7 +33,7 @@ import {
   type QueuedBucketPreview,
   type Task,
   type Thread,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import { summarizeConciseText } from './prompt-assembler.js'
 
 export interface PlannedDeliveryBucket {
@@ -326,7 +326,7 @@ export function formatQueuedNextPromptSection(queuedBuckets: readonly PlannedDel
   const shown = queuedBuckets.slice(0, MAX_RADAR_ITEMS)
   const omitted = queuedBuckets.length - shown.length
   const lines = [
-    '(Read-only preview of items still pending in your queue — DO NOT execute unrelated items in this turn; they will be delivered automatically in subsequent turns. Only if an item is directly related to, clarifies, or conflicts with your current task, call `tb_queue_claim({ requestId, queueIds: ["<queueId>"] })` to absorb its full content into this turn, then close out each task/origin separately.)',
+    '(Read-only preview of items still pending in your queue — DO NOT execute unrelated items in this turn; they will be delivered automatically in subsequent turns. Only if an item is directly related to, clarifies, or conflicts with your current task, call `tc_queue_claim({ requestId, queueIds: ["<queueId>"] })` to absorb its full content into this turn, then close out each task/origin separately.)',
     ...shown.map(b => {
       const fromText = b.fromHandles.map(h => `@${h}`).join(', ')
       const taskPart = b.taskId ? ` | task:${b.taskId}` : ''

@@ -1,5 +1,5 @@
 /**
- * Cooperative soft file-lease manager (`tb_file_lock` / `tb_file_unlock`) and
+ * Cooperative soft file-lease manager (`tc_file_lock` / `tc_file_unlock`) and
  * zero-intrusion concurrent write conflict detector with automatic pre-overwrite backup.
  *
  * Strictly scoped to shared physical directories (non-Git or `shared` mode).
@@ -9,7 +9,7 @@
 
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
-import { assertInsideRoot } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import { assertInsideRoot } from '@magic-agents/dsh-team-craft/shared'
 
 const DEFAULT_LEASE_TTL_MS = 5 * 60 * 1000
 const MIN_LEASE_TTL_MS = 10_000
@@ -18,7 +18,7 @@ const MAX_WAIT_MS = 30_000
 
 const IGNORED_SCAN_DIRS = new Set([
   '.git',
-  '.team-buddy',
+  '.team-craft',
   'node_modules',
   'dist',
   'build',
@@ -144,7 +144,7 @@ export class SharedFileLeaseManager {
     const resolvedRoot = resolve(params.dirRoot)
     const trimmedPath = params.relPath.trim()
     if (!trimmedPath) {
-      throw new Error('path is required for tb_file_lock')
+      throw new Error('path is required for tc_file_lock')
     }
     const absPath = assertInsideRoot(resolvedRoot, resolve(resolvedRoot, trimmedPath))
     const relPath = normalizeRelPath(resolvedRoot, absPath)
@@ -386,9 +386,9 @@ function classifyToolCall(dirPath: string, info: SharedRunToolCallInfo): Pending
   const lowerDigest = (info.inputDigest ?? '').trim().toLowerCase()
 
   if (
-    lowerName.startsWith('tb_') ||
-    lowerName.includes('mcp_team_tb_') ||
-    lowerName.includes('mcp__team__tb_') ||
+    lowerName.startsWith('tc_') ||
+    lowerName.includes('mcp_team_tc_') ||
+    lowerName.includes('mcp__team__tc_') ||
     READONLY_TOOL_NAMES.has(lowerName)
   ) {
     return { kind: 'readonly' }
@@ -665,7 +665,7 @@ export class SharedDirConflictTracker {
         let backupRelPath: string | undefined
         if (prev.capturedBytes) {
           try {
-            const backupDir = join(resolvedRoot, '.team-buddy', 'conflict-backups')
+            const backupDir = join(resolvedRoot, '.team-craft', 'conflict-backups')
             await mkdir(backupDir, { recursive: true })
             const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-')
             const safeHandle = sanitizeBackupSegment(prev.handle)

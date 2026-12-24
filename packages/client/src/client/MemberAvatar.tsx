@@ -1,5 +1,5 @@
 import React from 'react'
-import type { Member, RuntimeKind } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Member, RuntimeKind } from '@magic-agents/dsh-team-craft/shared'
 import { HUMAN_AVATAR_DATA_URI, MEMBER_AVATAR_DATA_URIS, SYSTEM_AVATAR_DATA_URI } from './avatar-assets.js'
 import { HarnessIcon } from './HarnessIcon.js'
 import { formatRuntime, useI18n, type I18nKey } from './i18n.js'
@@ -107,14 +107,14 @@ export function MemberAvatar({
 
   return (
     <span
-      className={styles.tbAvatarWrap}
+      className={styles.tcAvatarWrap}
       style={{ width: size, height: size }}
       title={title}
       data-member-avatar={kind === 'member' ? avatarId : kind}
       {...(toneIdx !== undefined ? { 'data-member-color': String(toneIdx) } : {})}
     >
       <span
-        className={styles.tbAvatarImgTile}
+        className={styles.tcAvatarImgTile}
         style={{ width: size, height: size, borderRadius: radius }}
       >
         <img
@@ -123,12 +123,12 @@ export function MemberAvatar({
           aria-hidden="true"
           width={size}
           height={size}
-          className={styles.tbAvatarImg}
+          className={styles.tcAvatarImg}
         />
       </span>
       {kind === 'member' && runtime && showRuntimeBadge && (
         <span
-          className={styles.tbAvatarRuntimeBadge}
+          className={styles.tcAvatarRuntimeBadge}
           style={{ width: badgeBoxSize, height: badgeBoxSize }}
           title={formatRuntime(t, runtime)}
         >
@@ -148,7 +148,7 @@ export interface MemberAvatarPickerProps {
 export function MemberAvatarPicker({ value, runtime, onChange }: MemberAvatarPickerProps): React.ReactElement {
   const { t } = useI18n()
   return (
-    <div className={styles.tbAvatarPickerGrid} role="radiogroup" aria-label={t('memberAvatarLabel')}>
+    <div className={styles.tcAvatarPickerGrid} role="radiogroup" aria-label={t('memberAvatarLabel')}>
       {MEMBER_AVATAR_PRESETS.map(preset => {
         const selected = value === preset.id
         const label = t(preset.labelKey)
@@ -160,7 +160,7 @@ export function MemberAvatarPicker({ value, runtime, onChange }: MemberAvatarPic
             aria-checked={selected}
             aria-label={label}
             title={label}
-            className={`${styles.tbAvatarPickerItem} ${selected ? styles.tbAvatarPickerItemActive : ''}`}
+            className={`${styles.tcAvatarPickerItem} ${selected ? styles.tcAvatarPickerItemActive : ''}`}
             onClick={() => onChange(preset.id)}
           >
             <MemberAvatar
@@ -170,7 +170,7 @@ export function MemberAvatarPicker({ value, runtime, onChange }: MemberAvatarPic
               size={40}
               showRuntimeBadge={Boolean(runtime)}
             />
-            <span className={styles.tbAvatarPickerLabel}>{label}</span>
+            <span className={styles.tcAvatarPickerLabel}>{label}</span>
           </button>
         )
       })}

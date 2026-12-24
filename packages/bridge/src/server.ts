@@ -1,11 +1,11 @@
 /**
  * Stdio MCP server (`team-bridge`) injected exclusively into external runtimes
- * (Codex and Antigravity). Forwards `tb_*` tool calls to DSH Host's loopback
- * HTTP endpoint using the session-scoped Bearer token from `TB_BRIDGE_TOKEN`.
+ * (Codex and Antigravity). Forwards `tc_*` tool calls to DSH Host's loopback
+ * HTTP endpoint using the session-scoped Bearer token from `TC_BRIDGE_TOKEN`.
  */
 
 import type { Readable, Writable } from 'node:stream'
-import { TB_TOOL_SCHEMAS } from './schemas.js'
+import { TC_TOOL_SCHEMAS } from './schemas.js'
 
 export interface BridgeClientConfig {
   readonly endpoint: string
@@ -104,7 +104,7 @@ export class TeamBridgeMcpServer {
           protocolVersion,
           capabilities: { tools: {} },
           serverInfo: {
-            name: 'dsh-team-buddy-bridge',
+            name: 'dsh-team-craft-bridge',
             version: '0.1.0',
           },
         },
@@ -132,7 +132,7 @@ export class TeamBridgeMcpServer {
     }
 
     if (req.method === 'tools/list') {
-      const tools = TB_TOOL_SCHEMAS
+      const tools = TC_TOOL_SCHEMAS
         .filter(t => !this.allowedSet || this.allowedSet.has(t.name))
         .map(t => ({
           name: t.name,

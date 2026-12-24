@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Member, Task } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { Member, Task } from '@magic-agents/dsh-team-craft/shared'
 import { CLIENT_HUMAN_ACTOR_ID as HUMAN_ACTOR_ID } from '../types.js'
 import { useI18n } from '../i18n.js'
 import styles from '../styles.module.css'
@@ -252,7 +252,7 @@ export function ProjectTaskFilters({
     openPopover && coords ? (
       <div
         ref={popoverRef}
-        className={`${styles.tbFilterPopover} ${openPopover === 'date' ? styles.tbDatePopover : ''}`}
+        className={`${styles.tcFilterPopover} ${openPopover === 'date' ? styles.tcDatePopover : ''}`}
         role="dialog"
         aria-label={
           openPopover === 'date'
@@ -264,38 +264,38 @@ export function ProjectTaskFilters({
       >
         {openPopover === 'criteria' && criteriaView === 'root' && (
           <>
-            <div className={styles.tbFilterMenuBody}>
+            <div className={styles.tcFilterMenuBody}>
               <button
                 type="button"
-                className={styles.tbFilterRow}
+                className={styles.tcFilterRow}
                 onClick={() => {
                   setMemberQuery('')
                   setCriteriaView('owner')
                 }}
               >
                 <span>{t('tasksFilterOwner')}</span>
-                <span className={styles.tbFilterRowVal}>
+                <span className={styles.tcFilterRowVal}>
                   <span>{formatActorValue(filter.ownerId)}</span>
                   <span aria-hidden="true">›</span>
                 </span>
               </button>
               <button
                 type="button"
-                className={styles.tbFilterRow}
+                className={styles.tcFilterRow}
                 onClick={() => {
                   setMemberQuery('')
                   setCriteriaView('reviewer')
                 }}
               >
                 <span>{t('tasksFilterReviewer')}</span>
-                <span className={styles.tbFilterRowVal}>
+                <span className={styles.tcFilterRowVal}>
                   <span>{formatActorValue(filter.reviewerId)}</span>
                   <span aria-hidden="true">›</span>
                 </span>
               </button>
             </div>
             {activeCriteriaCount > 0 && (
-              <div className={styles.tbFilterFooter}>
+              <div className={styles.tcFilterFooter}>
                 <button
                   type="button"
                   className={styles.btn}
@@ -311,10 +311,10 @@ export function ProjectTaskFilters({
 
         {openPopover === 'criteria' && (criteriaView === 'owner' || criteriaView === 'reviewer') && (
           <>
-            <div className={styles.tbFilterBackBar}>
+            <div className={styles.tcFilterBackBar}>
               <button
                 type="button"
-                className={styles.tbFilterBackBtn}
+                className={styles.tcFilterBackBtn}
                 onClick={() => {
                   setMemberQuery('')
                   setCriteriaView('root')
@@ -327,14 +327,14 @@ export function ProjectTaskFilters({
                 {criteriaView === 'owner' ? t('tasksFilterOwner') : t('tasksFilterReviewer')}
               </span>
             </div>
-            <div className={styles.tbFilterSearchRow}>
+            <div className={styles.tcFilterSearchRow}>
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true" style={{ flexShrink: 0, opacity: 0.65 }}>
                 <circle cx="7" cy="7" r="5" stroke="currentColor" strokeWidth="1.5" />
                 <path d="M11 11L14.2 14.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
               <input
                 type="text"
-                className={styles.tbFilterSearchInput}
+                className={styles.tcFilterSearchInput}
                 aria-label={t('tasksFilterMemberPlaceholder')}
                 placeholder={t('tasksFilterMemberPlaceholder')}
                 value={memberQuery}
@@ -342,7 +342,7 @@ export function ProjectTaskFilters({
                 autoFocus
               />
             </div>
-            <div className={styles.tbFilterOptionList} role="listbox">
+            <div className={styles.tcFilterOptionList} role="listbox">
               {filteredActorOptions.length === 0 ? (
                 <div className={styles.muted} style={{ padding: '8px 10px', textAlign: 'center' }}>
                   {t('tasksFilterNoMemberMatch')}
@@ -356,7 +356,7 @@ export function ProjectTaskFilters({
                       type="button"
                       role="option"
                       aria-selected={selected}
-                      className={`${styles.tbFilterOption} ${selected ? styles.tbFilterOptionActive : ''}`}
+                      className={`${styles.tcFilterOption} ${selected ? styles.tcFilterOptionActive : ''}`}
                       onClick={() => {
                         if (criteriaView === 'owner') {
                           onChange({ ...filter, ownerId: opt.value })
@@ -367,9 +367,9 @@ export function ProjectTaskFilters({
                         setCriteriaView('root')
                       }}
                     >
-                      <span className={styles.tbFilterOptionMain}>
-                        <span className={styles.tbFilterOptionPrimary}>{opt.primary}</span>
-                        {opt.secondary && <span className={styles.tbFilterOptionSub}>{opt.secondary}</span>}
+                      <span className={styles.tcFilterOptionMain}>
+                        <span className={styles.tcFilterOptionPrimary}>{opt.primary}</span>
+                        {opt.secondary && <span className={styles.tcFilterOptionSub}>{opt.secondary}</span>}
                       </span>
                       {selected && <span aria-hidden="true" style={{ fontSize: 12 }}>✓</span>}
                     </button>
@@ -382,30 +382,30 @@ export function ProjectTaskFilters({
 
         {openPopover === 'date' && (
           <>
-            <div className={styles.tbFilterBackBar}>
+            <div className={styles.tcFilterBackBar}>
               <strong style={{ fontSize: 12.5 }}>{t('tasksDateRangeHeading')}</strong>
               {hasDateFilter && (
                 <button
                   type="button"
-                  className={styles.tbFilterBackBtn}
+                  className={styles.tcFilterBackBtn}
                   onClick={() => onChange({ ...filter, startDate: '', endDate: '' })}
                 >
                   {t('tasksDateClear')}
                 </button>
               )}
             </div>
-            <div className={styles.tbDatePresetRow}>
+            <div className={styles.tcDatePresetRow}>
               <button
                 type="button"
-                className={`${styles.tbDatePresetBtn} ${!hasDateFilter ? styles.tbDatePresetBtnActive : ''}`}
+                className={`${styles.tcDatePresetBtn} ${!hasDateFilter ? styles.tcDatePresetBtnActive : ''}`}
                 onClick={() => applyDatePreset('all')}
               >
                 {t('tasksDatePresetAll')}
               </button>
               <button
                 type="button"
-                className={`${styles.tbDatePresetBtn} ${
-                  filter.startDate === todayKey && filter.endDate === todayKey ? styles.tbDatePresetBtnActive : ''
+                className={`${styles.tcDatePresetBtn} ${
+                  filter.startDate === todayKey && filter.endDate === todayKey ? styles.tcDatePresetBtnActive : ''
                 }`}
                 onClick={() => applyDatePreset('today')}
               >
@@ -413,8 +413,8 @@ export function ProjectTaskFilters({
               </button>
               <button
                 type="button"
-                className={`${styles.tbDatePresetBtn} ${
-                  filter.startDate === sevenDaysAgoKey && filter.endDate === todayKey ? styles.tbDatePresetBtnActive : ''
+                className={`${styles.tcDatePresetBtn} ${
+                  filter.startDate === sevenDaysAgoKey && filter.endDate === todayKey ? styles.tcDatePresetBtnActive : ''
                 }`}
                 onClick={() => applyDatePreset('7d')}
               >
@@ -422,33 +422,33 @@ export function ProjectTaskFilters({
               </button>
               <button
                 type="button"
-                className={`${styles.tbDatePresetBtn} ${
-                  filter.startDate === thirtyDaysAgoKey && filter.endDate === todayKey ? styles.tbDatePresetBtnActive : ''
+                className={`${styles.tcDatePresetBtn} ${
+                  filter.startDate === thirtyDaysAgoKey && filter.endDate === todayKey ? styles.tcDatePresetBtnActive : ''
                 }`}
                 onClick={() => applyDatePreset('30d')}
               >
                 {t('tasksDatePreset30d')}
               </button>
             </div>
-            <div className={styles.tbDateRangeFields}>
-              <label className={styles.tbDateRangeField}>
+            <div className={styles.tcDateRangeFields}>
+              <label className={styles.tcDateRangeField}>
                 <span className={styles.muted} style={{ fontSize: 11.5 }}>{t('tasksDateStartLabel')}</span>
                 <input
                   type="date"
                   aria-label={`${teamName} ${t('tasksDateStartLabel')}`}
-                  className={styles.tbTaskInput}
+                  className={styles.tcTaskInput}
                   style={{ padding: '5px 8px', fontSize: 12 }}
                   value={filter.startDate}
                   max={filter.endDate || undefined}
                   onChange={e => onChange({ ...filter, startDate: e.target.value })}
                 />
               </label>
-              <label className={styles.tbDateRangeField}>
+              <label className={styles.tcDateRangeField}>
                 <span className={styles.muted} style={{ fontSize: 11.5 }}>{t('tasksDateEndLabel')}</span>
                 <input
                   type="date"
                   aria-label={`${teamName} ${t('tasksDateEndLabel')}`}
-                  className={styles.tbTaskInput}
+                  className={styles.tcTaskInput}
                   style={{ padding: '5px 8px', fontSize: 12 }}
                   value={filter.endDate}
                   min={filter.startDate || undefined}
@@ -456,7 +456,7 @@ export function ProjectTaskFilters({
                 />
               </label>
             </div>
-            <div className={styles.tbFilterFooter}>
+            <div className={styles.tcFilterFooter}>
               <button
                 type="button"
                 className={`${styles.btn} ${styles.btnPrimary}`}
@@ -475,13 +475,13 @@ export function ProjectTaskFilters({
     <div
       className={styles.row}
       style={{ gap: 6 }}
-      data-tb-project-filters={teamId}
+      data-tc-project-filters={teamId}
       onClick={e => e.stopPropagation()}
     >
       <button
         ref={criteriaBtnRef}
         type="button"
-        className={`${styles.tbFilterBtn} ${activeCriteriaCount > 0 ? styles.tbFilterBtnActive : ''}`}
+        className={`${styles.tcFilterBtn} ${activeCriteriaCount > 0 ? styles.tcFilterBtnActive : ''}`}
         aria-expanded={openPopover === 'criteria'}
         aria-haspopup="dialog"
         onClick={toggleCriteria}
@@ -498,7 +498,7 @@ export function ProjectTaskFilters({
       <button
         ref={dateBtnRef}
         type="button"
-        className={`${styles.tbFilterBtn} ${hasDateFilter ? styles.tbFilterBtnActive : ''}`}
+        className={`${styles.tcFilterBtn} ${hasDateFilter ? styles.tcFilterBtnActive : ''}`}
         aria-expanded={openPopover === 'date'}
         aria-haspopup="dialog"
         onClick={toggleDate}

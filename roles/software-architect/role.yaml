@@ -1,4 +1,4 @@
-apiVersion: team-buddy/v1
+apiVersion: team-craft/v1
 kind: Role
 id: software-architect
 name: 软件架构师
@@ -40,7 +40,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: shared
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 50

@@ -1,8 +1,8 @@
 /**
- * Federated Project-Autonomous SQLite Storage Router (`TeamBuddyStoreRouter`).
+ * Federated Project-Autonomous SQLite Storage Router (`TeamCraftStoreRouter`).
  *
  * - Each project owns its self-contained SQLite ledger & projections at:
- *     `<workspacePath>/.team-buddy/team-buddy.sqlite`
+ *     `<workspacePath>/.team-craft/team-craft.sqlite`
  * - The host maintains only a lightweight local registry at:
  *     `<dataDir>/registry.sqlite`
  *   storing `machine_id`, mounted project index, and legacy migration marker.
@@ -11,7 +11,7 @@
  *     * Duplicating an active project folder on the same machine (Clone Collision) automatically
  *       re-keys every primary/foreign key atomically so two mounted projects never collide.
  * - Keeps WAL compacted via debounced idle checkpoints + explicit unmount/shutdown checkpoints
- *   so `<workspacePath>/.team-buddy/team-buddy.sqlite` stays single-file copy-safe.
+ *   so `<workspacePath>/.team-craft/team-craft.sqlite` stays single-file copy-safe.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -23,7 +23,7 @@ import {
   DEFAULT_TEAM_SETTINGS,
   memberDirName,
   teamDirName,
-  TeamBuddyError,
+  TeamCraftError,
   type Approval,
   type Delivery,
   type LedgerOpRecord,
@@ -38,10 +38,10 @@ import {
   type TeamSummaryEntry,
   type TeamSummaryKind,
   type Thread,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { TeamBuddyStore, type CommitOpInput, type CommitReceipt } from './storage.js'
+} from '@magic-agents/dsh-team-craft/shared'
+import { TeamCraftStore, type CommitOpInput, type CommitReceipt } from './storage.js'
 
-export const PROJECT_DB_REL_PATH = '.team-buddy/team-buddy.sqlite'
+export const PROJECT_DB_REL_PATH = '.team-craft/team-craft.sqlite'
 
 export interface MountOrInitProjectResult {
   readonly team: Team
@@ -87,11 +87,11 @@ export function normalizeWorkspacePath(workspacePath: string): string {
 }
 
 export function projectDbPathForWorkspace(workspacePath: string): string {
-  return join(resolve(workspacePath), '.team-buddy', 'team-buddy.sqlite')
+  return join(resolve(workspacePath), '.team-craft', 'team-craft.sqlite')
 }
 
 export function projectMembersMemoryRoot(workspacePath: string): string {
-  return join(resolve(workspacePath), '.team-buddy', 'members')
+  return join(resolve(workspacePath), '.team-craft', 'members')
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -103,11 +103,11 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
-export class TeamBuddyStoreRouter {
+export class TeamCraftStoreRouter {
   readonly dbPath: string
   private readonly registryDb: DatabaseSync
   private readonly machineId: string
-  private readonly projectStores = new Map<string, TeamBuddyStore>()
+  private readonly projectStores = new Map<string, TeamCraftStore>()
   private readonly checkpointTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly memberToTeam = new Map<string, string>()
   private readonly threadToTeam = new Map<string, string>()
@@ -203,7 +203,7 @@ export class TeamBuddyStoreRouter {
       .run(team.id, team.workspaceId, team.name, resolvedWs, normPath, removed ? 1 : 0, team.createdAt, now)
   }
 
-  private indexStore(teamId: string, store: TeamBuddyStore): void {
+  private indexStore(teamId: string, store: TeamCraftStore): void {
     const ids = store.listIndexedIds()
     for (const id of ids.memberIds) this.memberToTeam.set(id, teamId)
     for (const id of ids.threadIds) this.threadToTeam.set(id, teamId)
@@ -218,7 +218,7 @@ export class TeamBuddyStoreRouter {
     for (const [k, v] of this.runToTeam) if (v === teamId) this.runToTeam.delete(k)
   }
 
-  private mountStoreInstance(team: Team, store: TeamBuddyStore): void {
+  private mountStoreInstance(team: Team, store: TeamCraftStore): void {
     const prev = this.projectStores.get(team.id)
     if (prev && prev !== store) {
       prev.checkpointWal()
@@ -231,9 +231,9 @@ export class TeamBuddyStoreRouter {
   }
 
   /**
-   * One-time lossless migration from legacy global `<dataDir>/team-buddy.sqlite`
-   * into per-project `<workspacePath>/.team-buddy/team-buddy.sqlite` files.
-   * Preserves the legacy database as `team-buddy.sqlite.v1.bak` for full rollback safety.
+   * One-time lossless migration from legacy global `<dataDir>/team-craft.sqlite`
+   * into per-project `<workspacePath>/.team-craft/team-craft.sqlite` files.
+   * Preserves the legacy database as `team-craft.sqlite.v1.bak` for full rollback safety.
    */
   async migrateLegacyGlobalDbIfNeeded(opts: {
     readonly legacyDbPath: string
@@ -248,7 +248,7 @@ export class TeamBuddyStoreRouter {
     }
 
     const migratedTeams: string[] = []
-    const legacy = new TeamBuddyStore(opts.legacyDbPath)
+    const legacy = new TeamCraftStore(opts.legacyDbPath)
     try {
       const allTeams = legacy.listAllTeamsIncludingRemoved()
       for (const { team, removed } of allTeams) {
@@ -263,7 +263,7 @@ export class TeamBuddyStoreRouter {
         if (!existsSync(projectDbPath)) {
           const bundle = legacy.exportTeamBundle(team.id)
           if (bundle) {
-            const projStore = new TeamBuddyStore(projectDbPath)
+            const projStore = new TeamCraftStore(projectDbPath)
             try {
               projStore.importTeamBundle(bundle)
               projStore.setMeta('project_uid', team.id)
@@ -277,7 +277,7 @@ export class TeamBuddyStoreRouter {
           }
         }
 
-        // Copy legacy member private memory (`memory.md`, `notes/`) into `<workspace>/.team-buddy/members/`.
+        // Copy legacy member private memory (`memory.md`, `notes/`) into `<workspace>/.team-craft/members/`.
         const legacyMembersDir = join(opts.legacyTeamsDir, teamDirName(team.id), 'members')
         if (await pathExists(legacyMembersDir)) {
           const targetMembersDir = projectMembersMemoryRoot(resolvedWs)
@@ -345,7 +345,7 @@ export class TeamBuddyStoreRouter {
         continue
       }
       try {
-        const store = new TeamBuddyStore(projectDbPath)
+        const store = new TeamCraftStore(projectDbPath)
         const team = store.getTeam(row.team_id) ?? store.listTeams()[0]
         if (!team) {
           store.close()
@@ -365,7 +365,7 @@ export class TeamBuddyStoreRouter {
 
   /**
    * Mount an existing project-autonomous SQLite store (restoring, relocating, or re-keying on clone)
-   * or initialize a brand-new per-project SQLite database under `<workspacePath>/.team-buddy/`.
+   * or initialize a brand-new per-project SQLite database under `<workspacePath>/.team-craft/`.
    */
   async mountOrInitProject(params: {
     readonly workspaceId: string
@@ -396,7 +396,7 @@ export class TeamBuddyStoreRouter {
     const hasExistingDb = existsSync(projectDbPath)
 
     if (hasExistingDb) {
-      const store = new TeamBuddyStore(projectDbPath)
+      const store = new TeamCraftStore(projectDbPath)
       const existingRec = store.listAllTeamsIncludingRemoved()[0]
 
       if (existingRec) {
@@ -500,12 +500,12 @@ export class TeamBuddyStoreRouter {
       return this.initializeFreshInStore(store, resolvedWs, params)
     }
 
-    const store = new TeamBuddyStore(projectDbPath)
+    const store = new TeamCraftStore(projectDbPath)
     return this.initializeFreshInStore(store, resolvedWs, params)
   }
 
   private initializeFreshInStore(
-    store: TeamBuddyStore,
+    store: TeamCraftStore,
     resolvedWs: string,
     params: { readonly workspaceId: string; readonly name: string; readonly requestId?: string },
   ): MountOrInitProjectResult {
@@ -579,15 +579,15 @@ export class TeamBuddyStoreRouter {
     this.changeVersion += 1
   }
 
-  private requireStoreForTeam(teamId: string): TeamBuddyStore {
+  private requireStoreForTeam(teamId: string): TeamCraftStore {
     const store = this.projectStores.get(teamId)
     if (!store) {
-      throw new TeamBuddyError('team/not-found', `Project store for team "${teamId}" is not mounted`)
+      throw new TeamCraftError('team/not-found', `Project store for team "${teamId}" is not mounted`)
     }
     return store
   }
 
-  private resolveStoreByMemberId(memberId: string): TeamBuddyStore | undefined {
+  private resolveStoreByMemberId(memberId: string): TeamCraftStore | undefined {
     const teamId = this.memberToTeam.get(memberId)
     if (teamId) {
       const store = this.projectStores.get(teamId)
@@ -602,7 +602,7 @@ export class TeamBuddyStoreRouter {
     return undefined
   }
 
-  private resolveStoreByThreadId(threadId: string): TeamBuddyStore | undefined {
+  private resolveStoreByThreadId(threadId: string): TeamCraftStore | undefined {
     const teamId = this.threadToTeam.get(threadId)
     if (teamId) {
       const store = this.projectStores.get(teamId)
@@ -617,7 +617,7 @@ export class TeamBuddyStoreRouter {
     return undefined
   }
 
-  private resolveStoreByTaskId(taskId: string): TeamBuddyStore | undefined {
+  private resolveStoreByTaskId(taskId: string): TeamCraftStore | undefined {
     const teamId = this.taskToTeam.get(taskId)
     if (teamId) {
       const store = this.projectStores.get(teamId)
@@ -632,7 +632,7 @@ export class TeamBuddyStoreRouter {
     return undefined
   }
 
-  private resolveStoreByRunId(runId: string): TeamBuddyStore | undefined {
+  private resolveStoreByRunId(runId: string): TeamCraftStore | undefined {
     const teamId = this.runToTeam.get(runId)
     if (teamId) {
       const store = this.projectStores.get(teamId)
@@ -647,7 +647,7 @@ export class TeamBuddyStoreRouter {
     return undefined
   }
 
-  // ---- TeamBuddyStore-compatible federated API ----
+  // ---- TeamCraftStore-compatible federated API ----
 
   commitOp(input: CommitOpInput): CommitReceipt {
     const store = this.requireStoreForTeam(input.teamId)

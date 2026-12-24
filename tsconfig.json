@@ -19,19 +19,19 @@
     "sourceMap": true,
     "baseUrl": ".",
     "paths": {
-      "@dsh-team-buddy/dsh-team-buddy/shared": ["./packages/shared/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/host": ["./packages/host/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/remote": ["./packages/host/src/remote.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/typert": ["./packages/host/src/typert.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/bridge": ["./packages/bridge/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/tools": ["./packages/tools/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/client": ["./packages/client/src/client/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/contract": ["./packages/adapters/contract/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/dsh": ["./packages/adapters/dsh/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/codex": ["./packages/adapters/codex/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/antigravity": ["./packages/adapters/antigravity/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/claude": ["./packages/adapters/claude/src/index.ts"],
-      "@dsh-team-buddy/dsh-team-buddy/adapters/qoder": ["./packages/adapters/qoder/src/index.ts"]
+      "@magic-agents/dsh-team-craft/shared": ["./packages/shared/src/index.ts"],
+      "@magic-agents/dsh-team-craft/host": ["./packages/host/src/index.ts"],
+      "@magic-agents/dsh-team-craft/remote": ["./packages/host/src/remote.ts"],
+      "@magic-agents/dsh-team-craft/typert": ["./packages/host/src/typert.ts"],
+      "@magic-agents/dsh-team-craft/bridge": ["./packages/bridge/src/index.ts"],
+      "@magic-agents/dsh-team-craft/tools": ["./packages/tools/src/index.ts"],
+      "@magic-agents/dsh-team-craft/client": ["./packages/client/src/client/index.ts"],
+      "@magic-agents/dsh-team-craft/adapters/contract": ["./packages/adapters/contract/src/index.ts"],
+      "@magic-agents/dsh-team-craft/adapters/dsh": ["./packages/adapters/dsh/src/index.ts"],
+      "@magic-agents/dsh-team-craft/adapters/codex": ["./packages/adapters/codex/src/index.ts"],
+      "@magic-agents/dsh-team-craft/adapters/antigravity": ["./packages/adapters/antigravity/src/index.ts"],
+      "@magic-agents/dsh-team-craft/adapters/claude": ["./packages/adapters/claude/src/index.ts"],
+      "@magic-agents/dsh-team-craft/adapters/qoder": ["./packages/adapters/qoder/src/index.ts"]
     }
   },
   "include": [

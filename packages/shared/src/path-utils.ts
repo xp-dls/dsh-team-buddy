@@ -28,7 +28,7 @@ export function sanitizePathSegment(raw: string): string {
     throw new Error(`Invalid path segment after sanitization: "${raw}"`)
   }
   if (WINDOWS_RESERVED_NAMES.has(replaced.toLowerCase())) {
-    return `tb-${replaced}`
+    return `tc-${replaced}`
   }
   return replaced.slice(0, 96)
 }

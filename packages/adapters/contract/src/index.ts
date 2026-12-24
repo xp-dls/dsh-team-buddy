@@ -12,7 +12,7 @@ import type {
   RuntimeRef,
   SessionOrigin,
   Team,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 
 export interface RuntimeProfile {
   readonly executable?: string
@@ -36,7 +36,7 @@ export interface MaterializeRequest {
   readonly memberRootDir: string
   readonly runtimeDir: string
   readonly stableInstructions: string
-  /** Optional explicit `tb_*` tool allow-list (defaults to core `TB_TOOL_NAMES`). */
+  /** Optional explicit `tc_*` tool allow-list (defaults to core `TC_TOOL_NAMES`). */
   readonly allowedTbTools?: readonly string[]
   readonly bridge?: BridgeConnectionSpec
   readonly resolveSecret: (key: string) => string | undefined

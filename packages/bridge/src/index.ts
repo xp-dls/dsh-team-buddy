@@ -1,2 +1,2 @@
-export { TB_TOOL_SCHEMAS, TB_TOOL_SCHEMA_MAP, type TbToolSchemaSpec } from './schemas.js'
+export { TC_TOOL_SCHEMAS, TC_TOOL_SCHEMA_MAP, type TcToolSchemaSpec } from './schemas.js'
 export { TeamBridgeMcpServer, type BridgeClientConfig } from './server.js'

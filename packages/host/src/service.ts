@@ -1,12 +1,12 @@
 /**
- * Core Team Buddy Host Engine.
+ * Core Team Craft Host Engine.
  *
  * Owns:
  * - Serialized write queue over single SQLite WAL ledger + projections
  * - Layered Global + Project RolePack management & 3-runtime materialization
  * - Worktree provisioning & `.git/info/exclude` anti-pollution lifecycle
  * - Loopback TeamBridgeServer with Session-scoped Bearer tokens
- * - Shared `tb_*` tool handler for both DSH native tools and external MCP bridge
+ * - Shared `tc_*` tool handler for both DSH native tools and external MCP bridge
  * - Per-member serial / cross-member parallel delivery scheduler, budgets, circuit breaker
  * - Approvals routing and change invalidation stream
  */
@@ -27,9 +27,9 @@ import {
   okResult,
   RESERVED_MCP_TEAM_NAME,
   sanitizePathSegment,
-  TB_ALL_TOOL_NAMES,
-  TB_TOOL_NAMES,
-  TeamBuddyError,
+  TC_ALL_TOOL_NAMES,
+  TC_TOOL_NAMES,
+  TeamCraftError,
   teamDirName,
   type AcceptanceChecklistItem,
   type Approval,
@@ -71,12 +71,12 @@ import {
   type WorkflowTemplateRecord,
   type WorkMode,
   type WorkspaceMode,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import type {
   BridgeConnectionSpec,
   RuntimeAdapter,
   RuntimeSession,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 import { TeamBridgeServer } from './bridge-server.js'
 import { SharedDirConflictTracker, SharedFileLeaseManager } from './file-lease.js'
 import {
@@ -102,7 +102,7 @@ import {
   writeProjectSpecContent,
   type ProjectSpecScanResult,
 } from './project-spec.js'
-import { projectMembersMemoryRoot, TeamBuddyStoreRouter } from './store-router.js'
+import { projectMembersMemoryRoot, TeamCraftStoreRouter } from './store-router.js'
 import {
   deleteCustomWorkflowTemplate,
   formatWorkflowPromptSection,
@@ -116,7 +116,7 @@ import {
 } from './workflow-templates.js'
 import { WorktreeManager } from './worktree-manager.js'
 
-export interface TeamBuddyEngineOptions {
+export interface TeamCraftEngineOptions {
   readonly dataDir: string
   readonly bundledRolesDir?: string
   readonly bridgeScriptPath: string
@@ -125,8 +125,8 @@ export interface TeamBuddyEngineOptions {
   readonly resolveSecret?: (key: string) => string | undefined
   readonly autoStartBridge?: boolean
   /**
-   * Safety cap (ms) for deferring plain agent messages (`tb_post`/`tb_reply`/`tb_dm`) while the
-   * sender's run is still active, waiting for a companion `tb_task_create`/`tb_handoff` or run end.
+   * Safety cap (ms) for deferring plain agent messages (`tc_post`/`tc_reply`/`tc_dm`) while the
+   * sender's run is still active, waiting for a companion `tc_task_create`/`tc_handoff` or run end.
    * Defaults to 45_000 ms. Set to 0 to disable deferring.
    */
   readonly agentMessageDeferMs?: number
@@ -154,7 +154,7 @@ const DEFAULT_MEMBER_MEMORY_TEMPLATE =
   '# Member Memory\n\nKeep this index concise (<= 8 KiB). Put detailed notes in `notes/`.\n'
 const MEMBER_MEMORY_INDEX_MAX_BYTES = 8 * 1024
 const MEMBER_MEMORY_NOTE_MAX_BYTES = 64 * 1024
-const TEAM_SUMMARY_REL_PATH = '.team-buddy/SUMMARY.md'
+const TEAM_SUMMARY_REL_PATH = '.team-craft/SUMMARY.md'
 const VERIFY_CMD_TIMEOUT_MS = 120_000
 const VERIFY_OUTPUT_TAIL_MAX_CHARS = 2000
 const ACTIVE_BLACKBOARD_KINDS: readonly TeamSummaryKind[] = Object.freeze([
@@ -257,8 +257,8 @@ export function extractMentions(body: string): string[] {
   return [...found]
 }
 
-export class TeamBuddyEngine {
-  readonly store: TeamBuddyStoreRouter
+export class TeamCraftEngine {
+  readonly store: TeamCraftStoreRouter
   readonly rolePacks: RolePackStore
   readonly worktrees: WorktreeManager
   readonly bridgeServer: TeamBridgeServer
@@ -300,7 +300,7 @@ export class TeamBuddyEngine {
   private scheduleTail: Promise<void> = Promise.resolve()
   private disposed = false
 
-  constructor(options: TeamBuddyEngineOptions) {
+  constructor(options: TeamCraftEngineOptions) {
     this.dataDir = resolve(options.dataDir)
     this.bridgeScriptPath = resolve(options.bridgeScriptPath)
     this.dshVersion = options.dshVersion ?? '0.2.2-rc.5'
@@ -310,7 +310,7 @@ export class TeamBuddyEngine {
       Object.entries(options.adapters).filter(([, v]) => v !== undefined) as Array<[RuntimeKind, RuntimeAdapter]>,
     )
 
-    this.store = new TeamBuddyStoreRouter(join(this.dataDir, 'registry.sqlite'))
+    this.store = new TeamCraftStoreRouter(join(this.dataDir, 'registry.sqlite'))
     this.rolePacks = new RolePackStore(join(this.dataDir, 'roles'), options.bundledRolesDir)
     this.worktrees = new WorktreeManager(join(this.dataDir, 'worktrees'))
     this.bridgeServer = new TeamBridgeServer({
@@ -324,7 +324,7 @@ export class TeamBuddyEngine {
     await this.loadPersistedRuntimeModelsCache()
     await this.rolePacks.ensureSeeded()
     await this.store.migrateLegacyGlobalDbIfNeeded({
-      legacyDbPath: join(this.dataDir, 'team-buddy.sqlite'),
+      legacyDbPath: join(this.dataDir, 'team-craft.sqlite'),
       legacyTeamsDir: join(this.dataDir, 'teams'),
     })
     this.store.mountAllActiveProjects()
@@ -525,7 +525,7 @@ export class TeamBuddyEngine {
   private async ensureProjectExclude(workspacePath: string): Promise<void> {
     try {
       if (await this.worktrees.isGitRepoRoot(workspacePath)) {
-        await this.worktrees.syncManagedExclude(workspacePath, 'project-metadata', ['.team-buddy/'])
+        await this.worktrees.syncManagedExclude(workspacePath, 'project-metadata', ['.team-craft/'])
       }
     } catch {
       // Non-fatal on non-Git or read-only directories
@@ -654,7 +654,7 @@ export class TeamBuddyEngine {
       actor: HUMAN_ACTOR_ID,
       actorHandle: HUMAN_ACTOR_ID,
       title: 'Project Specification Updated',
-      summary: 'Updated .team-buddy/PROJECT.md project-wide specification; review latest rules before modifying files.',
+      summary: 'Updated .team-craft/PROJECT.md project-wide specification; review latest rules before modifying files.',
       artifacts: [PROJECT_SPEC_REL_PATH],
     })
     return { content }
@@ -668,7 +668,7 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(teamId)
     const task = this.store.getTask(taskId)
     if (!task || task.teamId !== team.id) {
-      throw new TeamBuddyError('task/not-found', `Task "${taskId}" not found`)
+      throw new TeamCraftError('task/not-found', `Task "${taskId}" not found`)
     }
     const targetRef =
       task.verificationEvidence?.commitSha ??
@@ -798,7 +798,7 @@ export class TeamBuddyEngine {
         maxDebateRounds: resolvedMaxDebateRounds,
       })
 
-      // Automatically scan workspace directories/files and initialize `.team-buddy/PROJECT.md`
+      // Automatically scan workspace directories/files and initialize `.team-craft/PROJECT.md`
       // unless the workspace already has an existing project specification on disk.
       const existingSpec = await readProjectSpecContent(initResult.team.workspacePath)
       if (!existingSpec.trim()) {
@@ -862,8 +862,8 @@ export class TeamBuddyEngine {
   }
 
   /**
-   * Unlink a project working directory from Team Buddy metadata without deleting any
-   * workspace files, local `.team-buddy/team-buddy.sqlite`, members, roles, tasks, or history.
+   * Unlink a project working directory from Team Craft metadata without deleting any
+   * workspace files, local `.team-craft/team-craft.sqlite`, members, roles, tasks, or history.
    */
   async removeTeam(params: { teamId: string; requestId?: string }): Promise<void> {
     const team = this.requireTeam(params.teamId)
@@ -1002,7 +1002,7 @@ export class TeamBuddyEngine {
       const associated = this.listAssociatedMembersForRole(teamId, pack.id, scope, false)
       if (associated.length > 0) {
         const handles = associated.map(m => `@${m.handle}`).join(', ')
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'role/in-use',
           `RolePack "${pack.id}" cannot be archived while referenced by active member(s): ${handles}`,
         )
@@ -1032,7 +1032,7 @@ export class TeamBuddyEngine {
     const associated = this.listAssociatedMembersForRole(teamId, pack.id, scope, true)
     if (associated.length > 0) {
       const handles = associated.map(m => `@${m.handle}`).join(', ')
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'role/in-use',
         `RolePack "${pack.id}" cannot be deleted while referenced by active member(s): ${handles}`,
       )
@@ -1073,20 +1073,20 @@ export class TeamBuddyEngine {
   }): Promise<Member> {
     const trimmedHandle = params.handle.trim().replace(/^@/, '')
     if (!trimmedHandle) {
-      throw new TeamBuddyError('member/invalid-handle', 'Member handle must not be empty')
+      throw new TeamCraftError('member/invalid-handle', 'Member handle must not be empty')
     }
     if (isHumanHandle(trimmedHandle)) {
-      throw new TeamBuddyError('member/reserved-handle', `Handle "@${trimmedHandle}" is reserved for the human user`)
+      throw new TeamCraftError('member/reserved-handle', `Handle "@${trimmedHandle}" is reserved for the human user`)
     }
 
     const memberScope: MemberScope = params.memberScope ?? 'project'
     if (memberScope === 'global') {
       if (this.store.hasMemberHandleAnywhere(trimmedHandle)) {
-        throw new TeamBuddyError('member/duplicate-handle', `Member handle "@${trimmedHandle}" already exists`)
+        throw new TeamCraftError('member/duplicate-handle', `Member handle "@${trimmedHandle}" already exists`)
       }
       const allTeams = this.store.listTeams()
       if (allTeams.length === 0) {
-        throw new TeamBuddyError('team/not-found', `Team "${params.teamId}" not found`)
+        throw new TeamCraftError('team/not-found', `Team "${params.teamId}" not found`)
       }
       let primaryMember: Member | undefined
       for (const t of allTeams) {
@@ -1111,7 +1111,7 @@ export class TeamBuddyEngine {
     }
 
     if (this.store.hasMemberHandle(params.teamId, trimmedHandle)) {
-      throw new TeamBuddyError('member/duplicate-handle', `Member handle "@${trimmedHandle}" already exists in this project`)
+      throw new TeamCraftError('member/duplicate-handle', `Member handle "@${trimmedHandle}" already exists in this project`)
     }
 
     return this.provisionMemberInTeam({
@@ -1140,15 +1140,15 @@ export class TeamBuddyEngine {
       ? await this.rolePacks.loadRolePack(params.roleId, params.roleScope, team.workspacePath, team.id)
       : roles.find(r => r.id === params.roleId)
     if (!role) {
-      throw new TeamBuddyError('role/not-found', `RolePack "${params.roleId}" was not found`)
+      throw new TeamCraftError('role/not-found', `RolePack "${params.roleId}" was not found`)
     }
     if (this.store.isRoleArchived(team.id, role.id, role.scope)) {
-      throw new TeamBuddyError('role/archived', `RolePack "${role.id}" (${role.scope}) is archived and cannot be selected`)
+      throw new TeamCraftError('role/archived', `RolePack "${role.id}" (${role.scope}) is archived and cannot be selected`)
     }
 
     const runtime = params.runtime ?? role.config.runtime.default
     if (!role.config.runtime.allowed.includes(runtime)) {
-      throw new TeamBuddyError('member/runtime-disallowed', `Role "${role.id}" does not allow runtime "${runtime}"`)
+      throw new TeamCraftError('member/runtime-disallowed', `Role "${role.id}" does not allow runtime "${runtime}"`)
     }
 
     const memberId = `member-${randomUUID()}`
@@ -1277,7 +1277,7 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const member = this.requireMember(params.memberId)
     if (member.teamId !== team.id) {
-      throw new TeamBuddyError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
+      throw new TeamCraftError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
     }
     const pending = this.store.listPendingDeliveries(team.id).filter(d => d.memberId === member.id)
     if (pending.length === 0) {
@@ -1318,11 +1318,11 @@ export class TeamBuddyEngine {
   }): Promise<Member> {
     const member = this.requireMember(params.memberId)
     if (member.teamId !== params.teamId) {
-      throw new TeamBuddyError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
+      throw new TeamCraftError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
     }
     const trimmed = params.displayName.trim()
     if (!trimmed) {
-      throw new TeamBuddyError('member/invalid-display-name', 'Display name must not be empty')
+      throw new TeamCraftError('member/invalid-display-name', 'Display name must not be empty')
     }
     await this.enqueueWrite(() => {
       this.store.commitOp({
@@ -1350,10 +1350,10 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const member = this.requireMember(params.memberId)
     if (member.teamId !== team.id) {
-      throw new TeamBuddyError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
+      throw new TeamCraftError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
     }
     if (member.state !== 'paused') {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'member/must-be-paused',
         `Member "@${member.handle}" must be paused before editing (current state: ${member.state})`,
       )
@@ -1362,7 +1362,7 @@ export class TeamBuddyEngine {
     const role = await this.resolveRoleForMember(team, member)
     const nextRuntime = params.runtime ?? member.runtime
     if (params.runtime && !role.config.runtime.allowed.includes(params.runtime)) {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'member/runtime-disallowed',
         `Runtime "${params.runtime}" is not allowed for role "${role.id}" (allowed: ${role.config.runtime.allowed.join(', ')})`,
       )
@@ -1430,7 +1430,7 @@ export class TeamBuddyEngine {
   }): Promise<void> {
     const member = this.requireMember(params.memberId)
     if (member.teamId !== params.teamId) {
-      throw new TeamBuddyError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
+      throw new TeamCraftError('member/not-found', `Member "${params.memberId}" does not belong to team "${params.teamId}"`)
     }
     if (member.activeRunId) {
       try {
@@ -1477,7 +1477,7 @@ export class TeamBuddyEngine {
     const member = this.requireMember(memberId)
     const role = await this.resolveRoleForMember(team, member)
     if (this.store.isRoleArchived(teamId, role.id, role.scope)) {
-      throw new TeamBuddyError('role/archived', `RolePack "${role.id}" (${role.scope}) is archived; restore the role before rebuilding this member`)
+      throw new TeamCraftError('role/archived', `RolePack "${role.id}" (${role.scope}) is archived; restore the role before rebuilding this member`)
     }
     const oldSessionId = member.binding?.sessionId
     await this.disposeMemberSession(memberId)
@@ -1549,7 +1549,7 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const title = params.title.trim()
     if (!title) {
-      throw new TeamBuddyError('thread/invalid-title', 'Conversation title must not be empty')
+      throw new TeamCraftError('thread/invalid-title', 'Conversation title must not be empty')
     }
     const kind: ThreadKind = params.kind && params.kind !== 'main' ? params.kind : 'discussion'
     const threadId = `thread-${randomUUID()}`
@@ -1575,10 +1575,10 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const thread = this.store.getThread(params.threadId)
     if (!thread || thread.teamId !== team.id) {
-      throw new TeamBuddyError('thread/not-found', `Thread "${params.threadId}" not found`)
+      throw new TeamCraftError('thread/not-found', `Thread "${params.threadId}" not found`)
     }
     if (thread.kind === 'main') {
-      throw new TeamBuddyError('thread/cannot-delete-main', 'The project main conversation cannot be deleted')
+      throw new TeamCraftError('thread/cannot-delete-main', 'The project main conversation cannot be deleted')
     }
     await this.enqueueWrite(() => {
       this.store.commitOp({
@@ -1604,7 +1604,7 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const existing = this.store.getTask(params.taskId)
     if (!existing || existing.teamId !== team.id) {
-      throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+      throw new TeamCraftError('task/not-found', `Task "${params.taskId}" not found`)
     }
     const isPausing = params.status === 'paused' && existing.status !== 'paused'
     const isResuming = existing.status === 'paused' && params.status === 'in_progress'
@@ -1737,10 +1737,10 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const existing = this.store.getTask(params.taskId)
     if (!existing || existing.teamId !== team.id) {
-      throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+      throw new TeamCraftError('task/not-found', `Task "${params.taskId}" not found`)
     }
     if (existing.status !== 'paused') {
-      throw new TeamBuddyError('task/must-be-paused', 'Only paused tasks can be removed; pause the task first')
+      throw new TeamCraftError('task/must-be-paused', 'Only paused tasks can be removed; pause the task first')
     }
     const relatedPending = this.store.listPendingDeliveries(team.id).filter(d => d.taskId === params.taskId)
     for (const del of relatedPending) {
@@ -1785,7 +1785,7 @@ export class TeamBuddyEngine {
   }): Promise<Message> {
     const team = this.requireTeam(params.teamId)
     const threadId = params.threadId ?? this.store.getMainThread(team.id)?.id
-    if (!threadId) throw new TeamBuddyError('thread/not-found', 'Main stream thread not initialized')
+    if (!threadId) throw new TeamCraftError('thread/not-found', 'Main stream thread not initialized')
 
     const messageId = `msg-${randomUUID()}`
     const mentions = extractMentions(params.body)
@@ -1886,7 +1886,7 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const beforeTask = this.store.getTask(params.taskId)
     if (!beforeTask || beforeTask.teamId !== team.id) {
-      throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+      throw new TeamCraftError('task/not-found', `Task "${params.taskId}" not found`)
     }
 
     if (params.reviewerActor === HUMAN_ACTOR_ID) {
@@ -1961,7 +1961,7 @@ export class TeamBuddyEngine {
               ? 'Deliverables have been merged into the main branch. Only continue if there is an explicit follow-up; do NOT initiate another handoff or @human confirmation if all work is complete.'
               : 'Deliverables have been merged into the main branch and the task is closed.'
             : shouldWakeOwner
-              ? 'Review approved. Only continue if there is an uncompleted downstream stage or explicit follow-up; if all work is complete, do NOT initiate another `tb_handoff` or `@human` confirmation.'
+              ? 'Review approved. Only continue if there is an uncompleted downstream stage or explicit follow-up; if all work is complete, do NOT initiate another `tc_handoff` or `@human` confirmation.'
               : 'Task approved and closed.'
           : 'Please address the review feedback on your branch, `git commit` the fixes, and re-submit for review.'
         const body = [
@@ -2077,7 +2077,7 @@ export class TeamBuddyEngine {
     const team = this.requireTeam(params.teamId)
     const task = this.store.getTask(params.taskId)
     if (!task || task.teamId !== team.id) {
-      throw new TeamBuddyError('task/not-found', `Task "${params.taskId}" not found`)
+      throw new TeamCraftError('task/not-found', `Task "${params.taskId}" not found`)
     }
     if (task.mergeCommitSha) {
       return task
@@ -2085,7 +2085,7 @@ export class TeamBuddyEngine {
     const sourceCommitSha = task.sourceCommitSha ?? task.commitSha
     const sourceBranch = task.sourceBranch ?? task.branch
     if (!sourceCommitSha && !sourceBranch) {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/missing-merge-ref',
         `Task "${task.title}" has no committed branch or commit SHA to merge.`,
       )
@@ -2193,7 +2193,7 @@ export class TeamBuddyEngine {
     await this.expireStaleApprovals(params.teamId)
     const approvals = this.store.listApprovals(params.teamId)
     const target = approvals.find(a => a.id === params.approvalId)
-    if (!target) throw new TeamBuddyError('approval/not-found', `Approval "${params.approvalId}" not found`)
+    if (!target) throw new TeamCraftError('approval/not-found', `Approval "${params.approvalId}" not found`)
     if (target.state !== 'pending') {
       return target
     }
@@ -2236,7 +2236,7 @@ export class TeamBuddyEngine {
 
   async cancelRun(teamId: string, runId: string): Promise<void> {
     const run = this.store.getRun(runId)
-    if (!run || run.teamId !== teamId) throw new TeamBuddyError('run/not-found', `Run "${runId}" not found`)
+    if (!run || run.teamId !== teamId) throw new TeamCraftError('run/not-found', `Run "${runId}" not found`)
     const active = this.activeSessions.get(run.memberId)
     if (active) {
       await active.adapter.cancel(active.session)
@@ -2363,7 +2363,7 @@ export class TeamBuddyEngine {
     const now = Date.now()
     const cached = this.runtimeModelsCache.get(kind)
     if (!forceRefresh && cached) {
-      const ttl = cached.entry.error ? TeamBuddyEngine.MODEL_ERROR_CACHE_TTL_MS : TeamBuddyEngine.MODEL_CACHE_TTL_MS
+      const ttl = cached.entry.error ? TeamCraftEngine.MODEL_ERROR_CACHE_TTL_MS : TeamCraftEngine.MODEL_CACHE_TTL_MS
       if (cached.fetchedAtMs > 0 && now - cached.fetchedAtMs < ttl) {
         return cached.entry
       }
@@ -2483,7 +2483,7 @@ export class TeamBuddyEngine {
       !this.disposed &&
       !this.probeInFlight &&
       this.healthCache.size === 5 &&
-      Date.now() - this.lastHealthProbeAt >= TeamBuddyEngine.FAILED_HEALTH_RETRY_MS
+      Date.now() - this.lastHealthProbeAt >= TeamCraftEngine.FAILED_HEALTH_RETRY_MS
     ) {
       const hasUnavailable = (['dsh', 'codex', 'antigravity', 'claude', 'qoder'] as const).some(
         kind => this.healthCache.get(kind)?.available === false,
@@ -2569,7 +2569,7 @@ export class TeamBuddyEngine {
     }
   }
 
-  // ---- Shared `tb_*` Tool Handler (Native DSH + External MCP Bridge) ----
+  // ---- Shared `tc_*` Tool Handler (Native DSH + External MCP Bridge) ----
 
   private checkMemberBridgeAccess(memberId: string, toolName: string): { allowed: boolean; reason?: string } {
     const member = this.store.getMember(memberId)
@@ -2578,20 +2578,20 @@ export class TeamBuddyEngine {
       return { allowed: false, reason: `Member is ${member.state}` }
     }
     const isWrite = [
-      'tb_post',
-      'tb_reply',
-      'tb_dm',
-      'tb_task_create',
-      'tb_task_claim',
-      'tb_task_update',
-      'tb_handoff',
-      'tb_verify_run',
-      'tb_blackboard_post',
-      'tb_file_lock',
-      'tb_file_unlock',
+      'tc_post',
+      'tc_reply',
+      'tc_dm',
+      'tc_task_create',
+      'tc_task_claim',
+      'tc_task_update',
+      'tc_handoff',
+      'tc_verify_run',
+      'tc_blackboard_post',
+      'tc_file_lock',
+      'tc_file_unlock',
     ].includes(toolName)
     if (isWrite && !member.activeRunId) {
-      return { allowed: false, reason: 'Mutating tb_* tool calls require an active run' }
+      return { allowed: false, reason: 'Mutating tc_* tool calls require an active run' }
     }
     return { allowed: true }
   }
@@ -2644,10 +2644,10 @@ export class TeamBuddyEngine {
       const existsInWt = await checkIn(worktreePath)
       const existsInWs = existsInWt || (worktreePath !== workspacePath && (await checkIn(workspacePath)))
       if (!existsInWs) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'verify/missing-test-file',
           `Independent validator test file "${normalized}" was not found on disk.`,
-          'Create and commit the independent test file in your worktree before running tb_verify_run or approving.',
+          'Create and commit the independent test file in your worktree before running tc_verify_run or approving.',
         )
       }
     }
@@ -2701,7 +2701,7 @@ export class TeamBuddyEngine {
     //    - Strictly forbidden for Builders (builder -> builder debate or debateRound on builder).
     //    - Bounded by maxDebateRounds for Auditors and Validators.
     if (callerTrack === 'builder' && (targetTrack === 'builder' || params.debateRound !== undefined)) {
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'triad/builder-debate-forbidden',
         'Intra-role adversarial debate is disabled for Builder members. Builders work on distinct subtasks and escalate design questions via an Auditor review task.',
         'Hand off or submit a review task to an Auditor instead of debating directly with another Builder.',
@@ -2709,13 +2709,13 @@ export class TeamBuddyEngine {
     }
     if (params.debateRound !== undefined) {
       if (callerTrack !== 'auditor' && callerTrack !== 'validator') {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/debate-not-allowed',
           `Intra-role adversarial debate is only enabled for Auditor and Validator tracks (current track: ${callerTrack ?? 'none'}).`,
         )
       }
       if (params.debateRound > maxDebateRounds) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/debate-limit-exceeded',
           `Intra-role debate round ${params.debateRound} exceeds maxDebateRounds (${maxDebateRounds}). Converge into a single unified deliverable now.`,
           'Synthesize the final consensus artifact and submit it without further debate rounds.',
@@ -2746,20 +2746,20 @@ export class TeamBuddyEngine {
     if (isValidatorRelease) {
       if (params.settings.verificationCommands.length > 0) {
         if (!mergedEvidence.commands || mergedEvidence.commands.length === 0 || mergedEvidence.allPassed !== true) {
-          throw new TeamBuddyError(
+          throw new TeamCraftError(
             'triad/verification-required',
-            'Validator release requires passing Host objective verification evidence (`tb_verify_run`) before approving or handing off to Auditor.',
-            'Call `tb_verify_run({ requestId, taskId, validatorTestFiles? })` and ensure all configured verification commands exit with code 0.',
+            'Validator release requires passing Host objective verification evidence (`tc_verify_run`) before approving or handing off to Auditor.',
+            'Call `tc_verify_run({ requestId, taskId, validatorTestFiles? })` and ensure all configured verification commands exit with code 0.',
           )
         }
       }
       if (params.settings.requireValidatorTests) {
         const testFiles = mergedEvidence.validatorTestFiles ?? []
         if (testFiles.length === 0) {
-          throw new TeamBuddyError(
+          throw new TeamCraftError(
             'triad/validator-tests-required',
             'This Triad project requires independent Validator test files (`requireValidatorTests: true`).',
-            'Create independent verification test file(s) and pass their relative paths in `tb_verify_run(validatorTestFiles: [...])` or `validatorTestFiles`.',
+            'Create independent verification test file(s) and pass their relative paths in `tc_verify_run(validatorTestFiles: [...])` or `validatorTestFiles`.',
           )
         }
         await this.assertValidatorTestFilesExist(
@@ -2770,7 +2770,7 @@ export class TeamBuddyEngine {
       }
       const checklist = mergedEvidence.checklist ?? []
       if (checklist.length === 0) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/checklist-required',
           'Validator release requires a structured acceptance `checklist` (`[{ item, status, evidence }]`).',
           'Pass every acceptance criterion with status "pass" / "warn" / "fail" and concrete evidence.',
@@ -2778,10 +2778,10 @@ export class TeamBuddyEngine {
       }
       const failedItems = checklist.filter(c => c.status === 'fail')
       if (failedItems.length > 0) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/checklist-has-failures',
           `Cannot approve/advance while ${failedItems.length} acceptance checklist item(s) have status "fail" (${failedItems.map(i => i.item).join('; ')}).`,
-          'Use `tb_task_update(action: "request_changes")` to return the defects to the Builder.',
+          'Use `tc_task_update(action: "request_changes")` to return the defects to the Builder.',
         )
       }
     }
@@ -2797,30 +2797,30 @@ export class TeamBuddyEngine {
 
     if (isAuditorFinalRelease) {
       if (params.settings.verificationCommands.length > 0 && mergedEvidence.allPassed !== true) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/final-audit-missing-verification',
-          'Auditor cannot submit final audit to @human without passing Host verification evidence (`tb_verify_run`).',
-          'Ensure the Validator completed `tb_verify_run` with all configured commands passing before final audit.',
+          'Auditor cannot submit final audit to @human without passing Host verification evidence (`tc_verify_run`).',
+          'Ensure the Validator completed `tc_verify_run` with all configured commands passing before final audit.',
         )
       }
       if (params.settings.requireValidatorTests && (!mergedEvidence.validatorTestFiles || mergedEvidence.validatorTestFiles.length === 0)) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/final-audit-missing-validator-tests',
           'Auditor cannot submit final audit to @human without recorded independent Validator test files.',
         )
       }
       const checklist = mergedEvidence.checklist ?? []
       if (checklist.length === 0 || checklist.some(c => c.status === 'fail')) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/final-audit-checklist-invalid',
           'Auditor final audit requires a non-empty acceptance checklist with zero "fail" items.',
         )
       }
       if (!mergedEvidence.auditSummary || mergedEvidence.auditSummary.trim().length === 0) {
-        throw new TeamBuddyError(
+        throw new TeamCraftError(
           'triad/audit-summary-required',
           'Auditor final audit submission to @human requires a concise `auditSummary` (and optional `risks`) so the human reviewer can decide quickly.',
-          'Pass `auditSummary` (e.g. key changes, verification coverage, and residual risks) in `tb_handoff` or `tb_task_update`.',
+          'Pass `auditSummary` (e.g. key changes, verification coverage, and residual risks) in `tc_handoff` or `tc_task_update`.',
         )
       }
     }
@@ -2852,7 +2852,7 @@ export class TeamBuddyEngine {
     if (member.worktree.mode === 'worktree' && commitState.isGitRepo && !commitState.clean) {
       const sample = commitState.dirtyFiles.slice(0, 6).join(', ')
       const extra = commitState.dirtyFiles.length > 6 ? ` (+${commitState.dirtyFiles.length - 6} more)` : ''
-      throw new TeamBuddyError(
+      throw new TeamCraftError(
         'worktree/uncommitted-changes',
         `Worktree "${member.worktree.path}" has uncommitted changes (${sample}${extra}).`,
         'Save your deliverables via `git add` and `git commit` on your worktree branch before submitting or handing off so downstream teammates and reviewers can inspect or merge the commit.',
@@ -2900,7 +2900,7 @@ export class TeamBuddyEngine {
     nextPairKey: string,
     nextSenderId: string,
   ): boolean {
-    const threshold = TeamBuddyEngine.PING_PONG_THRESHOLD
+    const threshold = TeamCraftEngine.PING_PONG_THRESHOLD
     if (recentPairs.length < threshold) return false
     const tail = recentPairs.slice(-threshold)
     for (let i = 0; i < tail.length; i++) {
@@ -2939,7 +2939,7 @@ export class TeamBuddyEngine {
       return { allowed: true, reason: 'ok', currentHops: state.noProgressHops, maxHops }
     }
 
-    const totalCap = Math.max(TeamBuddyEngine.MAX_TOTAL_AUTO_HOPS, maxHops)
+    const totalCap = Math.max(TeamCraftEngine.MAX_TOTAL_AUTO_HOPS, maxHops)
     if (state.totalAutoHops >= totalCap) {
       return { allowed: false, reason: 'total_cap', currentHops: state.totalAutoHops, maxHops: totalCap }
     }
@@ -2965,7 +2965,7 @@ export class TeamBuddyEngine {
           allowed: false,
           reason: 'ping_pong',
           currentHops: state.recentPairs.length,
-          maxHops: TeamBuddyEngine.PING_PONG_THRESHOLD,
+          maxHops: TeamCraftEngine.PING_PONG_THRESHOLD,
         }
       }
       state.recentPairs.push({ pairKey, senderId, recipientId: targetId })
@@ -3138,7 +3138,7 @@ export class TeamBuddyEngine {
       const team = this.requireTeam(member.teamId)
 
       switch (toolName) {
-        case 'tb_context': {
+        case 'tc_context': {
           const limit = Number(args.includeMessagesLimit ?? 20)
           const settings = this.store.getSettings(team.id)
           const projectSpecContent = await readProjectSpecContent(team.workspacePath)
@@ -3177,7 +3177,7 @@ export class TeamBuddyEngine {
             recentMessages: this.store.listMessages(team.id, undefined, limit),
           })
         }
-        case 'tb_inbox': {
+        case 'tc_inbox': {
           const limit = Number(args.limit ?? 30)
           const unread = this.store.listUnreadMessagesForMember(team.id, member.id, limit)
           if (args.markRead === true && unread.length > 0) {
@@ -3196,8 +3196,8 @@ export class TeamBuddyEngine {
           )
           return okResult({ unread, assignedTasks })
         }
-        case 'tb_post':
-        case 'tb_reply': {
+        case 'tc_post':
+        case 'tc_reply': {
           const requestId = String(args.requestId ?? '').trim()
           const body = String(args.body ?? '').trim()
           if (!requestId || !body) return errResult('tool/invalid-args', 'requestId and body are required')
@@ -3205,8 +3205,8 @@ export class TeamBuddyEngine {
           if (!threadId || !this.store.getThread(threadId)) {
             return errResult('thread/not-found', `Thread "${String(args.threadId ?? '')}" does not exist`)
           }
-          const replyTo = toolName === 'tb_reply' ? String(args.replyTo ?? '') : undefined
-          if (toolName === 'tb_reply' && !replyTo) return errResult('tool/invalid-args', 'tb_reply requires replyTo')
+          const replyTo = toolName === 'tc_reply' ? String(args.replyTo ?? '') : undefined
+          if (toolName === 'tc_reply' && !replyTo) return errResult('tool/invalid-args', 'tc_reply requires replyTo')
 
           const messageId = `msg-${randomUUID()}`
           const mentions = extractMentions(body)
@@ -3294,7 +3294,7 @@ export class TeamBuddyEngine {
             ...(recipients.length > 0 && !hopCheck.allowed ? { wakeupPausedByGuardrail: true } : {}),
           })
         }
-        case 'tb_dm': {
+        case 'tc_dm': {
           const requestId = String(args.requestId ?? '').trim()
           const recipientRaw = String(args.recipient ?? '').trim().replace(/^@/, '')
           const body = String(args.body ?? '').trim()
@@ -3414,12 +3414,12 @@ export class TeamBuddyEngine {
             ...(!isHuman && !hopCheck.allowed ? { wakeupPausedByGuardrail: true } : {}),
           })
         }
-        case 'tb_task_list': {
+        case 'tc_task_list': {
           const statusFilter = args.status ? String(args.status) : undefined
           const tasks = this.store.listTasks(team.id).filter(t => !statusFilter || t.status === statusFilter)
           return okResult({ tasks })
         }
-        case 'tb_task_create': {
+        case 'tc_task_create': {
           const requestId = String(args.requestId ?? '').trim()
           const title = String(args.title ?? '').trim()
           if (!requestId || !title) {
@@ -3582,7 +3582,7 @@ export class TeamBuddyEngine {
             ...(shouldWake && !hopCheck.allowed ? { wakeupPausedByGuardrail: true } : {}),
           })
         }
-        case 'tb_task_claim': {
+        case 'tc_task_claim': {
           const requestId = String(args.requestId ?? '').trim()
           const taskId = String(args.taskId ?? '').trim()
           if (!requestId || !taskId) return errResult('tool/invalid-args', 'requestId and taskId are required')
@@ -3597,7 +3597,7 @@ export class TeamBuddyEngine {
               return errResult(
                 'task/dependencies-unmet',
                 `Task "${taskId}" cannot be claimed until prerequisite task(s) are done: ${unmet.join(', ')}`,
-                'Wait for the upstream tasks to complete (or check `tb_task_list`) before claiming this task.',
+                'Wait for the upstream tasks to complete (or check `tc_task_list`) before claiming this task.',
               )
             }
           }
@@ -3613,7 +3613,7 @@ export class TeamBuddyEngine {
           this.emitChange(team.id, ['tasks'])
           return okResult({ task: this.store.getTask(taskId), committed: receipt.committed })
         }
-        case 'tb_task_update': {
+        case 'tc_task_update': {
           const requestId = String(args.requestId ?? '').trim()
           const taskId = String(args.taskId ?? '').trim()
           const action = String(args.action ?? 'update')
@@ -3882,7 +3882,7 @@ export class TeamBuddyEngine {
                     : ''
                 const nextActionHint =
                   action === 'approve'
-                    ? 'Review approved. Only continue if there is an uncompleted downstream stage in WORKFLOW.md; if all work is complete, do NOT send another `tb_handoff` or `@human` confirmation.'
+                    ? 'Review approved. Only continue if there is an uncompleted downstream stage in WORKFLOW.md; if all work is complete, do NOT send another `tc_handoff` or `@human` confirmation.'
                     : 'Please address the review feedback on your branch, `git commit` the fixes, and re-submit for review.'
                 const body = [
                   `${ownerMention ? `${ownerMention} ` : ''}Task "${beforeTask.title}" (\`${beforeTask.id}\`) was **${action === 'approve' ? 'APPROVED' : 'REQUESTED CHANGES'}** by @${member.handle}.`,
@@ -4026,7 +4026,7 @@ export class TeamBuddyEngine {
           }
           return okResult({ task: this.store.getTask(taskId), committed: receipt.committed })
         }
-        case 'tb_handoff': {
+        case 'tc_handoff': {
           const requestId = String(args.requestId ?? '').trim()
           const toHandle = String(args.toHandle ?? '').trim().replace(/^@/, '')
           const summary = String(args.summary ?? '').trim()
@@ -4358,7 +4358,7 @@ export class TeamBuddyEngine {
             ...(!toHuman && target && !hopCheck.allowed ? { wakeupPausedByGuardrail: true } : {}),
           })
         }
-        case 'tb_status': {
+        case 'tc_status': {
           const role = await this.resolveRoleForMember(team, member)
           return okResult({
             memberId: member.id,
@@ -4371,7 +4371,7 @@ export class TeamBuddyEngine {
             maxTurnsPerRun: role.config.budget.maxTurnsPerRun,
           })
         }
-        case 'tb_memory_read': {
+        case 'tc_memory_read': {
           await this.ensureMemberPrivateSpace(team.id, member.id)
           const noteRaw = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : undefined
           const target = this.resolveMemberMemoryTarget(team.id, member.id, noteRaw)
@@ -4400,7 +4400,7 @@ export class TeamBuddyEngine {
             ...(notes !== undefined ? { notes } : {}),
           })
         }
-        case 'tb_memory_write': {
+        case 'tc_memory_write': {
           const requestId = String(args.requestId ?? '').trim()
           const content = String(args.content ?? '')
           if (!requestId || !content.trim()) {
@@ -4447,7 +4447,7 @@ export class TeamBuddyEngine {
               'memory/too-large',
               `${target.relPath} exceeds maximum size (${byteLength} > ${target.maxBytes} bytes).`,
               target.isIndex
-                ? 'Keep memory.md concise (<= 8 KiB) as an index and store detailed notes via tb_memory_write with the "note" parameter.'
+                ? 'Keep memory.md concise (<= 8 KiB) as an index and store detailed notes via tc_memory_write with the "note" parameter.'
                 : 'Split large notes into smaller topic-specific notes.',
             )
           }
@@ -4464,7 +4464,7 @@ export class TeamBuddyEngine {
             committed: true,
           })
         }
-        case 'tb_team_summary': {
+        case 'tc_team_summary': {
           const limit = typeof args.limit === 'number' ? args.limit : Number(args.limit ?? 20)
           const stage = typeof args.stage === 'string' && args.stage.trim() ? args.stage.trim() : undefined
           const memberHandle =
@@ -4484,7 +4484,7 @@ export class TeamBuddyEngine {
             entries,
           })
         }
-        case 'tb_queue_claim': {
+        case 'tc_queue_claim': {
           const requestId = String(args.requestId ?? '').trim()
           const requestedIds = this.normalizeStringList(args.queueIds)
           if (!requestId || requestedIds.length === 0) {
@@ -4590,12 +4590,12 @@ export class TeamBuddyEngine {
             unmatchedQueueIds,
             remainingQueuedCount: remainingCount,
             deliveryGuidance:
-              'Close out each absorbed task/origin separately via dedicated tb_handoff / tb_reply / tb_task_update mentioning the corresponding downstream @handle; keep Git commits cleanly scoped per reviewable unit.',
+              'Close out each absorbed task/origin separately via dedicated tc_handoff / tc_reply / tc_task_update mentioning the corresponding downstream @handle; keep Git commits cleanly scoped per reviewable unit.',
           }
           this.queueClaimIdempotency.set(dedupKey, resultPayload)
           return okResult({ ...resultPayload, committed: claimedDeliveries.length > 0 })
         }
-        case 'tb_verify_run': {
+        case 'tc_verify_run': {
           const requestId = String(args.requestId ?? '').trim()
           const taskId = String(args.taskId ?? '').trim()
           if (!requestId || !taskId) {
@@ -4680,7 +4680,7 @@ export class TeamBuddyEngine {
           this.verifyRunIdempotency.set(dedupKey, payload)
           return okResult({ ...payload, committed: receipt.committed })
         }
-        case 'tb_blackboard_post': {
+        case 'tc_blackboard_post': {
           const requestId = String(args.requestId ?? '').trim()
           const topic = String(args.topic ?? '').trim()
           const summary = String(args.summary ?? '').trim()
@@ -4718,7 +4718,7 @@ export class TeamBuddyEngine {
           this.blackboardPostIdempotency.set(dedupKey, payload)
           return okResult({ ...payload, committed: true })
         }
-        case 'tb_file_lock': {
+        case 'tc_file_lock': {
           const targetPath = String(args.path ?? '').trim()
           if (!targetPath) return errResult('tool/invalid-args', 'path is required')
           if (this.isMemberInIsolatedWorktree(team, member)) {
@@ -4746,7 +4746,7 @@ export class TeamBuddyEngine {
           }
           return okResult(res)
         }
-        case 'tb_file_unlock': {
+        case 'tc_file_unlock': {
           const targetPath = String(args.path ?? '').trim()
           if (!targetPath) return errResult('tool/invalid-args', 'path is required')
           if (this.isMemberInIsolatedWorktree(team, member)) {
@@ -4761,10 +4761,10 @@ export class TeamBuddyEngine {
           return okResult(res)
         }
         default:
-          return errResult('tool/unknown', `Unknown Team Buddy tool: "${toolName}"`)
+          return errResult('tool/unknown', `Unknown Team Craft tool: "${toolName}"`)
       }
     } catch (error) {
-      if (error instanceof TeamBuddyError) {
+      if (error instanceof TeamCraftError) {
         return { ok: false, error: error.toToolError() }
       }
       return errResult('tool/internal', error instanceof Error ? error.message : String(error))
@@ -4895,7 +4895,7 @@ export class TeamBuddyEngine {
 
     // Group pending deliveries by member, then plan priority-ordered smart buckets per member
     // (pop ONLY the highest-priority head bucket per run; keep remaining buckets pending for
-    // `Queued Next` radar / `tb_queue_claim` / subsequent turns).
+    // `Queued Next` radar / `tc_queue_claim` / subsequent turns).
     const byMember = new Map<string, typeof pending>()
     for (const del of pending) {
       const list = byMember.get(del.memberId) ?? []
@@ -4949,7 +4949,7 @@ export class TeamBuddyEngine {
     // Fair per-physical-directory Read-Write Lock:
     // - Independent git worktrees have distinct dirKeys -> always run in full parallel, zero locking overhead.
     // - Shared/non-git directories:
-    //   - `parallel` (default): run concurrently up to `maxConcurrentRuns` with cooperative `tb_file_lock` leases
+    //   - `parallel` (default): run concurrently up to `maxConcurrentRuns` with cooperative `tc_file_lock` leases
     //     and automatic concurrent-write conflict detection + pre-overwrite backup.
     //   - `serialized`: single writer exclusive, multiple readers concurrent, queued writers prevent starvation.
     const queuedWriterDirs = new Set<string>()
@@ -5264,7 +5264,7 @@ export class TeamBuddyEngine {
                     messageId: `msg-${randomUUID()}`,
                     threadId: mainThreadId,
                     author: 'system',
-                    body: `Shared-directory concurrent write conflict detected:\n${lines.join('\n')}\nTip: Use \`tb_file_lock\` before editing shared master files so teammates do not overwrite each other.`,
+                    body: `Shared-directory concurrent write conflict detected:\n${lines.join('\n')}\nTip: Use \`tc_file_lock\` before editing shared master files so teammates do not overwrite each other.`,
                     mentions: [],
                   },
                 })
@@ -5367,7 +5367,7 @@ export class TeamBuddyEngine {
 
     const worktreePath = activeMember.worktree?.path ?? team.workspacePath
     const isIsolatedWorktree = this.isMemberInIsolatedWorktree(team, activeMember)
-    const allowedTbTools = isIsolatedWorktree ? [...TB_TOOL_NAMES] : [...TB_ALL_TOOL_NAMES]
+    const allowedTbTools = isIsolatedWorktree ? [...TC_TOOL_NAMES] : [...TC_ALL_TOOL_NAMES]
     const stableInstructions = buildStableInstructions(role, activeMember, team)
     const resolvedMcp = resolveMcpSecrets(role.mcp, this.resolveSecret)
     const roleWithSecrets: LoadedRolePack = { ...role, mcp: resolvedMcp }
@@ -5782,7 +5782,7 @@ export class TeamBuddyEngine {
 
     const noteSlugs = await this.listMemberNoteSlugs(team.id, member.id)
     if (noteSlugs.length > 0) {
-      sections.push(`Personal Notes (read via tb_memory_read): ${noteSlugs.slice(0, 20).join(', ')}`)
+      sections.push(`Personal Notes (read via tc_memory_read): ${noteSlugs.slice(0, 20).join(', ')}`)
     }
 
     // 2. Member's own tasks (in-progress/review/blocked/open first + up to 5 recent done tasks).
@@ -5869,12 +5869,12 @@ export class TeamBuddyEngine {
     const steered: string[] = []
     const members = this.store.listMembers(team.id)
     const alertPrompt = [
-      '<team-buddy-blackboard-alert>',
+      '<team-craft-blackboard-alert>',
       `[BREAKING Shared Blackboard Update #${seq}] from @${sender.handle}`,
       `Topic: ${topic}`,
       `Summary: ${summarizeConciseText(summary, 400)}`,
       'Take this update into account immediately if it affects your in-progress work.',
-      '</team-buddy-blackboard-alert>',
+      '</team-craft-blackboard-alert>',
     ].join('\n')
 
     for (const other of members) {
@@ -5959,7 +5959,7 @@ export class TeamBuddyEngine {
       const lines = [
         `# Team Rolling Summary: ${team.name}`,
         '',
-        '> Auto-generated from team milestone events (task submissions, reviews, merges, handoffs, completions, approvals). Query via `tb_team_summary`.',
+        '> Auto-generated from team milestone events (task submissions, reviews, merges, handoffs, completions, approvals). Query via `tc_team_summary`.',
         '',
         ...entries.map(e => {
           const meta: string[] = [e.createdAt.slice(0, 19).replace('T', ' '), e.kind, `@${e.actorHandle}`]
@@ -5973,7 +5973,7 @@ export class TeamBuddyEngine {
         }),
         '',
       ]
-      const targetDir = join(team.workspacePath, '.team-buddy')
+      const targetDir = join(team.workspacePath, '.team-craft')
       await mkdir(targetDir, { recursive: true })
       await writeFile(join(targetDir, 'SUMMARY.md'), lines.join('\n'), 'utf8')
     } catch {
@@ -6044,7 +6044,7 @@ export class TeamBuddyEngine {
         l => `- \`${l.relPath}\` held by @${l.handle}${l.reason ? ` (${l.reason})` : ''} until ${l.expiresAt}`,
       )
       sharedFileLockHint = [
-        'You share this physical directory with teammates running in parallel. Write member-specific review/research notes to distinct files freely; before modifying any shared master file (e.g. a shared Excel workbook or master spec), acquire a short lease via `tb_file_lock({ path, waitMs })` and release it via `tb_file_unlock({ path })` when done (also auto-released when your run ends).',
+        'You share this physical directory with teammates running in parallel. Write member-specific review/research notes to distinct files freely; before modifying any shared master file (e.g. a shared Excel workbook or master spec), acquire a short lease via `tc_file_lock({ path, waitMs })` and release it via `tc_file_unlock({ path })` when done (also auto-released when your run ends).',
         ...(leaseLines.length > 0 ? ['Currently locked files:', ...leaseLines] : []),
       ].join('\n')
     }
@@ -6101,20 +6101,20 @@ export class TeamBuddyEngine {
     } catch {
       const effective = await this.rolePacks.listEffectiveRoles(team.workspacePath, team.id)
       const fallback = effective.find(r => r.id === member.roleId)
-      if (!fallback) throw new TeamBuddyError('role/not-found', `RolePack "${member.roleId}" not found`)
+      if (!fallback) throw new TeamCraftError('role/not-found', `RolePack "${member.roleId}" not found`)
       return fallback
     }
   }
 
   private requireTeam(teamId: string): Team {
     const team = this.store.getTeam(teamId)
-    if (!team) throw new TeamBuddyError('team/not-found', `Team "${teamId}" not found`)
+    if (!team) throw new TeamCraftError('team/not-found', `Team "${teamId}" not found`)
     return team
   }
 
   private requireMember(memberId: string): Member {
     const member = this.store.getMember(memberId)
-    if (!member) throw new TeamBuddyError('member/not-found', `Member "${memberId}" not found`)
+    if (!member) throw new TeamCraftError('member/not-found', `Member "${memberId}" not found`)
     return member
   }
 

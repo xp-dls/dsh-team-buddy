@@ -5,12 +5,12 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   DSH_CONFLICTING_TEAM_TOOLS,
-  TB_TOOL_NAMES,
+  TC_TOOL_NAMES,
   type LoadedRolePack,
   type MemberState,
   type RuntimeEvent,
   type RuntimeProbeResult,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
   type DeliveryBatch,
@@ -21,13 +21,13 @@ import {
   type RuntimeSession,
   type RuntimeSnapshot,
   type StartRequest,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 import {
   buildDshMemberPreset,
   computeDshAllowedTools,
   DshRuntimeAdapter,
   isDshToolAllowedByGuard,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/dsh'
+} from '@magic-agents/dsh-team-craft/adapters/dsh'
 import {
   buildCodexCliOverrides,
   buildCodexMcpServersMap,
@@ -36,7 +36,7 @@ import {
   formatCodexProbeError,
   parseCodexModelListResponse,
   resolveCodexExecutable,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/codex'
+} from '@magic-agents/dsh-team-craft/adapters/codex'
 import {
   AntigravityRuntimeAdapter,
   isDestructiveShellCommand,
@@ -46,7 +46,7 @@ import {
   pickAcpPermissionOptionId,
   renderAntigravityAgentMd,
   resolveAntigravityModelId,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity'
+} from '@magic-agents/dsh-team-craft/adapters/antigravity'
 import {
   buildClaudeMcpConfig,
   buildClaudeSpawnArgs,
@@ -55,7 +55,7 @@ import {
   parseClaudeAuthStatusOutput,
   parseClaudeInitializeModels,
   parseClaudeVersionOutput,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/claude'
+} from '@magic-agents/dsh-team-craft/adapters/claude'
 import {
   buildQoderAcpMcpServers,
   buildQoderSpawnArgs,
@@ -69,17 +69,17 @@ import {
   QODER_CN_DEFAULT_MODELS,
   QoderRuntimeAdapter,
   resolveQoderPermissionMode,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/qoder'
-import { TeamBridgeMcpServer } from '@dsh-team-buddy/dsh-team-buddy/bridge'
+} from '@magic-agents/dsh-team-craft/adapters/qoder'
+import { TeamBridgeMcpServer } from '@magic-agents/dsh-team-craft/bridge'
 import {
   RolePackStore,
   TeamBridgeServer,
-  TeamBuddyEngine,
+  TeamCraftEngine,
   buildDynamicDeliveryPrompt,
   extractMentions,
   planMemberDeliveryBuckets,
   type TeammateRosterEntry,
-} from '@dsh-team-buddy/dsh-team-buddy/host'
+} from '@magic-agents/dsh-team-craft/host'
 
 const tempDirs: string[] = []
 
@@ -177,7 +177,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
     }
 
     const allowed = computeDshAllowedTools(readOnlyRole)
-    expect(allowed).toContain('tb_post')
+    expect(allowed).toContain('tc_post')
     expect(allowed).toContain('read')
     expect(allowed).not.toContain('edit')
     expect(allowed).not.toContain('write')
@@ -213,7 +213,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
     })
 
     const pluginNames = preset.plugins.map(p => p.name)
-    expect(pluginNames).toContain('@dsh-team-buddy/dsh-team-buddy/tools')
+    expect(pluginNames).toContain('@magic-agents/dsh-team-craft/tools')
     expect(JSON.stringify(preset.plugins)).not.toContain('team-bridge')
   })
 
@@ -225,18 +225,18 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
         token: 'secret-session-token',
         memberId: 'member-1',
         bridgeScriptPath: '/bridge/cli.js',
-        allowedTools: [...TB_TOOL_NAMES],
+        allowedTools: [...TC_TOOL_NAMES],
       },
     )
     const args = buildCodexCliOverrides(servers)
     expect(args.join(' ')).toContain('mcp_servers.team.command=')
-    expect(args.join(' ')).toContain('mcp_servers.team.env.TB_BRIDGE_TOKEN="secret-session-token"')
+    expect(args.join(' ')).toContain('mcp_servers.team.env.TC_BRIDGE_TOKEN="secret-session-token"')
     expect(args.join(' ')).toContain('mcp_servers.github.command="npx"')
   })
 
   it('Codex adapter materializes role-specific skills into managed worktree .agents/skills and indexes them in developerInstructions', async () => {
-    const runtimeDir = await makeTempDir('tb-codex-rt-')
-    const wsDir = await makeTempDir('tb-codex-ws-')
+    const runtimeDir = await makeTempDir('tc-codex-rt-')
+    const wsDir = await makeTempDir('tc-codex-ws-')
     const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
     const architect = (await store.listEffectiveRoles()).find(r => r.id === 'agent-harness-architect') as LoadedRolePack
 
@@ -268,8 +268,8 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
       resolveSecret: () => undefined,
     })
 
-    expect(mat.managedWorktreePaths).toEqual(['.agents/skills/tb-member-codex1-agent-harness-architect/'])
-    const materializedSkillFile = join(wsDir, '.agents', 'skills', 'tb-member-codex1-agent-harness-architect', 'SKILL.md')
+    expect(mat.managedWorktreePaths).toEqual(['.agents/skills/tc-member-codex1-agent-harness-architect/'])
+    const materializedSkillFile = join(wsDir, '.agents', 'skills', 'tc-member-codex1-agent-harness-architect', 'SKILL.md')
     expect((await readFile(materializedSkillFile, 'utf8')).length).toBeGreaterThan(0)
     expect(String(mat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
     expect(String(mat.metadata.stableInstructions)).toContain('agent-harness-architect')
@@ -277,8 +277,8 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
   })
 
   it('Antigravity adapter materializes zero-pollution external runtime dir by default', async () => {
-    const runtimeDir = await makeTempDir('tb-agy-rt-')
-    const wsDir = await makeTempDir('tb-agy-ws-')
+    const runtimeDir = await makeTempDir('tc-agy-rt-')
+    const wsDir = await makeTempDir('tc-agy-ws-')
     const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
     const pm = (await store.listEffectiveRoles()).find(r => r.id === 'product-management') as LoadedRolePack
 
@@ -311,7 +311,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
     })
 
     expect(mat.managedWorktreePaths).toEqual([])
-    expect(mat.configPreview).toContain('name: tb-member-res')
+    expect(mat.configPreview).toContain('name: tc-member-res')
   })
 
   it('Session-scoped Bridge token survives across multiple runs and fails immediately upon revocation', async () => {
@@ -319,7 +319,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
     const server = new TeamBridgeServer({
       dispatch: async ({ toolName, args }) => ({ ok: true, value: { echoed: toolName, args } }),
       canMemberExecute: (_memberId, toolName) =>
-        toolName === 'tb_post' && !activeRun ? { allowed: false, reason: 'No active run' } : { allowed: true },
+        toolName === 'tc_post' && !activeRun ? { allowed: false, reason: 'No active run' } : { allowed: true },
     })
     const endpoint = await server.start()
     try {
@@ -327,14 +327,14 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
         teamId: 'team-1',
         memberId: 'member-1',
         runtimeSessionId: 'rs-1',
-        allowedTools: ['tb_context', 'tb_post'],
+        allowedTools: ['tc_context', 'tc_post'],
       })
 
       const mcp = new TeamBridgeMcpServer({
         endpoint,
         memberId: 'member-1',
         token,
-        allowedTools: ['tb_context', 'tb_post'],
+        allowedTools: ['tc_context', 'tc_post'],
       })
 
       // Run #1 succeeds
@@ -342,7 +342,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: 'tb_post', arguments: { requestId: 'req-1', body: 'Hello from run 1' } },
+        params: { name: 'tc_post', arguments: { requestId: 'req-1', body: 'Hello from run 1' } },
       })) as { result: { isError: boolean } }
       expect(run1.result.isError).toBe(false)
 
@@ -352,7 +352,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
         jsonrpc: '2.0',
         id: 2,
         method: 'tools/call',
-        params: { name: 'tb_post', arguments: { requestId: 'req-2', body: 'Should fail' } },
+        params: { name: 'tc_post', arguments: { requestId: 'req-2', body: 'Should fail' } },
       })) as { result: { isError: boolean } }
       expect(between.result.isError).toBe(true)
 
@@ -362,7 +362,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
         jsonrpc: '2.0',
         id: 3,
         method: 'tools/call',
-        params: { name: 'tb_post', arguments: { requestId: 'req-3', body: 'Hello from run 2' } },
+        params: { name: 'tc_post', arguments: { requestId: 'req-3', body: 'Hello from run 2' } },
       })) as { result: { isError: boolean } }
       expect(run2.result.isError).toBe(false)
 
@@ -372,7 +372,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
         jsonrpc: '2.0',
         id: 4,
         method: 'tools/call',
-        params: { name: 'tb_context', arguments: {} },
+        params: { name: 'tc_context', arguments: {} },
       })) as { result: { isError: boolean } }
       expect(afterRevoke.result.isError).toBe(true)
     } finally {
@@ -380,22 +380,22 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
     }
   })
 
-  it('TeamBuddyEngine keeps plain finalOutput in private run logs without auto-broadcasting to Main stream', async () => {
-    const dataDir = await makeTempDir('tb-engine-data-')
-    const wsDir = await makeTempDir('tb-engine-ws-')
-    let engine!: TeamBuddyEngine
+  it('TeamCraftEngine keeps plain finalOutput in private run logs without auto-broadcasting to Main stream', async () => {
+    const dataDir = await makeTempDir('tc-engine-data-')
+    const wsDir = await makeTempDir('tc-engine-ws-')
+    let engine!: TeamCraftEngine
 
     const fakeCodex = new FakeRuntimeAdapter('codex', async (session, _batch, queue) => {
-      // Agent explicitly posts one message via tb_post, then emits a separate plain finalOutput
-      await engine.executeToolCall(session.memberId, 'tb_post', {
+      // Agent explicitly posts one message via tc_post, then emits a separate plain finalOutput
+      await engine.executeToolCall(session.memberId, 'tc_post', {
         requestId: 'agent-post-1',
         body: 'Implemented the fix cleanly.',
       })
       queue.push({ type: 'usage', inputTokens: 120, outputTokens: 80 })
-      queue.push({ type: 'message.final', text: 'Internal summary: I already called tb_post.' })
+      queue.push({ type: 'message.final', text: 'Internal summary: I already called tc_post.' })
     })
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -417,10 +417,10 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
       }
 
       const snap = await engine.getSnapshot(team.id)
-      // Exactly 2 messages: Human prompt + explicit tb_post (finalOutput is NOT auto-broadcast!)
+      // Exactly 2 messages: Human prompt + explicit tc_post (finalOutput is NOT auto-broadcast!)
       expect(snap.messages.length).toBe(2)
       expect(snap.messages[1]?.body).toBe('Implemented the fix cleanly.')
-      expect(snap.runs[0]?.finalOutput).toBe('Internal summary: I already called tb_post.')
+      expect(snap.runs[0]?.finalOutput).toBe('Internal summary: I already called tc_post.')
       expect(snap.runs[0]?.postedMessageIds.length).toBe(1)
       expect(snap.members[0]?.todayTokens).toBe(200)
       expect(snap.members[0]?.totalTokens).toBe(200)
@@ -431,13 +431,13 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
   })
 
   it('rebuilds archived members back to idle, edits role metadata with locked id, and guards role archive/delete', async () => {
-    const dataDir = await makeTempDir('tb-lifecycle-data-')
-    const wsDir = await makeTempDir('tb-lifecycle-ws-')
+    const dataDir = await makeTempDir('tc-lifecycle-data-')
+    const wsDir = await makeTempDir('tc-lifecycle-ws-')
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       queue.push({ type: 'message.final', text: 'ok' })
     })
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -449,7 +449,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
       const team = await engine.initTeam({ workspaceId: 'ws-life', name: 'Lifecycle', workspacePath: wsDir })
 
       // 1. Create a project RolePack
-      const baseYaml = (name: string) => `apiVersion: team-buddy/v1
+      const baseYaml = (name: string) => `apiVersion: team-craft/v1
 kind: Role
 id: qa-role
 name: ${name}
@@ -468,7 +468,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: worktree
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 12
@@ -558,12 +558,12 @@ budget:
     expect(extractMentions('Hello @用户 and @coder-1')).toEqual(['human', 'coder-1'])
     expect(extractMentions('@user please check')).toEqual(['human'])
 
-    const dataDir = await makeTempDir('tb-multi-data-')
-    const wsDir = await makeTempDir('tb-multi-ws-')
-    let engine!: TeamBuddyEngine
+    const dataDir = await makeTempDir('tc-multi-data-')
+    const wsDir = await makeTempDir('tc-multi-ws-')
+    let engine!: TeamCraftEngine
 
     const fakeCodex = new FakeRuntimeAdapter('codex', async (session, _batch, queue) => {
-      await engine.executeToolCall(session.memberId, 'tb_handoff', {
+      await engine.executeToolCall(session.memberId, 'tc_handoff', {
         requestId: 'handoff-human-1',
         toHandle: '用户',
         summary: 'Confirm database migration plan before rollout',
@@ -571,7 +571,7 @@ budget:
       queue.push({ type: 'message.final', text: 'handed off to human' })
     })
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -625,7 +625,7 @@ budget:
       ).rejects.toThrow(/already exists/i)
 
       // Global member is provisioned across existing projects and carried into newly initialized projects
-      const wsDir2 = await makeTempDir('tb-multi-ws2-')
+      const wsDir2 = await makeTempDir('tc-multi-ws2-')
       const globalMember = await engine.addMember({
         teamId: team.id,
         memberScope: 'global',
@@ -694,8 +694,8 @@ budget:
   })
 
   it('creates project-local worktrees eagerly on addMember/rebuild and auto-recovers deleted worktrees on real conversation', async () => {
-    const dataDir = await makeTempDir('tb-wt-rec-data-')
-    const repoDir = await makeTempDir('tb-wt-rec-repo-')
+    const dataDir = await makeTempDir('tc-wt-rec-data-')
+    const repoDir = await makeTempDir('tc-wt-rec-repo-')
     execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir })
     execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir })
@@ -706,7 +706,7 @@ budget:
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       queue.push({ type: 'message.final', text: 'done' })
     })
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -718,7 +718,7 @@ budget:
       const team = await engine.initTeam({ workspaceId: 'ws-wt-rec', name: 'Git Repo', workspacePath: repoDir })
       const coder = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'coder' })
 
-      expect(coder.worktree?.path).toBe(join(resolve(repoDir), '.team-buddy', 'worktrees', coder.id))
+      expect(coder.worktree?.path).toBe(join(resolve(repoDir), '.team-craft', 'worktrees', coder.id))
       expect((await stat(coder.worktree!.path)).isDirectory()).toBe(true)
 
       // Simulate user manually deleting the member's worktree folder; next real message auto-recovers it
@@ -737,9 +737,9 @@ budget:
   })
 
   it('Route A fair directory RWLock serializes writers on the same non-git dir while allowing concurrent readers and parallel git worktree writers', async () => {
-    const dataDir = await makeTempDir('tb-rwlock-data-')
-    const nonGitDir = await makeTempDir('tb-rwlock-nongit-')
-    const gitRepoDir = await makeTempDir('tb-rwlock-git-')
+    const dataDir = await makeTempDir('tc-rwlock-data-')
+    const nonGitDir = await makeTempDir('tc-rwlock-nongit-')
+    const gitRepoDir = await makeTempDir('tc-rwlock-git-')
     execFileSync('git', ['init', '-b', 'main'], { cwd: gitRepoDir })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: gitRepoDir })
     execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: gitRepoDir })
@@ -773,7 +773,7 @@ budget:
       queue.push({ type: 'message.final', text: 'ok' })
     })
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -815,7 +815,7 @@ budget:
         roleId: 'doc-reader',
         scope: 'project',
         mode: 'create',
-        roleYamlText: `apiVersion: team-buddy/v1
+        roleYamlText: `apiVersion: team-craft/v1
 kind: Role
 id: doc-reader
 name: Doc Reader
@@ -831,7 +831,7 @@ capabilities:
   mcp: [team]
 workspace:
   mode: shared
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 `,
         charterText: '# Doc Reader',
@@ -884,23 +884,23 @@ workspace:
     }
   })
 
-  it('injects concise teammate capability roster into delivery prompts and tb_context, marks paused as cannot be woken, and hides archived members', async () => {
-    const dataDir = await makeTempDir('tb-roster-data-')
-    const wsDir = await makeTempDir('tb-roster-ws-')
+  it('injects concise teammate capability roster into delivery prompts and tc_context, marks paused as cannot be woken, and hides archived members', async () => {
+    const dataDir = await makeTempDir('tc-roster-data-')
+    const wsDir = await makeTempDir('tc-roster-ws-')
     let capturedPrompt = ''
     let capturedContext: Record<string, unknown> | undefined
-    let engine!: TeamBuddyEngine
+    let engine!: TeamCraftEngine
 
     const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
       capturedPrompt = batch.prompt
-      const ctxRes = await engine.executeToolCall(session.memberId, 'tb_context', {})
+      const ctxRes = await engine.executeToolCall(session.memberId, 'tc_context', {})
       if (ctxRes.ok) {
         capturedContext = ctxRes.value as Record<string, unknown>
       }
       queue.push({ type: 'message.final', text: 'Reviewed roster.' })
     })
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -915,7 +915,7 @@ workspace:
         roleId: 'analyst-specialist',
         scope: 'project',
         mode: 'create',
-        roleYamlText: `apiVersion: team-buddy/v1
+        roleYamlText: `apiVersion: team-craft/v1
 kind: Role
 id: analyst-specialist
 name: Market Analyst
@@ -934,7 +934,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: readonly
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 `,
         charterText: '# Market Analyst Charter\nPRIVATE CHARTER SENTINEL DO NOT LEAK',
@@ -1016,7 +1016,7 @@ workspace:
       const teammatesSection = capturedPrompt.split('Teammates:\n')[1]?.split('\nUnread:')[0] ?? ''
       expect(teammatesSection).not.toContain('@lead-1')
 
-      // 2. tb_context structured checks
+      // 2. tc_context structured checks
       expect(capturedContext).toBeTruthy()
       const teammates = (capturedContext?.teammates ?? []) as TeammateRosterEntry[]
       expect(teammates.some(t => t.handle === 'human' && t.runtime === 'human')).toBe(true)
@@ -1066,7 +1066,7 @@ workspace:
         activeTasks: [],
         authorNames: new Map(),
       })
-      expect(compactPrompt).toContain('(...and 6 more teammates; call tb_context for the full roster)')
+      expect(compactPrompt).toContain('(...and 6 more teammates; call tc_context for the full roster)')
       expect(compactPrompt).toContain('skills: s1, s2, s3, s4, s5 (+2)')
       expect(compactPrompt).not.toContain('X'.repeat(120))
     } finally {
@@ -1074,25 +1074,25 @@ workspace:
     }
   })
 
-  it('supports Option C workflow playbook, Human Gate criteria, tb_task_create dependencies, Git commit handoff gate, review_merge tasks, and loop guardrails', async () => {
-    const dataDir = await makeTempDir('tb-wf-data-')
-    const gitRepoDir = await makeTempDir('tb-wf-repo-')
+  it('supports Option C workflow playbook, Human Gate criteria, tc_task_create dependencies, Git commit handoff gate, review_merge tasks, and loop guardrails', async () => {
+    const dataDir = await makeTempDir('tc-wf-data-')
+    const gitRepoDir = await makeTempDir('tc-wf-repo-')
     await writeFile(join(gitRepoDir, 'README.md'), '# Software Repo\n', 'utf8')
     execFileSync('git', ['init'], { cwd: gitRepoDir, windowsHide: true })
     execFileSync('git', ['config', 'user.email', 'team@example.com'], { cwd: gitRepoDir, windowsHide: true })
-    execFileSync('git', ['config', 'user.name', 'Team Buddy'], { cwd: gitRepoDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.name', 'Team Craft'], { cwd: gitRepoDir, windowsHide: true })
     execFileSync('git', ['add', '.'], { cwd: gitRepoDir, windowsHide: true })
     execFileSync('git', ['commit', '-m', 'init'], { cwd: gitRepoDir, windowsHide: true })
 
     let capturedPrompt = ''
-    let engine!: TeamBuddyEngine
+    let engine!: TeamCraftEngine
 
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, batch, queue) => {
       capturedPrompt = batch.prompt
       queue.push({ type: 'message.final', text: 'Done.' })
     })
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -1110,15 +1110,15 @@ workspace:
         maxTaskRejections: 2,
       })
 
-      // Workflow file persisted under <project>/.team-buddy/WORKFLOW.md
-      const savedWorkflowFile = await readFile(join(gitRepoDir, '.team-buddy', 'WORKFLOW.md'), 'utf8')
+      // Workflow file persisted under <project>/.team-craft/WORKFLOW.md
+      const savedWorkflowFile = await readFile(join(gitRepoDir, '.team-craft', 'WORKFLOW.md'), 'utf8')
       expect(savedWorkflowFile).toContain('Software Delivery Collaboration Playbook')
 
       const pm = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'pm-1' })
       const dev = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'dev-1' })
       const qa = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'qa-1' })
 
-      // 1. Trigger pm-1 -> verify Workflow + HumanGate injected into dynamic prompt and tb_context
+      // 1. Trigger pm-1 -> verify Workflow + HumanGate injected into dynamic prompt and tc_context
       await engine.postHumanMessage({ teamId: team.id, body: '@pm-1 start feature delivery' })
       for (let i = 0; i < 60; i++) {
         if (engine.store.listRuns(team.id, pm.id)[0]?.status === 'completed') break
@@ -1128,7 +1128,7 @@ workspace:
       expect(capturedPrompt).toContain('Template: software-delivery')
       expect(capturedPrompt).toContain('Always request @human confirmation before database schema changes or final merge.')
 
-      const ctxRes = await engine.executeToolCall(pm.id, 'tb_context', {})
+      const ctxRes = await engine.executeToolCall(pm.id, 'tc_context', {})
       expect(ctxRes.ok).toBe(true)
       if (!ctxRes.ok) throw new Error('expected ok')
       const ctxVal = ctxRes.value as { workflow: { template: string; humanGateMode: string; humanGateDescription: string; content: string } }
@@ -1136,8 +1136,8 @@ workspace:
       expect(ctxVal.workflow.humanGateMode).toBe('custom')
       expect(ctxVal.workflow.content).toContain('Software Delivery Collaboration Playbook')
 
-      // 2. tb_task_create with dependsOn & tb_task_claim dependency enforcement
-      const t1Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+      // 2. tc_task_create with dependsOn & tc_task_claim dependency enforcement
+      const t1Res = await engine.executeToolCall(pm.id, 'tc_task_create', {
         requestId: 'tc-1',
         title: 'Write PRD',
         stage: 'prd',
@@ -1147,7 +1147,7 @@ workspace:
       if (!t1Res.ok) throw new Error('expected ok')
       const t1Id = (t1Res.value as { task: { id: string } }).task.id
 
-      const t2Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+      const t2Res = await engine.executeToolCall(pm.id, 'tc_task_create', {
         requestId: 'tc-2',
         title: 'Implement API',
         stage: 'dev',
@@ -1159,17 +1159,17 @@ workspace:
       const t2Id = (t2Res.value as { task: { id: string } }).task.id
 
       // Claiming t2 before t1 is done must fail with task/dependencies-unmet
-      const blockedClaim = await engine.executeToolCall(dev.id, 'tb_task_claim', { requestId: 'claim-blocked', taskId: t2Id })
+      const blockedClaim = await engine.executeToolCall(dev.id, 'tc_task_claim', { requestId: 'claim-blocked', taskId: t2Id })
       expect(blockedClaim.ok).toBe(false)
       if (blockedClaim.ok) throw new Error('expected err')
       expect(blockedClaim.error.code).toBe('task/dependencies-unmet')
 
-      // 3. Git Worktree Commit Gate + dedicated review_merge task via tb_handoff
+      // 3. Git Worktree Commit Gate + dedicated review_merge task via tc_handoff
       const pmWt = pm.worktree!.path
       await writeFile(join(pmWt, 'prd.md'), '# PRD v1\n', 'utf8')
 
-      // Uncommitted file in worktree MUST block tb_handoff and tb_task_update(submit)
-      const dirtyHandoff = await engine.executeToolCall(pm.id, 'tb_handoff', {
+      // Uncommitted file in worktree MUST block tc_handoff and tc_task_update(submit)
+      const dirtyHandoff = await engine.executeToolCall(pm.id, 'tc_handoff', {
         requestId: 'ho-dirty',
         toHandle: 'qa-1',
         taskId: t1Id,
@@ -1181,12 +1181,12 @@ workspace:
       if (dirtyHandoff.ok) throw new Error('expected err')
       expect(dirtyHandoff.error.code).toBe('worktree/uncommitted-changes')
 
-      // After git commit in pm's worktree, tb_handoff succeeds, auto-attaches commitSha, and creates review_merge task
+      // After git commit in pm's worktree, tc_handoff succeeds, auto-attaches commitSha, and creates review_merge task
       execFileSync('git', ['add', 'prd.md'], { cwd: pmWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'docs: add prd'], { cwd: pmWt, windowsHide: true })
       const expectedSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: pmWt, windowsHide: true }).toString('utf8').trim()
 
-      const cleanHandoff = await engine.executeToolCall(pm.id, 'tb_handoff', {
+      const cleanHandoff = await engine.executeToolCall(pm.id, 'tc_handoff', {
         requestId: 'ho-clean',
         toHandle: 'qa-1',
         taskId: t1Id,
@@ -1209,7 +1209,7 @@ workspace:
       expect(reviewTask.artifacts).toEqual(['prd.md'])
 
       // Author cannot self-review their own review_merge task
-      const selfApprove = await engine.executeToolCall(pm.id, 'tb_task_update', {
+      const selfApprove = await engine.executeToolCall(pm.id, 'tc_task_update', {
         requestId: 'self-app',
         taskId: reviewTask.id,
         action: 'approve',
@@ -1219,7 +1219,7 @@ workspace:
       expect(selfApprove.error.code).toBe('task/self-review-forbidden')
 
       // 4. Max Rejection Guardrail (maxTaskRejections = 2): 2nd rejection auto-blocks & escalates to @human
-      const rej1 = await engine.executeToolCall(qa.id, 'tb_task_update', {
+      const rej1 = await engine.executeToolCall(qa.id, 'tc_task_update', {
         requestId: 'rej-1',
         taskId: reviewTask.id,
         action: 'request_changes',
@@ -1229,7 +1229,7 @@ workspace:
       expect(engine.store.getTask(reviewTask.id)?.status).toBe('in_progress')
       expect(engine.store.getTask(reviewTask.id)?.rejectionCount).toBe(1)
 
-      const rej2 = await engine.executeToolCall(qa.id, 'tb_task_update', {
+      const rej2 = await engine.executeToolCall(qa.id, 'tc_task_update', {
         requestId: 'rej-2',
         taskId: reviewTask.id,
         action: 'request_changes',
@@ -1243,15 +1243,15 @@ workspace:
 
       // Complete t1 -> now dev-1 can claim t2
       await engine.reviewTask({ teamId: team.id, taskId: t1Id, approved: true, reviewerActor: 'human' })
-      const okClaim = await engine.executeToolCall(dev.id, 'tb_task_claim', { requestId: 'claim-ok', taskId: t2Id })
+      const okClaim = await engine.executeToolCall(dev.id, 'tc_task_claim', { requestId: 'claim-ok', taskId: t2Id })
       expect(okClaim.ok).toBe(true)
       expect(engine.store.getTask(t2Id)?.status).toBe('in_progress')
 
       // 5. Auto-Handoff Hop Guardrail (maxAutoHandoffHops = 2): 3rd consecutive agent wakeup pauses and alerts @human
       // Note: human reviewTask above reset hops to 0.
-      const hop1 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'hop-1', body: '@dev-1 step 1' })
-      const hop2 = await engine.executeToolCall(dev.id, 'tb_post', { requestId: 'hop-2', body: '@qa-1 step 2' })
-      const hop3 = await engine.executeToolCall(qa.id, 'tb_post', { requestId: 'hop-3', body: '@pm-1 step 3' })
+      const hop1 = await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'hop-1', body: '@dev-1 step 1' })
+      const hop2 = await engine.executeToolCall(dev.id, 'tc_post', { requestId: 'hop-2', body: '@qa-1 step 2' })
+      const hop3 = await engine.executeToolCall(qa.id, 'tc_post', { requestId: 'hop-3', body: '@pm-1 step 3' })
       expect(hop1.ok).toBe(true)
       expect(hop2.ok).toBe(true)
       expect(hop3.ok).toBe(true)
@@ -1263,7 +1263,7 @@ workspace:
 
       // Human reply resets hop counter
       await engine.postHumanMessage({ teamId: team.id, body: '@pm-1 continue please' })
-      const hopAfterReset = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'hop-reset-1', body: '@dev-1 resumed' })
+      const hopAfterReset = await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'hop-reset-1', body: '@dev-1 resumed' })
       expect(hopAfterReset.ok).toBe(true)
       if (!hopAfterReset.ok) throw new Error('expected ok')
       expect((hopAfterReset.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBeUndefined()
@@ -1281,7 +1281,7 @@ workspace:
       const allTpls = await engine.listWorkflowTemplates()
       expect(allTpls.some(t => t.id === savedTpl.id && !t.builtin)).toBe(true)
 
-      const wsDir2 = await makeTempDir('tb-wf-proj2-')
+      const wsDir2 = await makeTempDir('tc-wf-proj2-')
       const team2 = await engine.initTeam({
         workspaceId: 'ws-wf-2',
         name: 'Second Project',
@@ -1305,17 +1305,17 @@ workspace:
   })
 
   it('auto-notifies & wakes task owner in Main stream after Agent/Human review and supports safe Option C+B merge to main', async () => {
-    const dataDir = await makeTempDir('tb-merge-data-')
-    const gitRepoDir = await makeTempDir('tb-merge-repo-')
+    const dataDir = await makeTempDir('tc-merge-data-')
+    const gitRepoDir = await makeTempDir('tc-merge-repo-')
     await writeFile(join(gitRepoDir, 'README.md'), 'line-1\n', 'utf8')
     execFileSync('git', ['init'], { cwd: gitRepoDir, windowsHide: true })
     execFileSync('git', ['config', 'user.email', 'team@example.com'], { cwd: gitRepoDir, windowsHide: true })
-    execFileSync('git', ['config', 'user.name', 'Team Buddy'], { cwd: gitRepoDir, windowsHide: true })
+    execFileSync('git', ['config', 'user.name', 'Team Craft'], { cwd: gitRepoDir, windowsHide: true })
     execFileSync('git', ['add', '.'], { cwd: gitRepoDir, windowsHide: true })
     execFileSync('git', ['commit', '-m', 'init'], { cwd: gitRepoDir, windowsHide: true })
 
     const deliveredPromptsByMember = new Map<string, string[]>()
-    let engine!: TeamBuddyEngine
+    let engine!: TeamCraftEngine
 
     const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
       const list = deliveredPromptsByMember.get(session.memberId) ?? []
@@ -1324,7 +1324,7 @@ workspace:
       queue.push({ type: 'message.final', text: 'Ack.' })
     })
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -1348,7 +1348,7 @@ workspace:
       execFileSync('git', ['add', 'spec.md'], { cwd: devWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'docs: add spec'], { cwd: devWt, windowsHide: true })
 
-      const ho = await engine.executeToolCall(dev.id, 'tb_handoff', {
+      const ho = await engine.executeToolCall(dev.id, 'tc_handoff', {
         requestId: 'ho-spec',
         toHandle: 'qa-1',
         artifacts: ['spec.md'],
@@ -1365,9 +1365,9 @@ workspace:
         await new Promise(r => setTimeout(r, 25))
       }
 
-      // 2. qa-1 approves via tb_task_update -> Main stream receives approval notice & dev-1 is automatically woken up!
+      // 2. qa-1 approves via tc_task_update -> Main stream receives approval notice & dev-1 is automatically woken up!
       // Main workspace still does NOT have spec.md yet (Option C: intermediate reviews stay off main branch)
-      const approveRes = await engine.executeToolCall(qa.id, 'tb_task_update', {
+      const approveRes = await engine.executeToolCall(qa.id, 'tc_task_update', {
         requestId: 'qa-approve-1',
         taskId: reviewTaskId,
         action: 'approve',
@@ -1398,7 +1398,7 @@ workspace:
       await writeFile(join(devWt, 'feature.txt'), 'v1 feature\n', 'utf8')
       execFileSync('git', ['add', 'feature.txt'], { cwd: devWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'feat: add feature'], { cwd: devWt, windowsHide: true })
-      const hoHuman = await engine.executeToolCall(dev.id, 'tb_handoff', {
+      const hoHuman = await engine.executeToolCall(dev.id, 'tc_handoff', {
         requestId: 'ho-human-final',
         toHandle: 'human',
         artifacts: ['feature.txt'],
@@ -1432,7 +1432,7 @@ workspace:
       ).toBe(true)
 
       // Explicit wakeOwner: true opts into waking the original owner
-      const hoWakeOptIn = await engine.executeToolCall(dev.id, 'tb_handoff', {
+      const hoWakeOptIn = await engine.executeToolCall(dev.id, 'tc_handoff', {
         requestId: 'ho-human-wake-optin',
         toHandle: 'human',
         summary: 'Follow-up check requiring owner wake',
@@ -1462,7 +1462,7 @@ workspace:
       execFileSync('git', ['add', 'README.md'], { cwd: devWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'dev: conflicting readme'], { cwd: devWt, windowsHide: true })
 
-      const hoConflict = await engine.executeToolCall(dev.id, 'tb_handoff', {
+      const hoConflict = await engine.executeToolCall(dev.id, 'tc_handoff', {
         requestId: 'ho-conflict',
         toHandle: 'human',
         artifacts: ['README.md'],
@@ -1475,16 +1475,16 @@ workspace:
 
       await expect(engine.mergeTaskToMain({ teamId: team.id, taskId: conflictTaskId })).rejects.toThrow(/Merge conflict/)
       // Main workspace must be cleanly aborted (no unmerged files left behind)
-      expect(await engine.worktrees.listBusinessDirtyFiles(gitRepoDir, ['.team-buddy/'])).toEqual([])
+      expect(await engine.worktrees.listBusinessDirtyFiles(gitRepoDir, ['.team-craft/'])).toEqual([])
       expect((await readFile(join(gitRepoDir, 'README.md'), 'utf8')).trim()).toBe('main-conflict-line')
     } finally {
       await engine.stop()
     }
   })
 
-  it('auto-scans workspace into .team-buddy/PROJECT.md on initTeam, injects ProjectSpec into prompts/tb_context, and supports manual rescan & save', async () => {
-    const dataDir = await makeTempDir('tb-proj-spec-data-')
-    const wsDir = await makeTempDir('tb-proj-spec-ws-')
+  it('auto-scans workspace into .team-craft/PROJECT.md on initTeam, injects ProjectSpec into prompts/tc_context, and supports manual rescan & save', async () => {
+    const dataDir = await makeTempDir('tc-proj-spec-data-')
+    const wsDir = await makeTempDir('tc-proj-spec-ws-')
 
     await mkdir(join(wsDir, 'src'), { recursive: true })
     await mkdir(join(wsDir, 'docs', 'prd'), { recursive: true })
@@ -1503,13 +1503,13 @@ workspace:
     )
 
     let capturedPrompt = ''
-    let engine!: TeamBuddyEngine
+    let engine!: TeamCraftEngine
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, batch, queue) => {
       capturedPrompt = batch.prompt
       queue.push({ type: 'message.final', text: 'Done.' })
     })
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -1520,8 +1520,8 @@ workspace:
     try {
       const team = await engine.initTeam({ workspaceId: 'ws-spec', name: 'Demo App', workspacePath: wsDir })
 
-      // 1. initTeam auto-scanned existing directories & package.json into `.team-buddy/PROJECT.md`
-      const diskSpec = await readFile(join(wsDir, '.team-buddy', 'PROJECT.md'), 'utf8')
+      // 1. initTeam auto-scanned existing directories & package.json into `.team-craft/PROJECT.md`
+      const diskSpec = await readFile(join(wsDir, '.team-craft', 'PROJECT.md'), 'utf8')
       expect(diskSpec).toContain('# Project Specification: Demo App')
       expect(diskSpec).toContain('src/')
       expect(diskSpec).toContain('docs/')
@@ -1534,7 +1534,7 @@ workspace:
       const snap1 = await engine.getSnapshot(team.id)
       expect(snap1.projectSpecContent).toBe(diskSpec)
 
-      // 2. Waking a member injects `ProjectSpec:` into its dynamic prompt and `tb_context` returns `projectSpec`
+      // 2. Waking a member injects `ProjectSpec:` into its dynamic prompt and `tc_context` returns `projectSpec`
       const dev = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'dev-spec' })
       await engine.postHumanMessage({ teamId: team.id, body: '@dev-spec inspect project structure' })
       for (let i = 0; i < 60; i++) {
@@ -1544,11 +1544,11 @@ workspace:
       expect(capturedPrompt).toContain('ProjectSpec:')
       expect(capturedPrompt).toContain('# Project Specification: Demo App')
 
-      const ctxRes = await engine.executeToolCall(dev.id, 'tb_context', {})
+      const ctxRes = await engine.executeToolCall(dev.id, 'tc_context', {})
       expect(ctxRes.ok).toBe(true)
       if (!ctxRes.ok) throw new Error('expected ok')
       const ctxVal = ctxRes.value as { projectSpec: { path: string; content: string } }
-      expect(ctxVal.projectSpec.path).toBe('.team-buddy/PROJECT.md')
+      expect(ctxVal.projectSpec.path).toBe('.team-craft/PROJECT.md')
       expect(ctxVal.projectSpec.content).toContain('docs/prd/')
 
       // 3. Adding a new folder and calling scanProjectSpec regenerates draft without mutating disk until saved
@@ -1558,9 +1558,9 @@ workspace:
       expect(rescanned.content).toContain('analytics/')
       expect(rescanned.content).toContain('q1.md')
       expect(rescanned.summary.dirCount).toBeGreaterThanOrEqual(4)
-      expect(await readFile(join(wsDir, '.team-buddy', 'PROJECT.md'), 'utf8')).not.toContain('analytics/')
+      expect(await readFile(join(wsDir, '.team-craft', 'PROJECT.md'), 'utf8')).not.toContain('analytics/')
 
-      // 4. Saving edited spec writes `.team-buddy/PROJECT.md` and reflects in snapshot
+      // 4. Saving edited spec writes `.team-craft/PROJECT.md` and reflects in snapshot
       await engine.saveProjectSpec(team.id, `${rescanned.content}\n## Extra Rule\n- Put quarterly data in analytics/\n`)
       const snap2 = await engine.getSnapshot(team.id)
       expect(snap2.projectSpecContent).toContain('Put quarterly data in analytics/')
@@ -1641,9 +1641,9 @@ workspace:
     expect(formatted).toContain('Command failed: codex --version')
   })
 
-  it('preserves binding across archive/rebuild, recovers cold-start memory via handover, exposes tb_memory_* and event-driven tb_team_summary, and defaults idleDisposeMs to 30m', async () => {
-    const dataDir = await makeTempDir('tb-memory-data-')
-    const wsDir = await makeTempDir('tb-memory-ws-')
+  it('preserves binding across archive/rebuild, recovers cold-start memory via handover, exposes tc_memory_* and event-driven tc_team_summary, and defaults idleDisposeMs to 30m', async () => {
+    const dataDir = await makeTempDir('tc-memory-data-')
+    const wsDir = await makeTempDir('tc-memory-ws-')
     await writeFile(join(wsDir, 'README.md'), '# Memory Test Repo\n', 'utf8')
 
     let nextStartMode: 'auto' | 'force_fallback_fresh' = 'auto'
@@ -1710,7 +1710,7 @@ workspace:
       },
     }
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -1741,13 +1741,13 @@ workspace:
       const boundAfterFirst = engine.store.getMember(dev.id)
       expect(boundAfterFirst?.binding?.threadId).toBe(`th-initial-${dev.id}`)
 
-      // 2. Member writes own task memory (`memory.md` + `notes/auth.md`) via tb_memory_write & reads via tb_memory_read
-      const writeIdx = await engine.executeToolCall(dev.id, 'tb_memory_write', {
+      // 2. Member writes own task memory (`memory.md` + `notes/auth.md`) via tc_memory_write & reads via tc_memory_read
+      const writeIdx = await engine.executeToolCall(dev.id, 'tc_memory_write', {
         requestId: 'mem-1',
         content: '# Dev Memory\n- Auth service uses JWT RS256\n- Next: add refresh endpoint',
       })
       expect(writeIdx.ok).toBe(true)
-      const dupWrite = await engine.executeToolCall(dev.id, 'tb_memory_write', {
+      const dupWrite = await engine.executeToolCall(dev.id, 'tc_memory_write', {
         requestId: 'mem-1',
         mode: 'append',
         content: 'should not double-append',
@@ -1755,21 +1755,21 @@ workspace:
       expect(dupWrite.ok).toBe(true)
       if (dupWrite.ok) expect((dupWrite.value as { committed: boolean }).committed).toBe(false)
 
-      const writeNote = await engine.executeToolCall(dev.id, 'tb_memory_write', {
+      const writeNote = await engine.executeToolCall(dev.id, 'tc_memory_write', {
         requestId: 'mem-note-1',
         note: 'auth-flow',
         content: 'Detailed token rotation notes.',
       })
       expect(writeNote.ok).toBe(true)
 
-      const tooLarge = await engine.executeToolCall(dev.id, 'tb_memory_write', {
+      const tooLarge = await engine.executeToolCall(dev.id, 'tc_memory_write', {
         requestId: 'mem-too-big',
         content: 'x'.repeat(9 * 1024),
       })
       expect(tooLarge.ok).toBe(false)
       if (!tooLarge.ok) expect(tooLarge.error.code).toBe('memory/too-large')
 
-      const readIdx = await engine.executeToolCall(dev.id, 'tb_memory_read', {})
+      const readIdx = await engine.executeToolCall(dev.id, 'tc_memory_read', {})
       expect(readIdx.ok).toBe(true)
       if (readIdx.ok) {
         const val = readIdx.value as { content: string; notes: string[] }
@@ -1787,7 +1787,7 @@ workspace:
         ownerMemberId: pm.id,
         reviewerMemberId: 'human',
       })
-      await engine.executeToolCall(pm.id, 'tb_task_update', {
+      await engine.executeToolCall(pm.id, 'tc_task_update', {
         requestId: 'pm-submit-1',
         taskId: pmTask.id,
         action: 'submit',
@@ -1802,22 +1802,22 @@ workspace:
         note: 'Looks great',
       })
 
-      // Dev queries team rolling summary via tb_team_summary (filtered & unfiltered)
-      const summaryAll = await engine.executeToolCall(dev.id, 'tb_team_summary', { limit: 10 })
+      // Dev queries team rolling summary via tc_team_summary (filtered & unfiltered)
+      const summaryAll = await engine.executeToolCall(dev.id, 'tc_team_summary', { limit: 10 })
       expect(summaryAll.ok).toBe(true)
       if (summaryAll.ok) {
         const val = summaryAll.value as { entries: Array<{ kind: string; actorHandle: string; title: string }> }
         expect(val.entries.some(e => e.kind === 'task_submitted' && e.actorHandle === 'pm1')).toBe(true)
         expect(val.entries.some(e => e.kind === 'task_reviewed' && e.actorHandle === 'human')).toBe(true)
       }
-      const summaryByPm = await engine.executeToolCall(dev.id, 'tb_team_summary', { memberHandle: 'pm1', stage: 'prd' })
+      const summaryByPm = await engine.executeToolCall(dev.id, 'tc_team_summary', { memberHandle: 'pm1', stage: 'prd' })
       expect(summaryByPm.ok).toBe(true)
       if (summaryByPm.ok) {
         const val = summaryByPm.value as { entries: Array<{ actorHandle: string }> }
         expect(val.entries.length).toBeGreaterThanOrEqual(1)
         expect(val.entries.every(e => e.actorHandle === 'pm1')).toBe(true)
       }
-      const diskSummary = await readFile(join(wsDir, '.team-buddy', 'SUMMARY.md'), 'utf8')
+      const diskSummary = await readFile(join(wsDir, '.team-craft', 'SUMMARY.md'), 'utf8')
       expect(diskSummary).toContain('Write PRD for Auth')
 
       // 4. Archive dev1 -> rebuildMemberSession MUST preserve binding -> next wake resumes natively WITHOUT handover noise
@@ -1869,7 +1869,7 @@ workspace:
     }
   })
 
-  it('smart-buckets deliveries by sender/thread/task with P0>P1>P2 priority, supports tb_queue_claim without re-delivery, rolls back claimed items on run failure, and preserves declined steer', async () => {
+  it('smart-buckets deliveries by sender/thread/task with P0>P1>P2 priority, supports tc_queue_claim without re-delivery, rolls back claimed items on run failure, and preserves declined steer', async () => {
     // Part A: Pure planner invariants
     const mainThread = { id: 'th-main', teamId: 't1', kind: 'main' as const, title: 'Main', participants: [], closed: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
     const dmThread = { id: 'th-dm', teamId: 't1', kind: 'dm' as const, title: 'dev1', participants: ['m-dev'], closed: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
@@ -1917,9 +1917,9 @@ workspace:
     expect(plan.queuedBuckets[1]?.messages.length).toBe(2) // pm1's two main messages merged!
     expect(plan.queuedBuckets[2]?.fromHandles).toEqual(['qa1'])
 
-    // Part B: End-to-end engine queue ordering, tb_queue_claim, rollback on failure, and declined steer preservation
-    const dataDir = await makeTempDir('tb-queue-data-')
-    const wsDir = await makeTempDir('tb-queue-ws-')
+    // Part B: End-to-end engine queue ordering, tc_queue_claim, rollback on failure, and declined steer preservation
+    const dataDir = await makeTempDir('tc-queue-data-')
+    const wsDir = await makeTempDir('tc-queue-ws-')
     await writeFile(join(wsDir, 'README.md'), '# Queue Test\n', 'utf8')
 
     const gates: Array<{ resolve: (outcome?: 'ok' | 'fail') => void }> = []
@@ -1976,7 +1976,7 @@ workspace:
       },
     }
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -2012,8 +2012,8 @@ workspace:
       await waitForPromptCount(1)
 
       // While Turn 1 is active: pm1 (P2), qa1 (P2), and human (P0 with steer=true!) all @dev1
-      await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pm-q-1', body: '@dev1 build export feature (pm)' })
-      await engine.executeToolCall(qa.id, 'tb_post', { requestId: 'qa-q-1', body: '@dev1 fix timeout bug (qa)' })
+      await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'pm-q-1', body: '@dev1 build export feature (pm)' })
+      await engine.executeToolCall(qa.id, 'tc_post', { requestId: 'qa-q-1', body: '@dev1 fix timeout bug (qa)' })
       await engine.postHumanMessage({ teamId: team.id, body: '@dev1 URGENT human override first', steer: true })
 
       // Wait briefly for steerActiveMember to be invoked and declined cleanly
@@ -2037,11 +2037,11 @@ workspace:
       expect(prompt2).toContain('from:@pm1')
       expect(prompt2).toContain('from:@qa1')
 
-      // Extract pm1's queueId from the Queued Next radar and claim it via tb_queue_claim during Turn 2
+      // Extract pm1's queueId from the Queued Next radar and claim it via tc_queue_claim during Turn 2
       const pmLine = prompt2.split('\n').find(l => l.includes('from:@pm1'))!
       const pmQueueId = pmLine.match(/\[(q-[a-zA-Z0-9-]+)\s*\|/)![1]!
 
-      const claimRes = await engine.executeToolCall(dev.id, 'tb_queue_claim', {
+      const claimRes = await engine.executeToolCall(dev.id, 'tc_queue_claim', {
         requestId: 'claim-pm-1',
         queueIds: [pmQueueId],
       })
@@ -2054,7 +2054,7 @@ workspace:
       }
 
       // Duplicate requestId must be idempotent
-      const dupClaim = await engine.executeToolCall(dev.id, 'tb_queue_claim', {
+      const dupClaim = await engine.executeToolCall(dev.id, 'tc_queue_claim', {
         requestId: 'claim-pm-1',
         queueIds: [pmQueueId],
       })
@@ -2073,12 +2073,12 @@ workspace:
       expect(prompt3).not.toContain('build export feature (pm)')
 
       // Now test rollback on failure: while Turn 3 is running, pm1 sends a new task; dev1 claims it, then Turn 3 CRASHES
-      await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pm-q-rollback', body: '@dev1 must survive crash rollback' })
+      await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'pm-q-rollback', body: '@dev1 must survive crash rollback' })
       const snapBeforeRollbackClaim = await engine.getSnapshot(team.id)
       expect(snapBeforeRollbackClaim.members.find(m => m.id === dev.id)?.pendingQueueCount).toBe(1)
       const pendingBeforeCrash = engine.store.listPendingDeliveries(team.id).filter(d => d.memberId === dev.id)
       expect(pendingBeforeCrash.length).toBe(1)
-      const claimBeforeCrash = await engine.executeToolCall(dev.id, 'tb_queue_claim', {
+      const claimBeforeCrash = await engine.executeToolCall(dev.id, 'tc_queue_claim', {
         requestId: 'claim-before-crash',
         queueIds: [pendingBeforeCrash[0]!.id],
       })
@@ -2154,8 +2154,8 @@ workspace:
 
     // Part B: End-to-end 3-trigger deferred release (Trigger 1: structured task; Trigger 2: run end; Trigger 3: timeout cap)
     // Use real Git repos so A, B, and C each get isolated worktrees and can run in parallel (not blocked by non-git dir write lock).
-    const dataDir = await makeTempDir('tb-defer-data-')
-    const wsDir = await makeTempDir('tb-defer-ws-')
+    const dataDir = await makeTempDir('tc-defer-data-')
+    const wsDir = await makeTempDir('tc-defer-ws-')
     await writeFile(join(wsDir, 'README.md'), '# Defer Test\n', 'utf8')
     execFileSync('git', ['init'], { cwd: wsDir, windowsHide: true })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir, windowsHide: true })
@@ -2210,7 +2210,7 @@ workspace:
     }
 
     // Engine 1: long defer cap (30s) to prove Trigger 1 & Trigger 2 fire immediately without waiting for timeout
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -2238,12 +2238,12 @@ workspace:
       await waitPrompts(a.id, 1)
 
       // A posts background details to B -> MUST be deferred (B stays idle while A is still running)
-      await engine.executeToolCall(a.id, 'tb_post', { requestId: 'a-post-b', body: '@b1 details: use PKCE + RS256' })
+      await engine.executeToolCall(a.id, 'tc_post', { requestId: 'a-post-b', body: '@b1 details: use PKCE + RS256' })
       await new Promise(r => setTimeout(r, 80))
       expect(promptsByMember.get(b.id)?.length ?? 0).toBe(0)
 
       // Trigger 1: A creates structured task for B (while A is STILL running!) -> B MUST wake IMMEDIATELY with BOTH messages coalesced!
-      await engine.executeToolCall(a.id, 'tb_task_create', {
+      await engine.executeToolCall(a.id, 'tc_task_create', {
         requestId: 'a-task-b',
         title: 'Implement PKCE Auth',
         description: 'Build PKCE auth endpoint',
@@ -2256,7 +2256,7 @@ workspace:
       expect(bPrompt).toContain('Implement PKCE Auth')
 
       // Trigger 2: A posts plain status message to C (no task created) -> C stays deferred while A is running, then wakes IMMEDIATELY when A finishes!
-      await engine.executeToolCall(a.id, 'tb_post', { requestId: 'a-post-c', body: '@c1 heads up, auth work started' })
+      await engine.executeToolCall(a.id, 'tc_post', { requestId: 'a-post-c', body: '@c1 heads up, auth work started' })
       await new Promise(r => setTimeout(r, 80))
       expect(promptsByMember.get(c.id)?.length ?? 0).toBe(0)
 
@@ -2274,8 +2274,8 @@ workspace:
     }
 
     // Trigger 3: Short safety timeout cap (200ms) releases plain message even if sender stays running
-    const dataDir2 = await makeTempDir('tb-defer-cap-data-')
-    const wsDir2 = await makeTempDir('tb-defer-cap-ws-')
+    const dataDir2 = await makeTempDir('tc-defer-cap-data-')
+    const wsDir2 = await makeTempDir('tc-defer-cap-ws-')
     await writeFile(join(wsDir2, 'README.md'), '# Defer Cap Test\n', 'utf8')
     execFileSync('git', ['init'], { cwd: wsDir2, windowsHide: true })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir2, windowsHide: true })
@@ -2285,7 +2285,7 @@ workspace:
     promptsByMember.clear()
     memberGates.clear()
 
-    const engine2 = new TeamBuddyEngine({
+    const engine2 = new TeamCraftEngine({
       dataDir: dataDir2,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -2300,7 +2300,7 @@ workspace:
 
       await engine2.postHumanMessage({ teamId: team2.id, body: '@a2 start long run' })
       await waitPrompts(a2.id, 1)
-      await engine2.executeToolCall(a2.id, 'tb_post', { requestId: 'a2-post-b2', body: '@b2 inspect logs in parallel' })
+      await engine2.executeToolCall(a2.id, 'tc_post', { requestId: 'a2-post-b2', body: '@b2 inspect logs in parallel' })
       // Initially deferred
       expect(promptsByMember.get(b2.id)?.length ?? 0).toBe(0)
       // Automatically released by 200ms safety timeout while a2 is STILL running!
@@ -2315,9 +2315,9 @@ workspace:
     }
   })
 
-  it('enforces Triad Contract gates (tb_verify_run, independent validator tests, checklist, auditor final summary, debate guardrails) and propagates evidence + git diff', async () => {
-    const dataDir = await makeTempDir('tb-triad-data-')
-    const wsDir = await makeTempDir('tb-triad-ws-')
+  it('enforces Triad Contract gates (tc_verify_run, independent validator tests, checklist, auditor final summary, debate guardrails) and propagates evidence + git diff', async () => {
+    const dataDir = await makeTempDir('tc-triad-data-')
+    const wsDir = await makeTempDir('tc-triad-ws-')
     await writeFile(join(wsDir, 'README.md'), '# Triad Repo\n', 'utf8')
     await writeFile(
       join(wsDir, 'package.json'),
@@ -2333,7 +2333,7 @@ workspace:
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       queue.push({ type: 'message.final', text: 'Done.' })
     })
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -2378,7 +2378,7 @@ workspace:
       const validator = await engine.addMember({ teamId: team.id, roleId: 'triad-validator', runtime: 'codex', handle: 'validator-1' })
 
       // 4. Upfront contract handoff to @human is ALLOWED without final verification evidence
-      const contractHandoff = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+      const contractHandoff = await engine.executeToolCall(auditor.id, 'tc_handoff', {
         requestId: 'triad-contract-1',
         toHandle: 'human',
         nextStage: 'contract',
@@ -2396,7 +2396,7 @@ workspace:
       expect(contractSummaries.length).toBe(1)
 
       // 5. Intra-role debate guardrails: Builder -> Builder debate forbidden; Auditor debate > maxDebateRounds forbidden
-      const builderDebate = await engine.executeToolCall(builder1.id, 'tb_handoff', {
+      const builderDebate = await engine.executeToolCall(builder1.id, 'tc_handoff', {
         requestId: 'triad-builder-debate',
         toHandle: 'builder-2',
         debateRound: 1,
@@ -2405,7 +2405,7 @@ workspace:
       expect(builderDebate.ok).toBe(false)
       if (!builderDebate.ok) expect(builderDebate.error.code).toBe('triad/builder-debate-forbidden')
 
-      const auditorDebateOk = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+      const auditorDebateOk = await engine.executeToolCall(auditor.id, 'tc_handoff', {
         requestId: 'triad-auditor-debate-1',
         toHandle: 'auditor-2',
         debateRound: 2,
@@ -2413,7 +2413,7 @@ workspace:
       })
       expect(auditorDebateOk.ok).toBe(true)
 
-      const auditorDebateExceeded = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+      const auditorDebateExceeded = await engine.executeToolCall(auditor.id, 'tc_handoff', {
         requestId: 'triad-auditor-debate-3',
         toHandle: 'auditor-2',
         debateRound: 3,
@@ -2428,7 +2428,7 @@ workspace:
       execFileSync('git', ['add', 'greet.js'], { cwd: builderWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'feat: add greet helper'], { cwd: builderWt, windowsHide: true })
 
-      const buildToVal = await engine.executeToolCall(builder1.id, 'tb_handoff', {
+      const buildToVal = await engine.executeToolCall(builder1.id, 'tc_handoff', {
         requestId: 'triad-build-to-val',
         toHandle: 'validator-1',
         nextStage: 'validate',
@@ -2439,8 +2439,8 @@ workspace:
       expect(buildToVal.ok).toBe(true)
       const valTaskId = (buildToVal.value as { reviewTaskId: string }).reviewTaskId
 
-      // 7. Validator CANNOT approve without Host tb_verify_run
-      const valNoVerify = await engine.executeToolCall(validator.id, 'tb_task_update', {
+      // 7. Validator CANNOT approve without Host tc_verify_run
+      const valNoVerify = await engine.executeToolCall(validator.id, 'tc_task_update', {
         requestId: 'triad-val-no-verify',
         taskId: valTaskId,
         action: 'approve',
@@ -2449,8 +2449,8 @@ workspace:
       expect(valNoVerify.ok).toBe(false)
       if (!valNoVerify.ok) expect(valNoVerify.error.code).toBe('triad/verification-required')
 
-      // 8. Validator runs tb_verify_run with nonexistent test file -> rejected
-      const valMissingTest = await engine.executeToolCall(validator.id, 'tb_verify_run', {
+      // 8. Validator runs tc_verify_run with nonexistent test file -> rejected
+      const valMissingTest = await engine.executeToolCall(validator.id, 'tc_verify_run', {
         requestId: 'triad-val-missing-test',
         taskId: valTaskId,
         validatorTestFiles: ['tests/nonexistent.spec.js'],
@@ -2458,7 +2458,7 @@ workspace:
       expect(valMissingTest.ok).toBe(false)
       if (!valMissingTest.ok) expect(valMissingTest.error.code).toBe('verify/missing-test-file')
 
-      // 9. Validator merges Builder's commit, writes real independent test, commits, and runs tb_verify_run
+      // 9. Validator merges Builder's commit, writes real independent test, commits, and runs tc_verify_run
       const valWt = validator.worktree!.path
       const valTask = engine.store.getTask(valTaskId)!
       execFileSync('git', ['merge', '--no-edit', valTask.sourceCommitSha!], { cwd: valWt, windowsHide: true })
@@ -2467,7 +2467,7 @@ workspace:
       execFileSync('git', ['add', '.'], { cwd: valWt, windowsHide: true })
       execFileSync('git', ['commit', '-m', 'test: independent validator tests'], { cwd: valWt, windowsHide: true })
 
-      const verifyRes = await engine.executeToolCall(validator.id, 'tb_verify_run', {
+      const verifyRes = await engine.executeToolCall(validator.id, 'tc_verify_run', {
         requestId: 'triad-val-verify-ok',
         taskId: valTaskId,
         validatorTestFiles: ['tests/validator-greet.spec.js'],
@@ -2481,7 +2481,7 @@ workspace:
       expect(verifiedTask.verificationEvidence?.diffStat?.filesChanged).toBeGreaterThanOrEqual(2)
 
       // 10. Validator CANNOT approve with a `fail` checklist item
-      const valFailChecklist = await engine.executeToolCall(validator.id, 'tb_task_update', {
+      const valFailChecklist = await engine.executeToolCall(validator.id, 'tc_task_update', {
         requestId: 'triad-val-fail-item',
         taskId: valTaskId,
         action: 'approve',
@@ -2491,7 +2491,7 @@ workspace:
       if (!valFailChecklist.ok) expect(valFailChecklist.error.code).toBe('triad/checklist-has-failures')
 
       // 11. Validator approves with passing checklist and hands off to Auditor for final_audit
-      const valApproveOk = await engine.executeToolCall(validator.id, 'tb_task_update', {
+      const valApproveOk = await engine.executeToolCall(validator.id, 'tc_task_update', {
         requestId: 'triad-val-approve-ok',
         taskId: valTaskId,
         action: 'approve',
@@ -2502,7 +2502,7 @@ workspace:
       })
       expect(valApproveOk.ok).toBe(true)
 
-      const valToAud = await engine.executeToolCall(validator.id, 'tb_handoff', {
+      const valToAud = await engine.executeToolCall(validator.id, 'tc_handoff', {
         requestId: 'triad-val-to-aud',
         toHandle: 'auditor-1',
         taskId: valTaskId,
@@ -2516,7 +2516,7 @@ workspace:
       expect(engine.store.getTask(finalAuditTaskId)?.verificationEvidence?.allPassed).toBe(true)
 
       // 12. Auditor CANNOT submit final_audit to @human without `auditSummary`
-      const audNoSummary = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+      const audNoSummary = await engine.executeToolCall(auditor.id, 'tc_handoff', {
         requestId: 'triad-aud-no-summary',
         toHandle: 'human',
         taskId: finalAuditTaskId,
@@ -2528,7 +2528,7 @@ workspace:
       if (!audNoSummary.ok) expect(audNoSummary.error.code).toBe('triad/audit-summary-required')
 
       // 13. Auditor submits final_audit to @human with auditSummary + risks -> full evidence propagated + getTaskDiff works
-      const audToHuman = await engine.executeToolCall(auditor.id, 'tb_handoff', {
+      const audToHuman = await engine.executeToolCall(auditor.id, 'tc_handoff', {
         requestId: 'triad-aud-to-human',
         toHandle: 'human',
         taskId: finalAuditTaskId,
@@ -2555,8 +2555,8 @@ workspace:
   })
 
   it('pushes Shared Blackboard updates automatically on next turn via per-member cursor and live-steers running teammates on breaking posts', async () => {
-    const dataDir = await makeTempDir('tb-bb-data-')
-    const wsDir = await makeTempDir('tb-bb-ws-')
+    const dataDir = await makeTempDir('tc-bb-data-')
+    const wsDir = await makeTempDir('tc-bb-ws-')
     await writeFile(join(wsDir, 'README.md'), '# Blackboard Repo\n', 'utf8')
     execFileSync('git', ['init'], { cwd: wsDir, windowsHide: true })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir, windowsHide: true })
@@ -2622,7 +2622,7 @@ workspace:
       throw new Error(`Timed out waiting for ${expected} prompts for ${memberId}`)
     }
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -2646,7 +2646,7 @@ workspace:
       expect(queuePrompts.get(mB.id)![0]!).toContain('project_spec_updated')
 
       // 3. While mB is STILL running (mC is idle), mA posts a BREAKING blackboard update
-      const bbRes = await engine.executeToolCall(mA.id, 'tb_blackboard_post', {
+      const bbRes = await engine.executeToolCall(mA.id, 'tc_blackboard_post', {
         requestId: 'bb-breaking-1',
         topic: 'API /orders payload changed',
         summary: 'Renamed totalAmount -> totalCents (integer)',
@@ -2814,7 +2814,7 @@ workspace:
       packPath: '/tmp/role',
       packHash: 'h1',
       config: {
-        apiVersion: 'team-buddy/v1',
+        apiVersion: 'team-craft/v1',
         kind: 'Role',
         id: 'triad-builder',
         name: 'Builder',
@@ -2827,7 +2827,7 @@ workspace:
         },
         capabilities: { fs: 'write', shell: 'full', network: false, mcp: ['team'] },
         skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
-        workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
+        workspace: { mode: 'worktree', branchPrefix: 'tc/', cleanup: 'keep' },
         budget: { maxTurnsPerRun: 12, maxTokensPerDay: 200000 },
       },
       charterContent: '# Builder',
@@ -2835,9 +2835,9 @@ workspace:
       skills: [],
       highRiskFlags: [],
     }
-    const mdWithOverride = renderAntigravityAgentMd(fakeRole, 'tb-m1', '# Charter', 'claude-opus-5-5-high')
+    const mdWithOverride = renderAntigravityAgentMd(fakeRole, 'tc-m1', '# Charter', 'claude-opus-5-5-high')
     expect(mdWithOverride).toContain('model: claude-opus-5-5-high')
-    const mdWithoutOverride = renderAntigravityAgentMd(fakeRole, 'tb-m1', '# Charter')
+    const mdWithoutOverride = renderAntigravityAgentMd(fakeRole, 'tc-m1', '# Charter')
     expect(mdWithoutOverride).toContain('model: gemini-4-neon-medium')
 
     // 4. DshRuntimeAdapter.listModels() reads ctx.llm (+ resolveModelInfo reasoning metadata) and start() applies modelOverride + reasoningEffort
@@ -2925,7 +2925,7 @@ workspace:
       { id: 'openai/gpt-4.1', label: 'GPT-4.1 (OpenAI)', provider: 'openai', modelId: 'gpt-4.1' },
     ])
 
-    const runtimeDir = await makeTempDir('tb-dsh-model-rt-')
+    const runtimeDir = await makeTempDir('tc-dsh-model-rt-')
     const mat = await dshAdapter.materialize({
       team: { id: 't1', workspaceId: 'w1', name: 'T', workspacePath: runtimeDir, createdAt: new Date().toISOString() },
       member: {
@@ -3008,8 +3008,8 @@ workspace:
     expect(createdAgentOptions[1]).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
     await dshAdapter.dispose(defaultSess)
 
-    // 5. TeamBuddyEngine.listRuntimeModels caches per runtime and supports force refresh
-    const dataDir = await makeTempDir('tb-models-cache-data-')
+    // 5. TeamCraftEngine.listRuntimeModels caches per runtime and supports force refresh
+    const dataDir = await makeTempDir('tc-models-cache-data-')
     let codexCalls = 0
     const mockCodex: RuntimeAdapter = {
       kind: 'codex',
@@ -3038,7 +3038,7 @@ workspace:
         throw new Error('unused')
       },
     }
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
@@ -3060,8 +3060,8 @@ workspace:
       expect(snap3.codex.models[0]?.id).toBe('gpt-6-luna-v2')
       expect(codexCalls).toBe(2)
 
-      // 6. TeamBuddyEngine.addMember persists reasoningEffort in SQLite
-      const ws = await makeTempDir('tb-reasoning-ws-')
+      // 6. TeamCraftEngine.addMember persists reasoningEffort in SQLite
+      const ws = await makeTempDir('tc-reasoning-ws-')
       const team = await engine.initTeam({ workspaceId: 'ws-re', name: 'RE Team', workspacePath: ws })
       const snapRoles = (await engine.getSnapshot(team.id)).roles
       const codexRole = snapRoles.find(r => r.config.runtime.allowed.includes('codex')) ?? snapRoles[0]!
@@ -3120,7 +3120,7 @@ workspace:
       },
     }
 
-    const runtimeDir = await makeTempDir('tb-dsh-events-')
+    const runtimeDir = await makeTempDir('tc-dsh-events-')
     const adapter = new DshRuntimeAdapter({ ctx: fakeDshCtx as never })
     const role: LoadedRolePack = {
       id: 'pm',
@@ -3128,7 +3128,7 @@ workspace:
       packPath: runtimeDir,
       packHash: 'h-ev',
       config: {
-        apiVersion: 'team-buddy/v1',
+        apiVersion: 'team-craft/v1',
         kind: 'Role',
         id: 'pm',
         name: 'PM',
@@ -3137,7 +3137,7 @@ workspace:
         runtime: { default: 'dsh', allowed: ['dsh'] },
         capabilities: { fs: 'read', shell: 'none', network: false, mcp: ['team'] },
         skills: { roots: ['./skills'], inheritWorkspaceSkills: false },
-        workspace: { mode: 'readonly', branchPrefix: 'tb/', cleanup: 'keep' },
+        workspace: { mode: 'readonly', branchPrefix: 'tc/', cleanup: 'keep' },
         budget: { maxTurnsPerRun: 4, maxTokensPerDay: 50000 },
       },
       charterContent: '# PM',
@@ -3190,7 +3190,7 @@ workspace:
     await adapter.deliver(sess, { deliveryId: 'd2', runId: 'r2', threadId: 'th1', prompt: 'ok turn' }, 'queue')
     emit('session/event', fakeSession, {
       type: 'tool/call',
-      data: { callId: 'c1', name: 'tb_post', arguments: '{"body":"hello"}' },
+      data: { callId: 'c1', name: 'tc_post', arguments: '{"body":"hello"}' },
     })
     emit('session/event', fakeSession, {
       type: 'tool/result',
@@ -3216,17 +3216,17 @@ workspace:
     expect(finals).toEqual([{ type: 'message.final', text: 'Done posting PRD.' }])
     expect(collected.some(e => e.type === 'error')).toBe(true)
     expect(collected.some(e => e.type === 'usage' && e.inputTokens === 320 && e.outputTokens === 85)).toBe(true)
-    expect(collected.some(e => e.type === 'tool.call' && e.name === 'tb_post')).toBe(true)
+    expect(collected.some(e => e.type === 'tool.call' && e.name === 'tc_post')).toBe(true)
     expect(collected.some(e => e.type === 'tool.result' && e.id === 'c1' && e.ok === true)).toBe(true)
   })
 
-  it('routes member-to-member tb_dm into Project Main Chat and avoids creating extra task threads', async () => {
-    const dataDir = await makeTempDir('tb-clean-threads-data-')
-    const wsDir = await makeTempDir('tb-clean-threads-ws-')
+  it('routes member-to-member tc_dm into Project Main Chat and avoids creating extra task threads', async () => {
+    const dataDir = await makeTempDir('tc-clean-threads-data-')
+    const wsDir = await makeTempDir('tc-clean-threads-ws-')
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       queue.push({ type: 'message.final', text: 'ack' })
     })
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3243,8 +3243,8 @@ workspace:
       const mainThread = engine.store.getMainThread(team.id)!
       expect(engine.store.listThreads(team.id).length).toBe(3) // main + product DM + architect DM
 
-      // 1. Member-to-member tb_dm routes into Main Chat instead of creating DM: @product <-> @architect
-      const dmPeerRes = await engine.executeToolCall(pm.id, 'tb_dm', {
+      // 1. Member-to-member tc_dm routes into Main Chat instead of creating DM: @product <-> @architect
+      const dmPeerRes = await engine.executeToolCall(pm.id, 'tc_dm', {
         requestId: 'dm-peer-1',
         recipient: 'architect',
         body: 'Please review the PRD table',
@@ -3253,8 +3253,8 @@ workspace:
       expect((dmPeerRes as { ok: true; value: { threadId: string; routedToMain: boolean } }).value.threadId).toBe(mainThread.id)
       expect((dmPeerRes as { ok: true; value: { routedToMain: boolean } }).value.routedToMain).toBe(true)
 
-      // 2. Member-to-human tb_dm posts into the member's own Human <-> Member DM thread (no duplicate DM thread)
-      const dmHumanRes = await engine.executeToolCall(pm.id, 'tb_dm', {
+      // 2. Member-to-human tc_dm posts into the member's own Human <-> Member DM thread (no duplicate DM thread)
+      const dmHumanRes = await engine.executeToolCall(pm.id, 'tc_dm', {
         requestId: 'dm-human-1',
         recipient: 'human',
         body: 'Private status update for human',
@@ -3262,7 +3262,7 @@ workspace:
       expect(dmHumanRes.ok).toBe(true)
       expect((dmHumanRes as { ok: true; value: { threadId: string } }).value.threadId).toBe(pm.dmThreadId)
 
-      // 3. Creating tasks via human API and tb_task_create binds to Main Chat and creates ZERO extra task threads
+      // 3. Creating tasks via human API and tc_task_create binds to Main Chat and creates ZERO extra task threads
       const t1 = await engine.createTask({
         teamId: team.id,
         title: 'Human task',
@@ -3272,7 +3272,7 @@ workspace:
       })
       expect(t1.threadId).toBe(mainThread.id)
 
-      const t2Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+      const t2Res = await engine.executeToolCall(pm.id, 'tc_task_create', {
         requestId: 'task-create-1',
         title: 'Agent task',
         description: 'Desc',
@@ -3297,7 +3297,7 @@ workspace:
       packPath: '/tmp/role-test',
       packHash: 'h',
       config: {
-        apiVersion: 'team-buddy/v1',
+        apiVersion: 'team-craft/v1',
         kind: 'Role',
         id: 'role-test',
         name: 'Test Role',
@@ -3306,7 +3306,7 @@ workspace:
         runtime: { default: 'antigravity', allowed: ['antigravity'] },
         capabilities: caps,
         skills: { roots: ['./skills'], inheritWorkspaceSkills: false },
-        workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
+        workspace: { mode: 'worktree', branchPrefix: 'tc/', cleanup: 'keep' },
         budget: { maxTurnsPerRun: 8, maxTokensPerDay: 100000 },
       },
       charterContent: '# Test',
@@ -3365,8 +3365,8 @@ workspace:
     ).toBe(false)
 
     // 4. Host immediately transitions approval to timed_out on permission.resolved and blocks late overwrite
-    const dataDir = await makeTempDir('tb-appr-timeout-data-')
-    const wsDir = await makeTempDir('tb-appr-timeout-ws-')
+    const dataDir = await makeTempDir('tc-appr-timeout-data-')
+    const wsDir = await makeTempDir('tc-appr-timeout-ws-')
     const fakeAgy = new FakeRuntimeAdapter('antigravity', async (_session, _batch, queue) => {
       queue.push({
         type: 'permission.request',
@@ -3383,7 +3383,7 @@ workspace:
         error: { code: 'runtime/approval_timeout', category: 'timeout', message: 'Timed out', retryable: true },
       })
     })
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3418,12 +3418,12 @@ workspace:
   })
 
   it('sets default bundled role maxTokensPerDay to 10000000 and supports pausing, resuming, and removing paused tasks', async () => {
-    const dataDir = await makeTempDir('tb-task-pause-data-')
-    const wsDir = await makeTempDir('tb-task-pause-ws-')
+    const dataDir = await makeTempDir('tc-task-pause-data-')
+    const wsDir = await makeTempDir('tc-task-pause-ws-')
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       queue.push({ type: 'message.final', text: 'resumed ok' })
     })
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3471,9 +3471,9 @@ workspace:
   })
 
   it('generates mode-specific PROJECT.md specs for code vs office workMode on initTeam and scanProjectSpec', async () => {
-    const dataDir = await makeTempDir('tb-workmode-data-')
-    const codeDir = await makeTempDir('tb-workmode-code-')
-    const officeDir = await makeTempDir('tb-workmode-office-')
+    const dataDir = await makeTempDir('tc-workmode-data-')
+    const codeDir = await makeTempDir('tc-workmode-code-')
+    const officeDir = await makeTempDir('tc-workmode-office-')
 
     await mkdir(join(codeDir, 'src'), { recursive: true })
     await writeFile(
@@ -3488,7 +3488,7 @@ workspace:
     await writeFile(join(officeDir, 'inputs', 'proposal.docx'), 'mock docx', 'utf8')
     await writeFile(join(officeDir, 'deliverables', 'feature-tree.xlsx'), 'mock xlsx', 'utf8')
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3538,14 +3538,14 @@ workspace:
   })
 
   it('supports clearMemberQueue and cleans up task-bound pending deliveries on deleteTask', async () => {
-    const dataDir = await makeTempDir('tb-clear-queue-data-')
-    const wsDir = await makeTempDir('tb-clear-queue-ws-')
+    const dataDir = await makeTempDir('tc-clear-queue-data-')
+    const wsDir = await makeTempDir('tc-clear-queue-ws-')
     let runCount = 0
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       runCount += 1
       queue.push({ type: 'message.final', text: 'executed' })
     })
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3632,7 +3632,7 @@ workspace:
       endpoint: 'http://127.0.0.1:9999',
       memberId: 'member-1',
       token: 'tok-test',
-      allowedTools: ['tb_post', 'tb_task_update'],
+      allowedTools: ['tc_post', 'tc_task_update'],
     })
 
     // 1. Negotiates modern MCP protocolVersion and falls back for unknown versions
@@ -3674,15 +3674,15 @@ workspace:
   })
 
   it('non-Git workspace omits fake HEAD branches on handoff/submit and supports waking or completing stuck in-progress tasks', async () => {
-    const dataDir = await makeTempDir('tb-nongit-data-')
-    const nonGitWs = await makeTempDir('tb-nongit-ws-')
+    const dataDir = await makeTempDir('tc-nongit-data-')
+    const nonGitWs = await makeTempDir('tc-nongit-ws-')
     let wakeRunCount = 0
     const fakeCodex = new FakeRuntimeAdapter('codex', async (_session, _batch, queue) => {
       wakeRunCount++
       queue.push({ type: 'message.final', text: 'woken' })
     })
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3710,7 +3710,7 @@ workspace:
       expect(snap0.workspaceIsGitRepo).toBe(false)
 
       // Handing off to @human in a non-Git workspace must NOT record branch/sourceBranch = 'HEAD'
-      const handoffRes = await engine.executeToolCall(worker.id, 'tb_handoff', {
+      const handoffRes = await engine.executeToolCall(worker.id, 'tc_handoff', {
         requestId: 'ho-nongit-1',
         toHandle: 'human',
         summary: 'All research closed out',
@@ -3765,10 +3765,10 @@ workspace:
     }
   })
 
-  it('Scheme A+B: parallel shared-dir runs support cooperative tb_file_lock leases & conflict auto-backup with zero impact on isolated Git worktrees', async () => {
-    const dataDir = await makeTempDir('tb-parallel-data-')
-    const nonGitDir = await makeTempDir('tb-parallel-nongit-')
-    const gitRepoDir = await makeTempDir('tb-parallel-git-')
+  it('Scheme A+B: parallel shared-dir runs support cooperative tc_file_lock leases & conflict auto-backup with zero impact on isolated Git worktrees', async () => {
+    const dataDir = await makeTempDir('tc-parallel-data-')
+    const nonGitDir = await makeTempDir('tc-parallel-nongit-')
+    const gitRepoDir = await makeTempDir('tc-parallel-git-')
 
     execFileSync('git', ['init', '-b', 'main'], { cwd: gitRepoDir })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: gitRepoDir })
@@ -3796,7 +3796,7 @@ workspace:
         started.set(memberId, resolveWait)
       })
 
-    let engine!: TeamBuddyEngine
+    let engine!: TeamCraftEngine
     const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
       deliveredPrompts.set(session.memberId, batch.prompt)
       activeMembers.add(session.memberId)
@@ -3820,7 +3820,7 @@ workspace:
       return origMaterialize(req)
     }
 
-    engine = new TeamBuddyEngine({
+    engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3839,34 +3839,34 @@ workspace:
       const a = await engine.addMember({ teamId: ngTeam.id, roleId: 'product-pm-expert', runtime: 'codex', handle: 'writer-a' })
       const b = await engine.addMember({ teamId: ngTeam.id, roleId: 'insight-consultant', runtime: 'codex', handle: 'writer-b' })
 
-      // 1a. Both writable members start concurrently (maxConcurrent === 2), mount tb_file_lock/unlock, and get SharedFileLocks hint
+      // 1a. Both writable members start concurrently (maxConcurrent === 2), mount tc_file_lock/unlock, and get SharedFileLocks hint
       await engine.postHumanMessage({ teamId: ngTeam.id, body: '@writer-a @writer-b draft separate reviews' })
       await Promise.all([waitStarted(a.id), waitStarted(b.id)])
       expect(maxConcurrent).toBe(2)
-      expect(materializedAllowedTools.get(a.id)).toContain('tb_file_lock')
-      expect(materializedAllowedTools.get(a.id)).toContain('tb_file_unlock')
+      expect(materializedAllowedTools.get(a.id)).toContain('tc_file_lock')
+      expect(materializedAllowedTools.get(a.id)).toContain('tc_file_unlock')
       expect(deliveredPrompts.get(a.id)).toContain('SharedFileLocks:')
 
       // 1b. Cooperative soft file lease: acquire -> conflict -> wait & immediate wakeup on unlock -> auto-release on run end
-      const lockA = await engine.executeToolCall(a.id, 'tb_file_lock', { path: 'shared.xlsx', reason: 'Updating sheet' })
+      const lockA = await engine.executeToolCall(a.id, 'tc_file_lock', { path: 'shared.xlsx', reason: 'Updating sheet' })
       expect(lockA.ok).toBe(true)
       expect((lockA as { ok: true; value: { acquired: boolean } }).value.acquired).toBe(true)
 
-      const lockBFast = await engine.executeToolCall(b.id, 'tb_file_lock', { path: 'shared.xlsx', waitMs: 0 })
+      const lockBFast = await engine.executeToolCall(b.id, 'tc_file_lock', { path: 'shared.xlsx', waitMs: 0 })
       expect(lockBFast.ok).toBe(true)
       expect((lockBFast as { ok: true; value: { acquired: boolean; heldBy: { handle: string } } }).value.acquired).toBe(false)
       expect((lockBFast as { ok: true; value: { heldBy: { handle: string } } }).value.heldBy.handle).toBe('writer-a')
 
-      const lockBWaitPromise = engine.executeToolCall(b.id, 'tb_file_lock', { path: 'shared.xlsx', waitMs: 5000 })
+      const lockBWaitPromise = engine.executeToolCall(b.id, 'tc_file_lock', { path: 'shared.xlsx', waitMs: 5000 })
       await new Promise(r => setTimeout(r, 40))
-      const unlockA = await engine.executeToolCall(a.id, 'tb_file_unlock', { path: 'shared.xlsx' })
+      const unlockA = await engine.executeToolCall(a.id, 'tc_file_unlock', { path: 'shared.xlsx' })
       expect(unlockA.ok).toBe(true)
       const lockBWaited = await lockBWaitPromise
       expect(lockBWaited.ok).toBe(true)
       expect((lockBWaited as { ok: true; value: { acquired: boolean } }).value.acquired).toBe(true)
 
       // Path traversal must be rejected
-      const badPath = await engine.executeToolCall(a.id, 'tb_file_lock', { path: '../outside.txt' })
+      const badPath = await engine.executeToolCall(a.id, 'tc_file_lock', { path: '../outside.txt' })
       expect(badPath.ok).toBe(false)
 
       // Different files edited concurrently -> zero conflict warnings & zero backup files created
@@ -3887,7 +3887,7 @@ workspace:
         engine.store.listMessages(ngTeam.id).some(m => m.body.includes('concurrent write conflict')),
       ).toBe(false)
 
-      // 1c. Concurrent overwrite of the SAME file (shared.xlsx) -> preserves A's version in .team-buddy/conflict-backups/ & alerts Main Chat
+      // 1c. Concurrent overwrite of the SAME file (shared.xlsx) -> preserves A's version in .team-craft/conflict-backups/ & alerts Main Chat
       await engine.postHumanMessage({ teamId: ngTeam.id, body: '@writer-a @writer-b edit shared workbook' })
       await Promise.all([waitStarted(a.id), waitStarted(b.id)])
       await writeFile(join(nonGitDir, 'shared.xlsx'), 'v1-from-writer-a', 'utf8')
@@ -3912,9 +3912,9 @@ workspace:
       expect(conflictMsgs[0]!.body).toContain('shared.xlsx')
       expect(conflictMsgs[0]!.body).toContain('@writer-a')
       expect(conflictMsgs[0]!.body).toContain('@writer-b')
-      expect(conflictMsgs[0]!.body).toContain('.team-buddy/conflict-backups/')
+      expect(conflictMsgs[0]!.body).toContain('.team-craft/conflict-backups/')
 
-      const backupDir = join(nonGitDir, '.team-buddy', 'conflict-backups')
+      const backupDir = join(nonGitDir, '.team-craft', 'conflict-backups')
       const backupFiles = await readdir(backupDir)
       expect(backupFiles.length).toBeGreaterThanOrEqual(1)
       const preserved = await readFile(join(backupDir, backupFiles[0]!), 'utf8')
@@ -3934,13 +3934,13 @@ workspace:
       await Promise.all([waitStarted(g1.id), waitStarted(g2.id)])
       expect(maxConcurrent).toBe(2)
 
-      // Isolated worktree members MUST NOT mount tb_file_lock / tb_file_unlock or receive SharedFileLocks prompt section
-      expect(materializedAllowedTools.get(g1.id)).toEqual([...TB_TOOL_NAMES])
-      expect(materializedAllowedTools.get(g1.id)).not.toContain('tb_file_lock')
+      // Isolated worktree members MUST NOT mount tc_file_lock / tc_file_unlock or receive SharedFileLocks prompt section
+      expect(materializedAllowedTools.get(g1.id)).toEqual([...TC_TOOL_NAMES])
+      expect(materializedAllowedTools.get(g1.id)).not.toContain('tc_file_lock')
       expect(deliveredPrompts.get(g1.id)).not.toContain('SharedFileLocks:')
 
-      // Direct tb_file_lock call on isolated worktree member is a clean no-op
-      const isoLock = await engine.executeToolCall(g1.id, 'tb_file_lock', { path: 'README.md' })
+      // Direct tc_file_lock call on isolated worktree member is a clean no-op
+      const isoLock = await engine.executeToolCall(g1.id, 'tc_file_lock', { path: 'README.md' })
       expect(isoLock.ok).toBe(true)
       expect((isoLock as { ok: true; value: { acquired: boolean; isolatedWorktree?: boolean } }).value.isolatedWorktree).toBe(true)
 
@@ -3959,15 +3959,15 @@ workspace:
       expect(
         engine.store.listMessages(gitTeam.id).some(m => m.body.includes('concurrent write conflict')),
       ).toBe(false)
-      await expect(readdir(join(gitRepoDir, '.team-buddy', 'conflict-backups'))).rejects.toThrow()
+      await expect(readdir(join(gitRepoDir, '.team-craft', 'conflict-backups'))).rejects.toThrow()
     } finally {
       await engine.stop()
     }
   })
 
   it('smart hop guardrail distinguishes progress/fan-out/ping-pong/32-cap, falls back empty custom HumanGate, links Message.taskId, and unblocks dependent tasks on human approval', async () => {
-    const dataDir = await makeTempDir('tb-smart-guard-data-')
-    const wsDir = await makeTempDir('tb-smart-guard-ws-')
+    const dataDir = await makeTempDir('tc-smart-guard-data-')
+    const wsDir = await makeTempDir('tc-smart-guard-ws-')
     const deliveredPrompts = new Map<string, string[]>()
 
     const fakeCodex = new FakeRuntimeAdapter('codex', async (session, batch, queue) => {
@@ -3977,7 +3977,7 @@ workspace:
       queue.push({ type: 'message.final', text: 'Done.' })
     })
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -3995,7 +3995,7 @@ workspace:
       })
       expect(engine.store.getSettings(team.id).humanGateMode).toBe('exceptions_only')
 
-      const wsDir2 = await makeTempDir('tb-smart-guard-ws2-')
+      const wsDir2 = await makeTempDir('tc-smart-guard-ws2-')
       const researchTeam = await engine.initTeam({
         workspaceId: 'ws-smart-guard-2',
         name: 'Parallel Research Team',
@@ -4025,7 +4025,7 @@ workspace:
       // 2. Objective progress resets noProgressHops (more than 8 progress steps succeed up to total safety cap 32)
       await engine.postHumanMessage({ teamId: team.id, body: 'reset hops for progress test' })
       for (let i = 1; i <= 10; i++) {
-        const res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+        const res = await engine.executeToolCall(pm.id, 'tc_task_create', {
           requestId: `prog-task-${i}`,
           title: `Progress Task ${i}`,
           ownerHandle: 'dev',
@@ -4038,7 +4038,7 @@ workspace:
 
       // Continue up to total fallback cap of 32: 10 already consumed, next 22 succeed (total=32), 33rd pauses with total_cap!
       for (let i = 11; i <= 32; i++) {
-        const res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+        const res = await engine.executeToolCall(pm.id, 'tc_task_create', {
           requestId: `prog-task-${i}`,
           title: `Progress Task ${i}`,
           ownerHandle: 'dev',
@@ -4048,7 +4048,7 @@ workspace:
         if (!res.ok) throw new Error('expected ok')
         expect((res.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBeUndefined()
       }
-      const cap33 = await engine.executeToolCall(pm.id, 'tb_task_create', {
+      const cap33 = await engine.executeToolCall(pm.id, 'tc_task_create', {
         requestId: 'prog-task-33',
         title: 'Progress Task 33',
         ownerHandle: 'dev',
@@ -4066,11 +4066,11 @@ workspace:
 
       // 3. A <-> B alternating ping-pong without progress is caught at the 5th alternating bounce (before 8)
       await engine.postHumanMessage({ teamId: team.id, body: 'reset hops for ping-pong test' })
-      const pp1 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pp-1', body: '@dev ping 1' })
-      const pp2 = await engine.executeToolCall(dev.id, 'tb_post', { requestId: 'pp-2', body: '@pm pong 1' })
-      const pp3 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pp-3', body: '@dev ping 2' })
-      const pp4 = await engine.executeToolCall(dev.id, 'tb_post', { requestId: 'pp-4', body: '@pm pong 2' })
-      const pp5 = await engine.executeToolCall(pm.id, 'tb_post', { requestId: 'pp-5', body: '@dev ping 3' })
+      const pp1 = await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'pp-1', body: '@dev ping 1' })
+      const pp2 = await engine.executeToolCall(dev.id, 'tc_post', { requestId: 'pp-2', body: '@pm pong 1' })
+      const pp3 = await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'pp-3', body: '@dev ping 2' })
+      const pp4 = await engine.executeToolCall(dev.id, 'tc_post', { requestId: 'pp-4', body: '@pm pong 2' })
+      const pp5 = await engine.executeToolCall(pm.id, 'tc_post', { requestId: 'pp-5', body: '@dev ping 3' })
       expect(pp1.ok && pp2.ok && pp3.ok && pp4.ok && pp5.ok).toBe(true)
       if (!pp4.ok || !pp5.ok) throw new Error('expected ok')
       expect((pp4.value as { wakeupPausedByGuardrail?: boolean }).wakeupPausedByGuardrail).toBeUndefined()
@@ -4081,7 +4081,7 @@ workspace:
           .some(m => m.author === 'system' && m.body.includes('Auto-handoff ping-pong guardrail triggered')),
       ).toBe(true)
 
-      // 4. Message.taskId persisted on tb_handoff + human approval does NOT wake original owner AND auto-unblocks downstream dependsOn task
+      // 4. Message.taskId persisted on tc_handoff + human approval does NOT wake original owner AND auto-unblocks downstream dependsOn task
       await engine.postHumanMessage({ teamId: team.id, body: 'reset for dependency unlock test' })
       // Clear leftover pending deliveries from steps 2 & 3 and wait for dev's in-flight step-2 run to finish cleanly
       await engine.clearMemberQueue({ teamId: team.id, memberId: dev.id })
@@ -4095,7 +4095,7 @@ workspace:
         await new Promise(r => setTimeout(r, 25))
       }
 
-      const t1Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+      const t1Res = await engine.executeToolCall(pm.id, 'tc_task_create', {
         requestId: 'dep-t1',
         title: 'Upstream Design',
         ownerHandle: 'dev',
@@ -4106,7 +4106,7 @@ workspace:
       if (!t1Res.ok) throw new Error('expected ok')
       const t1Id = (t1Res.value as { task: { id: string } }).task.id
 
-      const t2Res = await engine.executeToolCall(pm.id, 'tb_task_create', {
+      const t2Res = await engine.executeToolCall(pm.id, 'tc_task_create', {
         requestId: 'dep-t2',
         title: 'Downstream QA',
         ownerHandle: 'qa',
@@ -4118,7 +4118,7 @@ workspace:
       const t2Id = (t2Res.value as { task: { id: string } }).task.id
       expect(engine.store.getTask(t2Id)?.status).toBe('open')
 
-      const hoRes = await engine.executeToolCall(dev.id, 'tb_handoff', {
+      const hoRes = await engine.executeToolCall(dev.id, 'tc_handoff', {
         requestId: 'dep-t1-handoff',
         toHandle: 'human',
         taskId: t1Id,
@@ -4158,9 +4158,9 @@ workspace:
     }
   })
 
-  it('routes peer-assigned tb_task_create submits back to assigner (not @human) and prevents SharedDirConflictTracker bystander false positives', async () => {
-    const dataDir = await makeTempDir('tb-peer-submit-data-')
-    const nonGitDir = await makeTempDir('tb-peer-submit-ws-')
+  it('routes peer-assigned tc_task_create submits back to assigner (not @human) and prevents SharedDirConflictTracker bystander false positives', async () => {
+    const dataDir = await makeTempDir('tc-peer-submit-data-')
+    const nonGitDir = await makeTempDir('tc-peer-submit-ws-')
     await writeFile(join(nonGitDir, 'master.xlsx'), 'v0', 'utf8')
 
     const deliveredPrompts = new Map<string, string[]>()
@@ -4192,7 +4192,7 @@ workspace:
       queue.push({ type: 'message.final', text: 'Done.' })
     })
 
-    const engine = new TeamBuddyEngine({
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -4212,7 +4212,7 @@ workspace:
       const bystander = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'bystander' })
 
       // 1. Peer-assigned task without explicit reviewerHandle defaults reviewer to creator (@product), NOT @human
-      const peerCreate = await engine.executeToolCall(product.id, 'tb_task_create', {
+      const peerCreate = await engine.executeToolCall(product.id, 'tc_task_create', {
         requestId: 'peer-c1',
         title: 'Market QA Review',
         ownerHandle: 'market',
@@ -4225,7 +4225,7 @@ workspace:
 
       // Submitting this peer task notifies @product (NOT @human)
       const mainThreadId = engine.store.getMainThread(team.id)!.id
-      const peerSubmit = await engine.executeToolCall(market.id, 'tb_task_update', {
+      const peerSubmit = await engine.executeToolCall(market.id, 'tc_task_update', {
         requestId: 'peer-s1',
         taskId: peerTask.id,
         action: 'submit',
@@ -4249,7 +4249,7 @@ workspace:
       }
 
       // Self-owned task with NO reviewer in exceptions_only mode auto-completes on submit without pinging @human
-      const selfCreate = await engine.executeToolCall(market.id, 'tb_task_create', {
+      const selfCreate = await engine.executeToolCall(market.id, 'tc_task_create', {
         requestId: 'self-c1',
         title: 'Self Checklist',
         ownerHandle: 'market',
@@ -4258,7 +4258,7 @@ workspace:
       expect(selfCreate.ok).toBe(true)
       if (!selfCreate.ok) throw new Error('expected ok')
       const selfTaskId = (selfCreate.value as { task: { id: string } }).task.id
-      const selfSubmit = await engine.executeToolCall(market.id, 'tb_task_update', {
+      const selfSubmit = await engine.executeToolCall(market.id, 'tc_task_update', {
         requestId: 'self-s1',
         taskId: selfTaskId,
         action: 'submit',
@@ -4335,7 +4335,7 @@ workspace:
         .listMessages(team.id, mainThreadId)
         .filter(m => m.author === 'system' && m.body.includes('concurrent write conflict'))
       expect(falseConflicts).toHaveLength(0)
-      await expect(readdir(join(nonGitDir, '.team-buddy', 'conflict-backups'))).rejects.toThrow()
+      await expect(readdir(join(nonGitDir, '.team-craft', 'conflict-backups'))).rejects.toThrow()
     } finally {
       await engine.stop()
     }
@@ -4350,8 +4350,8 @@ workspace:
     })
     const listResp = await bridge.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
     const tools = ((listResp?.result as { tools?: Array<{ name: string; annotations?: Record<string, unknown> }> })?.tools ?? [])
-    const ctxTool = tools.find(t => t.name === 'tb_context')
-    const postTool = tools.find(t => t.name === 'tb_post')
+    const ctxTool = tools.find(t => t.name === 'tc_context')
+    const postTool = tools.find(t => t.name === 'tc_post')
     expect(ctxTool?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,
@@ -4365,14 +4365,14 @@ workspace:
       openWorldHint: false,
     })
 
-    // 2. Antigravity permission auto-allow recognizes Run mcp_team_tb_* & compound read-only PowerShell
+    // 2. Antigravity permission auto-allow recognizes Run mcp_team_tc_* & compound read-only PowerShell
     const archRole: LoadedRolePack = {
       id: 'software-architect',
       scope: 'global',
       packPath: '/tmp/software-architect',
       packHash: 'h-arch',
       config: {
-        apiVersion: 'team-buddy/v1',
+        apiVersion: 'team-craft/v1',
         kind: 'Role',
         id: 'software-architect',
         name: 'Architect',
@@ -4388,7 +4388,7 @@ workspace:
         },
         capabilities: { fs: 'write', shell: 'readonly', network: true, mcp: ['team'] },
         skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
-        workspace: { mode: 'shared', branchPrefix: 'tb/', cleanup: 'keep' },
+        workspace: { mode: 'shared', branchPrefix: 'tc/', cleanup: 'keep' },
         budget: { maxTurnsPerRun: 50, maxTokensPerDay: 10000000 },
       },
       charterContent: '# Arch',
@@ -4398,13 +4398,13 @@ workspace:
     }
     expect(
       isPermissionAutoAllowedByRole(
-        { id: 'a1', kind: 'other', action: 'Run mcp_team_tb_context', summary: 'Run mcp_team_tb_context', readOnly: false },
+        { id: 'a1', kind: 'other', action: 'Run mcp_team_tc_context', summary: 'Run mcp_team_tc_context', readOnly: false },
         archRole,
       ),
     ).toBe(true)
     expect(
       isPermissionAutoAllowedByRole(
-        { id: 'a2', kind: 'other', action: 'Run mcp_team_tb_post', summary: 'Run mcp_team_tb_post', readOnly: false },
+        { id: 'a2', kind: 'other', action: 'Run mcp_team_tc_post', summary: 'Run mcp_team_tc_post', readOnly: false },
         archRole,
       ),
     ).toBe(true)
@@ -4459,16 +4459,16 @@ workspace:
       ),
     ).toEqual({ decision: 'decline' })
 
-    // 4. DSH guard permits external MCP tool prefixes (mcp__tb-<member>-* / mcp__<server>__) while blocking conflicting team tools
-    const dshAllow = new Set(['tb_context', 'read'])
-    expect(isDshToolAllowedByGuard('mcp__tb-member-1-feishu__get_doc', dshAllow, 'member-1', ['feishu'])).toBe(true)
+    // 4. DSH guard permits external MCP tool prefixes (mcp__tc-<member>-* / mcp__<server>__) while blocking conflicting team tools
+    const dshAllow = new Set(['tc_context', 'read'])
+    expect(isDshToolAllowedByGuard('mcp__tc-member-1-feishu__get_doc', dshAllow, 'member-1', ['feishu'])).toBe(true)
     expect(isDshToolAllowedByGuard('mcp__feishu__search_docs', dshAllow, 'member-1', ['feishu'])).toBe(true)
     expect(isDshToolAllowedByGuard('mcp__unknown__danger', dshAllow, 'member-1', ['feishu'])).toBe(false)
     expect(isDshToolAllowedByGuard('team_task_create', dshAllow, 'member-1', ['feishu'])).toBe(false)
 
     // 5. Antigravity materialize indexes role-specific skills (e.g. workbuddy-pptx) into both agent.md and stableInstructions
-    const agyRtDir = await makeTempDir('tb-agy-skill-rt-')
-    const agyWsDir = await makeTempDir('tb-agy-skill-ws-')
+    const agyRtDir = await makeTempDir('tc-agy-skill-rt-')
+    const agyWsDir = await makeTempDir('tc-agy-skill-ws-')
     const roleStore = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
     const pptRole = (await roleStore.listEffectiveRoles()).find(r => r.id === 'ppt-implement')!
     expect(pptRole.skills.some(s => s.name === 'workbuddy-pptx')).toBe(true)
@@ -4572,8 +4572,8 @@ workspace:
     ])
 
     // 3. Materialize zero-pollution skills + mcp-config.json + system-prompt.md
-    const wsDir = await makeTempDir('tb-claude-ws-')
-    const rtDir = await makeTempDir('tb-claude-rt-')
+    const wsDir = await makeTempDir('tc-claude-ws-')
+    const rtDir = await makeTempDir('tc-claude-rt-')
     const roleStore = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
     const pptRole = (await roleStore.listEffectiveRoles()).find(r => r.id === 'ppt-implement')!
     expect(pptRole.config.runtime.allowed).toContain('claude')
@@ -4583,11 +4583,11 @@ workspace:
       token: 'tok-claude-test',
       memberId: 'member-claude-1',
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages', 'bridge', 'lib', 'cli.js'),
-      allowedTools: ['tb_post', 'tb_task_update'],
+      allowedTools: ['tc_post', 'tc_task_update'],
     }
     const mcpCfg = buildClaudeMcpConfig(pptRole, bridgeSpec)
     expect(mcpCfg.mcpServers.team).toBeTruthy()
-    expect((mcpCfg.mcpServers.team as { env?: Record<string, string> }).env?.TB_BRIDGE_TOKEN).toBe('tok-claude-test')
+    expect((mcpCfg.mcpServers.team as { env?: Record<string, string> }).env?.TC_BRIDGE_TOKEN).toBe('tok-claude-test')
 
     const claudeAdapter = new ClaudeRuntimeAdapter()
     const mat = await claudeAdapter.materialize({
@@ -4662,17 +4662,17 @@ workspace:
     expect(resumeArgs).toContain('--resume')
     expect(resumeArgs).toContain('--allow-dangerously-skip-permissions')
 
-    // 5. Permission bridge auto-allows mcp__team__tb_* & in-scope tools, blocks destructive shell commands
-    expect(evaluateClaudeToolPermission('mcp__team__tb_post', { body: 'hi' }, pptRole).autoAllow).toBe(true)
+    // 5. Permission bridge auto-allows mcp__team__tc_* & in-scope tools, blocks destructive shell commands
+    expect(evaluateClaudeToolPermission('mcp__team__tc_post', { body: 'hi' }, pptRole).autoAllow).toBe(true)
     expect(evaluateClaudeToolPermission('Edit', { file_path: 'deck.py' }, pptRole).autoAllow).toBe(true)
     expect(evaluateClaudeToolPermission('Bash', { command: 'rm -rf /tmp/foo' }, pptRole).autoAllow).toBe(false)
     expect(evaluateClaudeToolPermission('Bash', { command: 'git push --force origin main' }, pptRole).autoAllow).toBe(false)
   })
 
-  it('TeamBuddyEngine.updateMember enforces paused-only state, validates runtime, updates fields, and clears stale session binding', async () => {
-    const dataDir = await makeTempDir('tb-edit-member-data-')
-    const wsDir = await makeTempDir('tb-edit-member-ws-')
-    const engine = new TeamBuddyEngine({
+  it('TeamCraftEngine.updateMember enforces paused-only state, validates runtime, updates fields, and clears stale session binding', async () => {
+    const dataDir = await makeTempDir('tc-edit-member-data-')
+    const wsDir = await makeTempDir('tc-edit-member-ws-')
+    const engine = new TeamCraftEngine({
       dataDir,
       bundledRolesDir: resolve(import.meta.dirname, '..', 'roles'),
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
@@ -4685,7 +4685,7 @@ workspace:
         roleId: 'edit-qa',
         scope: 'project',
         mode: 'create',
-        roleYamlText: `apiVersion: team-buddy/v1
+        roleYamlText: `apiVersion: team-craft/v1
 kind: Role
 id: edit-qa
 name: Edit QA
@@ -4704,7 +4704,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: readonly
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 8
@@ -4848,8 +4848,8 @@ New Models
     expect(QODER_CN_DEFAULT_MODELS.some(m => m.id === 'auto' && m.isDefault)).toBe(true)
 
     // 3. Zero-pollution materialization into external runtime dir
-    const wsDir = await makeTempDir('tb-qoder-ws-')
-    const rtDir = await makeTempDir('tb-qoder-rt-')
+    const wsDir = await makeTempDir('tc-qoder-ws-')
+    const rtDir = await makeTempDir('tc-qoder-rt-')
     const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
     const pptRole = (await store.listAllScopedRoles(wsDir, 'team-qoder')).find(r => r.id === 'ppt-implement')!
     expect(pptRole).toBeTruthy()
@@ -4861,7 +4861,7 @@ New Models
       token: 'tok-qoder-test',
       memberId: 'mem-qoder-1',
       bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
-      allowedTools: [...TB_TOOL_NAMES],
+      allowedTools: [...TC_TOOL_NAMES],
     }
     const mat = await adapter.materialize({
       team: { id: 'team-qoder', workspaceId: 'ws-qoder', name: 'QoderTeam', workspacePath: wsDir, createdAt: new Date().toISOString() },
@@ -4930,7 +4930,7 @@ New Models
     // 5. Permission bridge auto-allows team MCP & in-scope fs writes, blocks destructive shell commands
     expect(
       isQoderPermissionAutoAllowed(
-        { id: 'p1', kind: 'other', action: 'mcp__team__tb_post', summary: 'tb_post', readOnly: false },
+        { id: 'p1', kind: 'other', action: 'mcp__team__tc_post', summary: 'tc_post', readOnly: false },
         pptRole,
       ),
     ).toBe(true)

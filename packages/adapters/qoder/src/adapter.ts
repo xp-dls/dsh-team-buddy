@@ -29,7 +29,7 @@ import {
   type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
   type BridgeConnectionSpec,
@@ -42,7 +42,7 @@ import {
   type RuntimeSession,
   type RuntimeSnapshot,
   type StartRequest,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 
 const execFileAsync = promisify(execFile)
 const QODER_PROBE_TIMEOUT_MS = 12_000
@@ -484,7 +484,7 @@ export function buildQoderAcpMcpServers(
 
   if (bridge) {
     const bridgeEnv: Array<{ name: string; value: string }> = [
-      { name: 'TB_BRIDGE_TOKEN', value: bridge.token },
+      { name: 'TC_BRIDGE_TOKEN', value: bridge.token },
     ]
     if (process.versions.electron) {
       bridgeEnv.push({ name: 'ELECTRON_RUN_AS_NODE', value: '1' })
@@ -598,7 +598,7 @@ const READONLY_PIPE_STAGE_PREFIXES: readonly RegExp[] = [
   /^(?:head|tail|grep|rg|findstr|wc|sort|uniq|cut|awk)\b/i,
 ]
 
-const TEAM_MCP_TOOL_PATTERN = /(?:^|[\s:/._-])(?:mcp__?team__?|team__|team_)?tb_[a-z0-9_]+\b/i
+const TEAM_MCP_TOOL_PATTERN = /(?:^|[\s:/._-])(?:mcp__?team__?|team__|team_)?tc_[a-z0-9_]+\b/i
 
 export function isQoderDestructiveShellCommand(command: string): boolean {
   const normalized = command.trim()
@@ -640,7 +640,7 @@ function isReadOnlyShellCommand(command: string): boolean {
   return true
 }
 
-function isTeamBuddyMcpToolRequest(req: PermissionRequest): boolean {
+function isTeamCraftMcpToolRequest(req: PermissionRequest): boolean {
   const detail = req.detail as { name?: unknown; toolName?: unknown; title?: unknown } | undefined
   const candidates = [
     typeof detail?.name === 'string' ? detail.name : '',
@@ -653,7 +653,7 @@ function isTeamBuddyMcpToolRequest(req: PermissionRequest): boolean {
 }
 
 export function isQoderPermissionAutoAllowed(req: PermissionRequest, role: LoadedRolePack): boolean {
-  if (isTeamBuddyMcpToolRequest(req) && role.config.capabilities.mcp.includes('team')) {
+  if (isTeamCraftMcpToolRequest(req) && role.config.capabilities.mcp.includes('team')) {
     return true
   }
 
@@ -916,7 +916,7 @@ export class QoderRuntimeAdapter implements RuntimeAdapter {
             params: {
               protocolVersion: 1,
               clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-              clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+              clientInfo: { name: 'dsh-team-craft', version: '0.1.0' },
             },
           })}\n`,
         )
@@ -1093,7 +1093,7 @@ export class QoderRuntimeAdapter implements RuntimeAdapter {
     await this.rpcCall(session, 'initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-      clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+      clientInfo: { name: 'dsh-team-craft', version: '0.1.0' },
     })
 
     const mcpServers = buildQoderAcpMcpServers(req.role, req.bridge)

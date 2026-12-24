@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { TeamSnapshot, WorkMode } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { DshWorkspaceChoice, TeamBuddyClientApi, TeamBuddyPage } from './types.js'
+import type { TeamSnapshot, WorkMode } from '@magic-agents/dsh-team-craft/shared'
+import type { DshWorkspaceChoice, TeamCraftClientApi, TeamCraftPage } from './types.js'
 import { I18nProvider, resolveUiLanguage, useI18n } from './i18n.js'
-import { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
-import { TeamBuddySidebar } from './TeamBuddySidebar.js'
+import { TeamCraftDataStore, TeamCraftNavigation } from './navigation.js'
+import { TeamCraftSidebar } from './TeamCraftSidebar.js'
 import { StreamPage } from './pages/StreamPage.js'
 import { TeamManagementPage } from './pages/TeamManagementPage.js'
 import { WorkflowPage, formatWorkflowTemplateLabel } from './pages/WorkflowPage.js'
@@ -14,35 +14,35 @@ import { SettingsPage } from './pages/SettingsPage.js'
 import { CLIENT_BUILTIN_WORKFLOW_RECORDS, filterTemplatesForWorkMode } from './workflow-presets.js'
 import styles from './styles.module.css'
 
-export interface TeamBuddyAppProps {
-  readonly api: TeamBuddyClientApi
+export interface TeamCraftAppProps {
+  readonly api: TeamCraftClientApi
   readonly initialTeamId?: string
   readonly activeWorkspace?: DshWorkspaceChoice
   readonly availableWorkspaces?: readonly DshWorkspaceChoice[]
   /** Active locale id from DSH (e.g. 'zh', 'zh-CN', 'en', 'ja'). Chinese maps to zh; all others map to en. */
   readonly locale?: string
   /** Shared navigation & data stores when mounted inside DSH's multi-slot shell. */
-  readonly navigation?: TeamBuddyNavigation
-  readonly dataStore?: TeamBuddyDataStore
+  readonly navigation?: TeamCraftNavigation
+  readonly dataStore?: TeamCraftDataStore
   /** True when the left sidebar is mounted into DSH's `sidebar.workspaces` slot. */
   readonly embeddedInDshSidebar?: boolean
   readonly rightSidebarOpen?: boolean
   readonly onToggleRightSidebar?: (teamId: string) => void
   readonly onOpenConversation?: (teamId: string, threadId: string) => void
-  readonly onSelectPage?: (page: TeamBuddyPage) => void
-  readonly onLeaveTeamBuddy?: () => void
+  readonly onSelectPage?: (page: TeamCraftPage) => void
+  readonly onLeaveTeamCraft?: () => void
 }
 
-export function TeamBuddyApp(props: TeamBuddyAppProps): React.ReactElement {
+export function TeamCraftApp(props: TeamCraftAppProps): React.ReactElement {
   const lang = resolveUiLanguage(props.locale)
   return (
     <I18nProvider lang={lang}>
-      <TeamBuddyAppInner {...props} />
+      <TeamCraftAppInner {...props} />
     </I18nProvider>
   )
 }
 
-function TeamBuddyAppInner({
+function TeamCraftAppInner({
   api,
   initialTeamId,
   availableWorkspaces,
@@ -53,21 +53,21 @@ function TeamBuddyAppInner({
   onToggleRightSidebar,
   onOpenConversation,
   onSelectPage,
-  onLeaveTeamBuddy,
-}: TeamBuddyAppProps): React.ReactElement {
+  onLeaveTeamCraft,
+}: TeamCraftAppProps): React.ReactElement {
   const { t } = useI18n()
 
   const localNav = useMemo(
     () =>
       providedNav ??
-      new TeamBuddyNavigation({
-        mode: 'team-buddy',
+      new TeamCraftNavigation({
+        mode: 'team-craft',
         page: 'conversation',
         activeTeamId: initialTeamId ?? '',
       }),
     [providedNav, initialTeamId],
   )
-  const localStore = useMemo(() => providedStore ?? new TeamBuddyDataStore(api), [providedStore, api])
+  const localStore = useMemo(() => providedStore ?? new TeamCraftDataStore(api), [providedStore, api])
 
   const nav = useSyncExternalStore(localNav.subscribe, localNav.getSnapshot, localNav.getSnapshot)
   const data = useSyncExternalStore(localStore.subscribe, localStore.getSnapshot, localStore.getSnapshot)
@@ -167,7 +167,7 @@ function TeamBuddyAppInner({
     }
   }
 
-  const handleSelectPage = (page: TeamBuddyPage) => {
+  const handleSelectPage = (page: TeamCraftPage) => {
     if (onSelectPage) {
       onSelectPage(page)
     } else {
@@ -274,11 +274,11 @@ function TeamBuddyAppInner({
 
         {availableWorkspaces && availableWorkspaces.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            <label className={styles.muted} htmlFor="tb-init-workspace-select">
+            <label className={styles.muted} htmlFor="tc-init-workspace-select">
               {t('newProjectPickWorkspace')}
             </label>
             <select
-              id="tb-init-workspace-select"
+              id="tc-init-workspace-select"
               aria-label={t('newProjectPickWorkspace')}
               className={styles.select}
               value={selectedWsId}
@@ -309,11 +309,11 @@ function TeamBuddyAppInner({
         )}
 
         <div style={{ marginBottom: 10 }}>
-          <label className={styles.muted} htmlFor="tb-init-team-name">
+          <label className={styles.muted} htmlFor="tc-init-team-name">
             {t('teamNameLabel')}
           </label>
           <input
-            id="tb-init-team-name"
+            id="tc-init-team-name"
             className={styles.input}
             value={initName}
             onChange={e => {
@@ -323,28 +323,28 @@ function TeamBuddyAppInner({
           />
         </div>
         <div style={{ marginBottom: 12 }}>
-          <label className={styles.muted} htmlFor="tb-init-workspace-path">
+          <label className={styles.muted} htmlFor="tc-init-workspace-path">
             {t('workspacePathLabel')}
           </label>
           {selectedWsId === '' ? (
             <button
-              id="tb-init-workspace-path"
+              id="tc-init-workspace-path"
               type="button"
               aria-label={t('workspacePathLabel')}
-              className={styles.tbFolderPickerBtn}
+              className={styles.tcFolderPickerBtn}
               disabled={pickingFolder || creatingProject}
               onClick={() => void handlePickDirectory()}
             >
               <span aria-hidden="true">📁</span>
               <span
-                className={`${styles.tbFolderPickerText} ${!initPath ? styles.tbFolderPickerPlaceholder : styles.mono}`}
+                className={`${styles.tcFolderPickerText} ${!initPath ? styles.tcFolderPickerPlaceholder : styles.mono}`}
               >
                 {pickingFolder ? t('workspacePathPickingBtn') : initPath || t('workspacePathPickBtn')}
               </span>
             </button>
           ) : (
             <input
-              id="tb-init-workspace-path"
+              id="tc-init-workspace-path"
               className={`${styles.input} ${styles.mono}`}
               value={initPath}
               readOnly
@@ -352,11 +352,11 @@ function TeamBuddyAppInner({
           )}
         </div>
         <div style={{ marginBottom: 12 }}>
-          <label className={styles.muted} htmlFor="tb-init-work-mode">
+          <label className={styles.muted} htmlFor="tc-init-work-mode">
             {t('newProjectWorkModeLabel')}
           </label>
           <select
-            id="tb-init-work-mode"
+            id="tc-init-work-mode"
             aria-label={t('newProjectWorkModeLabel')}
             className={styles.select}
             style={{ marginTop: 4 }}
@@ -382,11 +382,11 @@ function TeamBuddyAppInner({
           </select>
         </div>
         <div style={{ marginBottom: 12 }}>
-          <label className={styles.muted} htmlFor="tb-init-workflow-template">
+          <label className={styles.muted} htmlFor="tc-init-workflow-template">
             {t('newProjectWorkflowLabel')}
           </label>
           <select
-            id="tb-init-workflow-template"
+            id="tc-init-workflow-template"
             aria-label={t('newProjectWorkflowLabel')}
             className={styles.select}
             style={{ marginTop: 4 }}
@@ -428,11 +428,11 @@ function TeamBuddyAppInner({
               )}
             </div>
             <div style={{ marginBottom: 8 }}>
-              <label className={styles.muted} htmlFor="tb-init-verify-commands">
+              <label className={styles.muted} htmlFor="tc-init-verify-commands">
                 {t('triadVerifyCmdsLabel')}
               </label>
               <textarea
-                id="tb-init-verify-commands"
+                id="tc-init-verify-commands"
                 aria-label={t('triadVerifyCmdsLabel')}
                 className={`${styles.textarea} ${styles.mono}`}
                 style={{ marginTop: 4 }}
@@ -447,7 +447,7 @@ function TeamBuddyAppInner({
             </div>
             <label className={styles.row} style={{ gap: 6, cursor: 'pointer', fontSize: 12 }}>
               <input
-                id="tb-init-require-validator-tests"
+                id="tc-init-require-validator-tests"
                 type="checkbox"
                 checked={initRequireValidatorTests}
                 onChange={e => setInitRequireValidatorTests(e.target.checked)}
@@ -595,13 +595,13 @@ function TeamBuddyAppInner({
   return (
     <div className={styles.standaloneFrame}>
       <aside className={styles.standaloneSidebarPane}>
-        <TeamBuddySidebar
+        <TeamCraftSidebar
           navigation={localNav}
           dataStore={localStore}
           api={api}
           onOpenConversation={handleOpenConversation}
           onSelectPage={handleSelectPage}
-          {...(onLeaveTeamBuddy ? { onLeaveTeamBuddy } : {})}
+          {...(onLeaveTeamCraft ? { onLeaveTeamCraft } : {})}
         />
       </aside>
       <div style={{ minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{renderMainBody()}</div>

@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { RolePackStore } from '@dsh-team-buddy/dsh-team-buddy/host'
+import { RolePackStore } from '@magic-agents/dsh-team-craft/host'
 
 const root = resolve(import.meta.dirname, '..')
 const rolesDir = resolve(root, 'roles')

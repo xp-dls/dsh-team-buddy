@@ -5,9 +5,9 @@ import type {
   RuntimeModelInfo,
   RuntimeModelsEntry,
   RuntimeReasoningEffortOption,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import { formatReasoningEffort, formatRuntime, useI18n } from './i18n.js'
-import type { TeamBuddyClientApi } from './types.js'
+import type { TeamCraftClientApi } from './types.js'
 import styles from './styles.module.css'
 
 export const DEFAULT_REASONING_EFFORT_OPTIONS: readonly RuntimeReasoningEffortOption[] = [
@@ -24,7 +24,7 @@ export interface ModelOverrideDropdownProps {
   readonly roleDefaultModel?: string
   readonly value: string
   readonly disabled?: boolean
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onChange: (nextModel: string) => void
   readonly onSelectedModelInfoChange?: (model: RuntimeModelInfo | undefined, models: readonly RuntimeModelInfo[]) => void
 }
@@ -219,7 +219,7 @@ export function ModelOverrideDropdown({
     open && placement ? (
       <div
         ref={menuRef}
-        className={styles.tbRoleSelectMenu}
+        className={styles.tcRoleSelectMenu}
         role="listbox"
         aria-label={ariaLabel}
         style={{
@@ -229,11 +229,11 @@ export function ModelOverrideDropdown({
           maxHeight: placement.maxHeight,
         }}
       >
-        <div className={styles.tbRoleSelectSearchWrap} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className={styles.tcRoleSelectSearchWrap} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <input
             type="text"
             aria-label={t('memberModelSearchPlaceholder')}
-            className={styles.tbTaskInput}
+            className={styles.tcTaskInput}
             style={{ padding: '5px 9px', fontSize: 12, flex: 1 }}
             placeholder={t('memberModelSearchPlaceholder')}
             value={query}
@@ -261,17 +261,17 @@ export function ModelOverrideDropdown({
             </button>
           )}
         </div>
-        <div className={styles.tbRoleSelectList}>
+        <div className={styles.tcRoleSelectList}>
           {!trimmedQuery && (
             <button
               type="button"
               role="option"
               aria-selected={!value.trim()}
               title={defaultOptionLabel}
-              className={`${styles.tbRoleSelectOption} ${!value.trim() ? styles.tbRoleSelectOptionActive : ''}`}
+              className={`${styles.tcRoleSelectOption} ${!value.trim() ? styles.tcRoleSelectOptionActive : ''}`}
               onClick={() => selectValue('')}
             >
-              <span className={styles.tbRoleSelectOptionMain}>{defaultOptionLabel}</span>
+              <span className={styles.tcRoleSelectOptionMain}>{defaultOptionLabel}</span>
             </button>
           )}
 
@@ -303,10 +303,10 @@ export function ModelOverrideDropdown({
                 role="option"
                 aria-selected={active}
                 title={titleText}
-                className={`${styles.tbRoleSelectOption} ${active ? styles.tbRoleSelectOptionActive : ''}`}
+                className={`${styles.tcRoleSelectOption} ${active ? styles.tcRoleSelectOptionActive : ''}`}
                 onClick={() => selectValue(m.id)}
               >
-                <span className={styles.tbRoleSelectOptionMain}>
+                <span className={styles.tcRoleSelectOptionMain}>
                   {m.label}
                   {m.isDefault && (
                     <span className={styles.badge} style={{ marginLeft: 6 }}>
@@ -314,7 +314,7 @@ export function ModelOverrideDropdown({
                     </span>
                   )}
                 </span>
-                <span className={`${styles.mono} ${styles.tbRoleSelectOptionId}`}>{m.id}</span>
+                <span className={`${styles.mono} ${styles.tcRoleSelectOptionId}`}>{m.id}</span>
               </button>
             )
           })}
@@ -330,10 +330,10 @@ export function ModelOverrideDropdown({
               type="button"
               role="option"
               aria-selected={value === trimmedQuery}
-              className={`${styles.tbRoleSelectOption} ${value === trimmedQuery ? styles.tbRoleSelectOptionActive : ''}`}
+              className={`${styles.tcRoleSelectOption} ${value === trimmedQuery ? styles.tcRoleSelectOptionActive : ''}`}
               onClick={() => selectValue(trimmedQuery)}
             >
-              <span className={styles.tbRoleSelectOptionMain}>
+              <span className={styles.tcRoleSelectOptionMain}>
                 {t('memberModelUseCustom', { model: trimmedQuery })}
               </span>
             </button>
@@ -354,15 +354,15 @@ export function ModelOverrideDropdown({
         aria-haspopup="listbox"
         title={triggerLabel}
         disabled={disabled}
-        className={`${styles.tbRoleSelectTrigger} ${open ? styles.tbRoleSelectTriggerOpen : ''}`}
+        className={`${styles.tcRoleSelectTrigger} ${open ? styles.tcRoleSelectTriggerOpen : ''}`}
         onClick={() => {
           if (disabled) return
           setQuery('')
           setOpen(prev => !prev)
         }}
       >
-        <span className={styles.tbRoleSelectText}>{triggerLabel}</span>
-        <span className={styles.tbRoleSelectCaret} aria-hidden="true">
+        <span className={styles.tcRoleSelectText}>{triggerLabel}</span>
+        <span className={styles.tcRoleSelectCaret} aria-hidden="true">
           {open ? '▲' : '▼'}
         </span>
       </button>

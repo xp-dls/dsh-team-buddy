@@ -13,8 +13,8 @@ import {
   memberDirName,
   RESERVED_MCP_TEAM_NAME,
   sanitizePathSegment,
-  TB_TOOL_NAMES,
-  TeamBuddyError,
+  TC_TOOL_NAMES,
+  TeamCraftError,
   validateRolePackConfig,
   type DiscoveredSkill,
   type LoadedRolePack,
@@ -22,7 +22,7 @@ import {
   type McpJsonConfig,
   type RoleScope,
   type RoleYamlConfig,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 
 export interface RolePackSaveInput {
   readonly roleId: string
@@ -37,9 +37,9 @@ export interface RolePackSaveInput {
 }
 
 export interface RoleHydrationResult {
-  /** Role IDs initialized into `~/.dsh/team-buddy/roles/` because target machine did not have them. */
+  /** Role IDs initialized into `~/.dsh/team-craft/roles/` because target machine did not have them. */
   readonly hydratedGlobal: readonly string[]
-  /** Role IDs materialized into `<workspace>/.team-buddy/roles/` as project overrides (different hash on target machine). */
+  /** Role IDs materialized into `<workspace>/.team-craft/roles/` as project overrides (different hash on target machine). */
   readonly hydratedProjectOverride: readonly string[]
   /** Role IDs synthesized as minimal read-only project fallbacks when neither global nor snapshot existed. */
   readonly fallbackPlaceholders: readonly string[]
@@ -151,16 +151,16 @@ export class RolePackStore {
   ) {}
 
   projectRolesRoot(workspacePath: string): string {
-    return join(resolve(workspacePath), '.team-buddy', 'roles')
+    return join(resolve(workspacePath), '.team-craft', 'roles')
   }
 
   projectRoleSnapshotsRoot(workspacePath: string): string {
-    return join(resolve(workspacePath), '.team-buddy', 'role-snapshots')
+    return join(resolve(workspacePath), '.team-craft', 'role-snapshots')
   }
 
   /**
    * Snapshot a global RolePack referenced by a project member into
-   * `<workspacePath>/.team-buddy/role-snapshots/<roleId>/` so migrating the
+   * `<workspacePath>/.team-craft/role-snapshots/<roleId>/` so migrating the
    * project folder to another machine can auto-hydrate missing or customized roles.
    */
   async snapshotGlobalRoleForProject(workspacePath: string, roleId: string): Promise<boolean> {
@@ -203,9 +203,9 @@ export class RolePackStore {
 
   /**
    * Auto-hydrate global roles referenced by migrated/restored project members:
-   * - Missing on target machine + snapshot present -> initialize into `~/.dsh/team-buddy/roles/<roleId>/`.
+   * - Missing on target machine + snapshot present -> initialize into `~/.dsh/team-craft/roles/<roleId>/`.
    * - Exists on target machine with different hash + snapshot present -> NEVER overwrite global;
-   *   materialize into `<workspacePath>/.team-buddy/roles/<roleId>/` as a project-level override.
+   *   materialize into `<workspacePath>/.team-craft/roles/<roleId>/` as a project-level override.
    * - Missing on target machine + no snapshot -> create a minimal safe read-only fallback project role
    *   so historical tasks/threads still open cleanly.
    */
@@ -255,7 +255,7 @@ export class RolePackStore {
           await writeFile(
             join(projRoleDir, 'role.yaml'),
             [
-              'apiVersion: team-buddy/v1',
+              'apiVersion: team-craft/v1',
               'kind: Role',
               `id: ${safeId}`,
               `name: "${safeId} (Recovered Placeholder)"`,
@@ -274,7 +274,7 @@ export class RolePackStore {
               '  inheritWorkspaceSkills: true',
               'workspace:',
               '  mode: readonly',
-              '  branchPrefix: tb/',
+              '  branchPrefix: tc/',
               '  cleanup: keep',
               'budget:',
               '  maxTurnsPerRun: 12',
@@ -377,7 +377,7 @@ export class RolePackStore {
 
   /**
    * Load all valid RolePacks visible to a Team: global roles overlaid by project-level roles
-   * under `<workspace>/.team-buddy/roles/`. Project roles override same-id global roles.
+   * under `<workspace>/.team-craft/roles/`. Project roles override same-id global roles.
    */
   async listEffectiveRoles(workspacePath?: string, teamId?: string): Promise<LoadedRolePack[]> {
     const merged = new Map<string, LoadedRolePack>()
@@ -416,7 +416,7 @@ export class RolePackStore {
   ): Promise<LoadedRolePack> {
     const root = scope === 'project'
       ? (() => {
-          if (!workspacePath) throw new TeamBuddyError('role/missing-workspace', 'Project scope requires workspacePath')
+          if (!workspacePath) throw new TeamCraftError('role/missing-workspace', 'Project scope requires workspacePath')
           return this.projectRolesRoot(workspacePath)
         })()
       : this.globalRolesRoot
@@ -430,18 +430,18 @@ export class RolePackStore {
     const parsedMcpJson = input.mcpJsonText.trim() ? (JSON.parse(input.mcpJsonText) as unknown) : { mcpServers: {} }
     const { role, result } = validateRolePackConfig(parsedRoleYaml, parsedMcpJson)
     if (!result.valid || !role) {
-      throw new TeamBuddyError('role/invalid', `RolePack validation failed:\n${result.errors.join('\n')}`)
+      throw new TeamCraftError('role/invalid', `RolePack validation failed:\n${result.errors.join('\n')}`)
     }
     if (role.id !== safeId) {
-      throw new TeamBuddyError('role/id-mismatch', `role.yaml id "${role.id}" must match target directory "${safeId}"`)
+      throw new TeamCraftError('role/id-mismatch', `role.yaml id "${role.id}" must match target directory "${safeId}"`)
     }
     if (!input.charterText.trim()) {
-      throw new TeamBuddyError('role/empty-charter', 'AGENTS.md charter content must not be empty')
+      throw new TeamCraftError('role/empty-charter', 'AGENTS.md charter content must not be empty')
     }
 
     const baseRoot = input.scope === 'project'
       ? (() => {
-          if (!input.workspacePath) throw new TeamBuddyError('role/missing-workspace', 'Project scope requires workspacePath')
+          if (!input.workspacePath) throw new TeamCraftError('role/missing-workspace', 'Project scope requires workspacePath')
           return this.projectRolesRoot(input.workspacePath)
         })()
       : this.globalRolesRoot
@@ -450,10 +450,10 @@ export class RolePackStore {
     const packDir = assertInsideRoot(baseRoot, join(baseRoot, safeId))
     const exists = await existsFile(join(packDir, 'role.yaml'))
     if (input.mode === 'create' && exists) {
-      throw new TeamBuddyError('role/already-exists', `RolePack "${safeId}" (${input.scope}) already exists`)
+      throw new TeamCraftError('role/already-exists', `RolePack "${safeId}" (${input.scope}) already exists`)
     }
     if (input.mode === 'edit' && !exists) {
-      throw new TeamBuddyError('role/not-found', `RolePack "${safeId}" (${input.scope}) does not exist; role id cannot be changed`)
+      throw new TeamCraftError('role/not-found', `RolePack "${safeId}" (${input.scope}) does not exist; role id cannot be changed`)
     }
     await mkdir(packDir, { recursive: true })
 
@@ -497,13 +497,13 @@ export class RolePackStore {
     const safeId = sanitizePathSegment(roleId)
     const baseRoot = scope === 'project'
       ? (() => {
-          if (!workspacePath) throw new TeamBuddyError('role/missing-workspace', 'Project scope requires workspacePath')
+          if (!workspacePath) throw new TeamCraftError('role/missing-workspace', 'Project scope requires workspacePath')
           return this.projectRolesRoot(workspacePath)
         })()
       : this.globalRolesRoot
     const packDir = assertInsideRoot(baseRoot, join(baseRoot, safeId))
     if (!(await existsDir(packDir))) {
-      throw new TeamBuddyError('role/not-found', `RolePack "${safeId}" (${scope}) was not found`)
+      throw new TeamCraftError('role/not-found', `RolePack "${safeId}" (${scope}) was not found`)
     }
     await rm(packDir, { recursive: true, force: true })
   }
@@ -539,12 +539,12 @@ export class RolePackStore {
 
     const { role, mcp, result } = validateRolePackConfig(YAML.parse(roleYamlRaw), JSON.parse(mcpJsonRaw))
     if (!result.valid || !role || !mcp) {
-      throw new TeamBuddyError('role/invalid', `Invalid RolePack at ${resolvedPackDir}: ${result.errors.join('; ')}`)
+      throw new TeamCraftError('role/invalid', `Invalid RolePack at ${resolvedPackDir}: ${result.errors.join('; ')}`)
     }
 
     const charterPath = assertInsideRoot(resolvedPackDir, resolve(resolvedPackDir, role.charter))
     if (!(await existsFile(charterPath))) {
-      throw new TeamBuddyError('role/missing-charter', `Charter file "${role.charter}" not found in ${resolvedPackDir}`)
+      throw new TeamCraftError('role/missing-charter', `Charter file "${role.charter}" not found in ${resolvedPackDir}`)
     }
     const charterContent = await readFile(charterPath, 'utf8')
 
@@ -615,10 +615,10 @@ export class RolePackStore {
     const warnings: string[] = []
 
     const dshPreset = {
-      id: `tb-${safeMember}`,
+      id: `tc-${safeMember}`,
       name: `${pack.config.name} (${pack.scope})`,
       plugins: [
-        { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: '<AGENTS.md + Team Buddy protocol>' } },
+        { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: '<AGENTS.md + Team Craft protocol>' } },
         { id: 'tool-presentation', name: '@deepseek-ai/dsh-agent-tool-presentation', config: { mode: 'native' } },
         { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: false } },
         { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search' },
@@ -631,16 +631,16 @@ export class RolePackStore {
           isolate: { skills: true },
           config: [
             { id: 'skill-registry', name: '@deepseek-ai/dsh-skill' },
-            { id: 'member-skills', name: '@dsh-team-buddy/dsh-team-buddy/member-skills', config: { roots: pack.skills.map(s => basename(s.skillDir)) } },
+            { id: 'member-skills', name: '@magic-agents/dsh-team-craft/member-skills', config: { roots: pack.skills.map(s => basename(s.skillDir)) } },
             { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
           ],
         },
-        { id: 'member-context', name: '@dsh-team-buddy/dsh-team-buddy/member-context' },
-        { id: 'team-tools', name: '@dsh-team-buddy/dsh-team-buddy/tools', config: { only: [...TB_TOOL_NAMES] } },
+        { id: 'member-context', name: '@magic-agents/dsh-team-craft/member-context' },
+        { id: 'team-tools', name: '@magic-agents/dsh-team-craft/tools', config: { only: [...TC_TOOL_NAMES] } },
         ...externalMcpNames.map(server => ({
           id: `mcp-${server}`,
           name: '@deepseek-ai/dsh-mcp-client',
-          config: { serverName: `tb-${safeMember}-${server}`, failOnStartupError: false },
+          config: { serverName: `tc-${safeMember}-${server}`, failOnStartupError: false },
         })),
       ],
     }
@@ -651,7 +651,7 @@ export class RolePackStore {
 
     const codexRoleSkillPaths = pack.skills
       .filter(s => s.source !== 'workspace')
-      .map(s => `.agents/skills/tb-${safeMember}-${safeSkillDirSlug(s)}/`)
+      .map(s => `.agents/skills/tc-${safeMember}-${safeSkillDirSlug(s)}/`)
 
     const codexPreview = [
       `# Codex runtime preview (app-server / OAR)`,
@@ -678,13 +678,13 @@ export class RolePackStore {
       agyTools.push('run_command')
     }
     const agyExcludeEntries = [
-      `.agents/agents/tb-${safeMember}/`,
-      ...pack.skills.filter(s => s.source !== 'workspace').map(s => `.agents/skills/tb-${safeMember}-${safeSkillDirSlug(s)}/`),
+      `.agents/agents/tc-${safeMember}/`,
+      ...pack.skills.filter(s => s.source !== 'workspace').map(s => `.agents/skills/tc-${safeMember}-${safeSkillDirSlug(s)}/`),
     ]
 
     const agyAgentMd = [
       '---',
-      `name: tb-${safeMember}`,
+      `name: tc-${safeMember}`,
       `description: ${JSON.stringify(pack.config.description)}`,
       `tools: [${agyTools.join(', ')}]`,
       `mainAgent: true`,

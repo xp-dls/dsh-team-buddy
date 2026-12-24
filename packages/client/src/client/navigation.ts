@@ -1,9 +1,9 @@
-import type { Team, TeamSnapshot, WorkflowTemplateRecord } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { ProjectSpecSubTab, TeamBuddyClientApi, TeamBuddyPage, TeamManagementSubTab } from './types.js'
+import type { Team, TeamSnapshot, WorkflowTemplateRecord } from '@magic-agents/dsh-team-craft/shared'
+import type { ProjectSpecSubTab, TeamCraftClientApi, TeamCraftPage, TeamManagementSubTab } from './types.js'
 
-export interface TeamBuddyNavState {
-  readonly mode: 'normal' | 'team-buddy'
-  readonly page: TeamBuddyPage
+export interface TeamCraftNavState {
+  readonly mode: 'normal' | 'team-craft'
+  readonly page: TeamCraftPage
   readonly managementTab: TeamManagementSubTab
   readonly specTab: ProjectSpecSubTab
   readonly activeTeamId: string
@@ -14,11 +14,11 @@ export interface TeamBuddyNavState {
   readonly nativeHostActive: boolean
 }
 
-export class TeamBuddyNavigation {
-  private state: TeamBuddyNavState
+export class TeamCraftNavigation {
+  private state: TeamCraftNavState
   private readonly listeners = new Set<() => void>()
 
-  constructor(initial?: Partial<TeamBuddyNavState>) {
+  constructor(initial?: Partial<TeamCraftNavState>) {
     this.state = {
       mode: initial?.mode ?? 'normal',
       page: initial?.page ?? 'conversation',
@@ -33,7 +33,7 @@ export class TeamBuddyNavigation {
     }
   }
 
-  getSnapshot = (): TeamBuddyNavState => this.state
+  getSnapshot = (): TeamCraftNavState => this.state
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -42,20 +42,20 @@ export class TeamBuddyNavigation {
     }
   }
 
-  private update(patch: Partial<TeamBuddyNavState>): void {
+  private update(patch: Partial<TeamCraftNavState>): void {
     this.state = { ...this.state, ...patch }
     for (const fn of this.listeners) fn()
   }
 
-  enterTeamBuddy(returnToSessionId?: string): void {
+  enterTeamCraft(returnToSessionId?: string): void {
     this.update({
-      mode: 'team-buddy',
+      mode: 'team-craft',
       viewingMemberSessionId: undefined,
       ...(returnToSessionId && !this.state.returnToSessionId ? { returnToSessionId } : {}),
     })
   }
 
-  leaveTeamBuddy(): void {
+  leaveTeamCraft(): void {
     this.update({
       mode: 'normal',
       viewingMemberSessionId: undefined,
@@ -66,7 +66,7 @@ export class TeamBuddyNavigation {
 
   selectConversation(teamId: string, threadId?: string): void {
     this.update({
-      mode: 'team-buddy',
+      mode: 'team-craft',
       page: 'conversation',
       activeTeamId: teamId,
       activeThreadId: threadId ?? '',
@@ -75,9 +75,9 @@ export class TeamBuddyNavigation {
     })
   }
 
-  selectPage(page: TeamBuddyPage, teamId?: string): void {
+  selectPage(page: TeamCraftPage, teamId?: string): void {
     this.update({
-      mode: 'team-buddy',
+      mode: 'team-craft',
       page,
       ...(page === 'management' ? { managementTab: 'roles' as const } : {}),
       ...(page === 'workflow' ? { specTab: 'project' as const } : {}),
@@ -90,7 +90,7 @@ export class TeamBuddyNavigation {
 
   selectSpecTab(specTab: ProjectSpecSubTab, teamId?: string): void {
     this.update({
-      mode: 'team-buddy',
+      mode: 'team-craft',
       page: 'workflow',
       specTab,
       ...(teamId !== undefined ? { activeTeamId: teamId } : {}),
@@ -102,7 +102,7 @@ export class TeamBuddyNavigation {
 
   selectManagementTab(managementTab: TeamManagementSubTab, teamId?: string): void {
     this.update({
-      mode: 'team-buddy',
+      mode: 'team-craft',
       page: 'management',
       managementTab,
       ...(teamId !== undefined ? { activeTeamId: teamId } : {}),
@@ -141,7 +141,7 @@ export class TeamBuddyNavigation {
   }
 }
 
-export interface TeamBuddyDataState {
+export interface TeamCraftDataState {
   readonly loading: boolean
   readonly error: string | null
   readonly teams: readonly Team[]
@@ -150,8 +150,8 @@ export interface TeamBuddyDataState {
   readonly revision: number
 }
 
-export class TeamBuddyDataStore {
-  private state: TeamBuddyDataState = {
+export class TeamCraftDataStore {
+  private state: TeamCraftDataState = {
     loading: true,
     error: null,
     teams: [],
@@ -162,9 +162,9 @@ export class TeamBuddyDataStore {
   private readonly listeners = new Set<() => void>()
   private inflight: Promise<void> | null = null
 
-  constructor(private readonly api: TeamBuddyClientApi) {}
+  constructor(private readonly api: TeamCraftClientApi) {}
 
-  getSnapshot = (): TeamBuddyDataState => this.state
+  getSnapshot = (): TeamCraftDataState => this.state
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -173,7 +173,7 @@ export class TeamBuddyDataStore {
     }
   }
 
-  private emit(patch: Partial<TeamBuddyDataState>): void {
+  private emit(patch: Partial<TeamCraftDataState>): void {
     this.state = {
       ...this.state,
       ...patch,

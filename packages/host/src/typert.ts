@@ -5,7 +5,7 @@
 import { TYPERT_REMOTE } from './remote.js'
 
 export const TYPERT = {
-  package: '@dsh-team-buddy/dsh-team-buddy',
+  package: '@magic-agents/dsh-team-craft',
   face: 'host' as const,
   schemas: [],
   get invocations() {
@@ -15,7 +15,7 @@ export const TYPERT = {
     services: [
       {
         tags: [],
-        key: 'teamBuddy',
+        key: 'teamCraft',
         exportName: 'default',
         members: [],
         types: [],

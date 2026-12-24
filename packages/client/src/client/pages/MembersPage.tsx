@@ -7,8 +7,8 @@ import type {
   RuntimeKind,
   RuntimeModelInfo,
   TeamSnapshot,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { TeamBuddyClientApi } from '../types.js'
+} from '@magic-agents/dsh-team-craft/shared'
+import type { TeamCraftClientApi } from '../types.js'
 import {
   formatMemberState,
   formatReasoningEffort,
@@ -32,7 +32,7 @@ import styles from '../styles.module.css'
 
 export interface MembersPageProps {
   readonly snapshot: TeamSnapshot
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onRefresh: () => Promise<void>
 }
 
@@ -249,7 +249,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
           </h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={renameBusy}
             onClick={() => setRenamingMember(null)}
@@ -259,13 +259,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         </div>
         <form onSubmit={e => void submitRename(e)}>
           <div className={styles.modalField}>
-            <label className={styles.tbTaskFieldLabel} htmlFor="tb-rename-member-display">
+            <label className={styles.tcTaskFieldLabel} htmlFor="tc-rename-member-display">
               {t('membersDisplayNameAria')}
             </label>
             <input
-              id="tb-rename-member-display"
+              id="tc-rename-member-display"
               aria-label={t('membersDisplayNameAria')}
-              className={styles.tbTaskInput}
+              className={styles.tcTaskInput}
               placeholder={t('memberDisplayNamePlaceholder')}
               value={renameValue}
               onChange={e => setRenameValue(e.target.value)}
@@ -310,7 +310,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
           <h3 style={{ margin: 0, fontSize: 16 }}>{t('membersDeleteModalTitle')}</h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={deleteBusy}
             onClick={() => setDeletingMember(null)}
@@ -350,18 +350,18 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
       }}
     >
       <div
-        className={`${styles.modalDialog} ${styles.tbMemberModalDialog}`}
+        className={`${styles.modalDialog} ${styles.tcMemberModalDialog}`}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="tb-add-member-modal-title"
+        aria-labelledby="tc-add-member-modal-title"
       >
         <div className={styles.modalHeader}>
-          <h3 id="tb-add-member-modal-title" style={{ margin: 0, fontSize: 16 }}>
+          <h3 id="tc-add-member-modal-title" style={{ margin: 0, fontSize: 16 }}>
             {t('membersAddHeading')}
           </h3>
           <button
             type="button"
-            className={styles.tbIconBtn}
+            className={styles.tcIconBtn}
             aria-label={t('cancel')}
             disabled={addBusy}
             onClick={closeAddModal}
@@ -371,15 +371,15 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
         </div>
 
         <form onSubmit={e => void handleAdd(e)}>
-          <div className={styles.tbTaskModalGrid2}>
+          <div className={styles.tcTaskModalGrid2}>
             <div className={styles.modalField}>
-              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-handle">
+              <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-handle">
                 {t('membersHandleAria')} *
               </label>
               <input
-                id="tb-members-modal-handle"
+                id="tc-members-modal-handle"
                 aria-label={t('membersHandleAria')}
-                className={styles.tbTaskInput}
+                className={styles.tcTaskInput}
                 placeholder={t('membersHandlePlaceholder')}
                 value={handle}
                 onChange={e => {
@@ -391,13 +391,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             </div>
 
             <div className={styles.modalField}>
-              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-display">
+              <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-display">
                 {t('membersDisplayNameAria')}
               </label>
               <input
-                id="tb-members-modal-display"
+                id="tc-members-modal-display"
                 aria-label={t('membersDisplayNameAria')}
-                className={styles.tbTaskInput}
+                className={styles.tcTaskInput}
                 placeholder={t('memberDisplayNamePlaceholder')}
                 value={displayName}
                 onChange={e => setDisplayName(e.target.value)}
@@ -406,11 +406,11 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
           </div>
 
           <div className={styles.modalField}>
-            <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-role">
+            <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-role">
               {t('membersRolePackAria')}
             </label>
             <RolePackDropdown
-              id="tb-members-modal-role"
+              id="tc-members-modal-role"
               ariaLabel={t('membersRolePackAria')}
               roles={selectableRoles}
               value={roleKey}
@@ -426,15 +426,15 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             />
           </div>
 
-          <div className={styles.tbTaskModalGrid2}>
+          <div className={styles.tcTaskModalGrid2}>
             <div className={styles.modalField}>
-              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-scope">
+              <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-scope">
                 {t('memberScopeLabel')}
               </label>
               <select
-                id="tb-members-modal-scope"
+                id="tc-members-modal-scope"
                 aria-label={t('memberScopeLabel')}
-                className={styles.tbTaskSelect}
+                className={styles.tcTaskSelect}
                 value={memberScope}
                 onChange={e => setMemberScope(e.target.value as MemberScope)}
               >
@@ -444,13 +444,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             </div>
 
             <div className={styles.modalField}>
-              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-runtime">
+              <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-runtime">
                 {t('membersRuntimeAria')}
               </label>
               <select
-                id="tb-members-modal-runtime"
+                id="tc-members-modal-runtime"
                 aria-label={t('membersRuntimeAria')}
-                className={styles.tbTaskSelect}
+                className={styles.tcTaskSelect}
                 value={runtime}
                 onChange={e => {
                   setRuntime(e.target.value as RuntimeKind)
@@ -469,17 +469,17 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
           </div>
 
           <div className={styles.modalField}>
-            <span className={styles.tbTaskFieldLabel}>{t('memberAvatarLabel')}</span>
+            <span className={styles.tcTaskFieldLabel}>{t('memberAvatarLabel')}</span>
             <MemberAvatarPicker value={avatar} runtime={runtime} onChange={setAvatar} />
           </div>
 
-          <div className={styles.tbTaskModalGrid2}>
+          <div className={styles.tcTaskModalGrid2}>
             <div className={styles.modalField}>
-              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-model">
+              <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-model">
                 {t('membersModelOverrideAria')}
               </label>
               <ModelOverrideDropdown
-                id="tb-members-modal-model"
+                id="tc-members-modal-model"
                 ariaLabel={t('membersModelOverrideAria')}
                 runtime={runtime}
                 roleDefaultModel={selectedRole?.config.runtime.model?.[runtime]}
@@ -491,13 +491,13 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
             </div>
 
             <div className={styles.modalField}>
-              <label className={styles.tbTaskFieldLabel} htmlFor="tb-members-modal-reasoning-effort">
+              <label className={styles.tcTaskFieldLabel} htmlFor="tc-members-modal-reasoning-effort">
                 {t('memberReasoningEffortLabel')}
               </label>
               <ReasoningEffortSelect
-                id="tb-members-modal-reasoning-effort"
+                id="tc-members-modal-reasoning-effort"
                 ariaLabel={t('memberReasoningEffortLabel')}
-                className={styles.tbTaskSelect}
+                className={styles.tcTaskSelect}
                 selectedModel={selectedModelInfo}
                 value={reasoningEffort}
                 onChange={setReasoningEffort}
@@ -828,16 +828,16 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                       ? snapshot.tasks.find(tk => tk.id === bucket.taskId)
                       : undefined
                     return (
-                      <div key={bucket.queueId} className={styles.tbQueueBucketCard}>
+                      <div key={bucket.queueId} className={styles.tcQueueBucketCard}>
                         <div className={styles.row} style={{ justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                           <div className={styles.row} style={{ gap: 6 }}>
                             <span
                               className={`${styles.badge} ${
                                 bucket.priority === 0
-                                  ? styles.tbQueueP0
+                                  ? styles.tcQueueP0
                                   : bucket.priority === 1
-                                    ? styles.tbQueueP1
-                                    : styles.tbQueueP2
+                                    ? styles.tcQueueP1
+                                    : styles.tcQueueP2
                               }`}
                             >
                               {bucket.priorityLabel}
@@ -857,7 +857,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
                             })}
                           </div>
                         )}
-                        <div className={styles.tbQueueBucketPreview}>{bucket.preview}</div>
+                        <div className={styles.tcQueueBucketPreview}>{bucket.preview}</div>
                       </div>
                     )
                   })

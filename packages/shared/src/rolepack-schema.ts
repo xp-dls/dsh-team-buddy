@@ -7,7 +7,7 @@ import type { McpJsonConfig, RoleYamlConfig } from './types.js'
 const runtimeKindSchema = z.enum(['dsh', 'codex', 'antigravity', 'claude', 'qoder'])
 
 export const roleYamlSchema = z.object({
-  apiVersion: z.literal('team-buddy/v1'),
+  apiVersion: z.literal('team-craft/v1'),
   kind: z.literal('Role'),
   id: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/, 'Role id must be lowercase alphanumeric with - or _'),
   name: z.string().min(1).max(120),
@@ -52,9 +52,9 @@ export const roleYamlSchema = z.object({
   }).default({ roots: ['./skills'], inheritWorkspaceSkills: true }),
   workspace: z.object({
     mode: z.enum(['worktree', 'shared', 'readonly']).default('worktree'),
-    branchPrefix: z.string().min(1).max(32).default('tb/'),
+    branchPrefix: z.string().min(1).max(32).default('tc/'),
     cleanup: z.enum(['keep', 'remove-on-archive']).default('keep'),
-  }).default({ mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' }),
+  }).default({ mode: 'worktree', branchPrefix: 'tc/', cleanup: 'keep' }),
   budget: z.object({
     maxTurnsPerRun: z.number().int().min(1).max(200).default(12),
     maxTokensPerDay: z.number().int().min(1000).max(50_000_000).default(10_000_000),

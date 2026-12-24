@@ -6,8 +6,8 @@ import type {
   WorkMode,
   WorkflowTemplateId,
   WorkflowTemplateRecord,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
-import type { ProjectSpecSubTab, TeamBuddyClientApi } from '../types.js'
+} from '@magic-agents/dsh-team-craft/shared'
+import type { ProjectSpecSubTab, TeamCraftClientApi } from '../types.js'
 import { useI18n, type TranslateFn } from '../i18n.js'
 import {
   CLIENT_BUILTIN_WORKFLOW_RECORDS,
@@ -22,7 +22,7 @@ export interface WorkflowPageProps {
   readonly snapshot?: TeamSnapshot
   readonly subTab: ProjectSpecSubTab
   readonly globalTemplates?: readonly WorkflowTemplateRecord[]
-  readonly api: TeamBuddyClientApi
+  readonly api: TeamCraftClientApi
   readonly onSelectTeam?: (teamId: string) => void
   readonly onSelectSubTab: (subTab: ProjectSpecSubTab) => void
   readonly onRefresh: (teamId: string) => Promise<void>
@@ -55,7 +55,7 @@ export function WorkflowPage({
     return src && src.length > 0 ? src : CLIENT_BUILTIN_WORKFLOW_RECORDS
   }, [snapshot?.workflowTemplates, globalTemplates])
 
-  // Sub-tab 1: Project Specification (.team-buddy/PROJECT.md)
+  // Sub-tab 1: Project Specification (.team-craft/PROJECT.md)
   const [editingSpec, setEditingSpec] = useState(false)
   const [projectSpecContent, setProjectSpecContent] = useState(snapshot?.projectSpecContent ?? '')
   const [savingSpec, setSavingSpec] = useState(false)
@@ -63,7 +63,7 @@ export function WorkflowPage({
   const [specStatusMsg, setSpecStatusMsg] = useState<string | null>(null)
   const [specError, setSpecError] = useState<string | null>(null)
 
-  // Sub-tab 2: Collaboration Specification (.team-buddy/WORKFLOW.md + Human Gate)
+  // Sub-tab 2: Collaboration Specification (.team-craft/WORKFLOW.md + Human Gate)
   const [editingWorkflow, setEditingWorkflow] = useState(false)
   const [workMode, setWorkMode] = useState<WorkMode>(() => resolveProjectWorkMode(snapshot?.settings))
   const [workflowTemplate, setWorkflowTemplate] = useState<WorkflowTemplateId>(
@@ -384,11 +384,11 @@ export function WorkflowPage({
           <h3 style={{ margin: 0 }}>{t('tabWorkflow')}</h3>
           {teams && teams.length > 0 && onSelectTeam && snapshot && (
             <>
-              <label htmlFor="tb-workflow-project-select" className={styles.muted}>
+              <label htmlFor="tc-workflow-project-select" className={styles.muted}>
                 {t('projectFilterLabel')}
               </label>
               <select
-                id="tb-workflow-project-select"
+                id="tc-workflow-project-select"
                 className={styles.teamSelect}
                 value={snapshot.team.id}
                 onChange={e => onSelectTeam(e.target.value)}
@@ -459,7 +459,7 @@ export function WorkflowPage({
             </p>
             <div style={{ marginBottom: 10 }}>
               <textarea
-                id="tb-project-spec-content"
+                id="tc-project-spec-content"
                 aria-label={t('projectSpecHeading')}
                 className={`${styles.textarea} ${styles.mono}`}
                 rows={22}
@@ -520,11 +520,11 @@ export function WorkflowPage({
               </div>
 
               <div style={{ marginBottom: 10 }}>
-                <label htmlFor="tb-workflow-work-mode" className={styles.muted}>
+                <label htmlFor="tc-workflow-work-mode" className={styles.muted}>
                   {t('settingsWorkModeLabel')}
                 </label>
                 <select
-                  id="tb-workflow-work-mode"
+                  id="tc-workflow-work-mode"
                   aria-label={t('settingsWorkModeLabel')}
                   className={styles.select}
                   style={{ marginTop: 4 }}
@@ -538,11 +538,11 @@ export function WorkflowPage({
               </div>
 
               <div style={{ marginBottom: 10 }}>
-                <label htmlFor="tb-workflow-template-select" className={styles.muted}>
+                <label htmlFor="tc-workflow-template-select" className={styles.muted}>
                   {t('settingsWorkflowTemplateLabel')}
                 </label>
                 <select
-                  id="tb-workflow-template-select"
+                  id="tc-workflow-template-select"
                   className={styles.select}
                   style={{ marginTop: 4 }}
                   disabled={!editingWorkflow}
@@ -560,11 +560,11 @@ export function WorkflowPage({
               </div>
 
               <div style={{ marginBottom: 12 }}>
-                <label htmlFor="tb-workflow-content" className={styles.muted}>
+                <label htmlFor="tc-workflow-content" className={styles.muted}>
                   {t('settingsWorkflowContentLabel')}
                 </label>
                 <textarea
-                  id="tb-workflow-content"
+                  id="tc-workflow-content"
                   className={`${styles.textarea} ${styles.mono}`}
                   style={{ marginTop: 4 }}
                   rows={14}
@@ -597,11 +597,11 @@ export function WorkflowPage({
                   </div>
 
                   <div style={{ marginBottom: 8 }}>
-                    <label htmlFor="tb-workflow-verify-commands" className={styles.muted}>
+                    <label htmlFor="tc-workflow-verify-commands" className={styles.muted}>
                       {t('triadVerifyCmdsLabel')}
                     </label>
                     <textarea
-                      id="tb-workflow-verify-commands"
+                      id="tc-workflow-verify-commands"
                       aria-label={t('triadVerifyCmdsLabel')}
                       className={`${styles.textarea} ${styles.mono}`}
                       style={{ marginTop: 4 }}
@@ -624,7 +624,7 @@ export function WorkflowPage({
                       }}
                     >
                       <input
-                        id="tb-workflow-require-validator-tests"
+                        id="tc-workflow-require-validator-tests"
                         type="checkbox"
                         disabled={!editingWorkflow}
                         checked={requireValidatorTests}
@@ -635,11 +635,11 @@ export function WorkflowPage({
                   </div>
 
                   <div>
-                    <label htmlFor="tb-workflow-max-debate-rounds" className={styles.muted}>
+                    <label htmlFor="tc-workflow-max-debate-rounds" className={styles.muted}>
                       {t('triadMaxDebateRoundsLabel')}
                     </label>
                     <input
-                      id="tb-workflow-max-debate-rounds"
+                      id="tc-workflow-max-debate-rounds"
                       type="number"
                       min={1}
                       max={10}
@@ -663,11 +663,11 @@ export function WorkflowPage({
                 <h5 style={{ margin: '0 0 10px', fontSize: 13 }}>{t('settingsHumanGateBoxHeading')}</h5>
 
                 <div style={{ marginBottom: 8 }}>
-                  <label htmlFor="tb-workflow-human-gate-mode" className={styles.muted}>
+                  <label htmlFor="tc-workflow-human-gate-mode" className={styles.muted}>
                     {t('settingsHumanGateModeLabel')}
                   </label>
                   <select
-                    id="tb-workflow-human-gate-mode"
+                    id="tc-workflow-human-gate-mode"
                     className={styles.select}
                     style={{ marginTop: 4 }}
                     disabled={!editingWorkflow}
@@ -681,11 +681,11 @@ export function WorkflowPage({
                 </div>
 
                 <div style={{ marginBottom: 8 }}>
-                  <label htmlFor="tb-workflow-human-gate-desc" className={styles.muted}>
+                  <label htmlFor="tc-workflow-human-gate-desc" className={styles.muted}>
                     {t('settingsHumanGateDescLabel')}
                   </label>
                   <textarea
-                    id="tb-workflow-human-gate-desc"
+                    id="tc-workflow-human-gate-desc"
                     className={styles.textarea}
                     style={{ marginTop: 4 }}
                     rows={3}
@@ -696,7 +696,7 @@ export function WorkflowPage({
                   />
                   {humanGateMode === 'custom' && !humanGateDescription.trim() && (
                     <div
-                      data-tb-human-gate-empty-hint=""
+                      data-tc-human-gate-empty-hint=""
                       style={{
                         marginTop: 6,
                         fontSize: 12,
@@ -710,11 +710,11 @@ export function WorkflowPage({
 
                 <div className={styles.row}>
                   <div style={{ flex: 1, minWidth: 160 }}>
-                    <label htmlFor="tb-workflow-max-hops" className={styles.muted}>
+                    <label htmlFor="tc-workflow-max-hops" className={styles.muted}>
                       {t('settingsMaxAutoHandoffHops')}
                     </label>
                     <input
-                      id="tb-workflow-max-hops"
+                      id="tc-workflow-max-hops"
                       type="number"
                       min={1}
                       max={50}
@@ -725,11 +725,11 @@ export function WorkflowPage({
                     />
                   </div>
                   <div style={{ flex: 1, minWidth: 160 }}>
-                    <label htmlFor="tb-workflow-max-rejections" className={styles.muted}>
+                    <label htmlFor="tc-workflow-max-rejections" className={styles.muted}>
                       {t('settingsMaxTaskRejections')}
                     </label>
                     <input
-                      id="tb-workflow-max-rejections"
+                      id="tc-workflow-max-rejections"
                       type="number"
                       min={1}
                       max={20}
@@ -784,11 +784,11 @@ export function WorkflowPage({
                   {t('workflowGlobalTemplatesHint')}
                 </p>
                 <div style={{ marginBottom: 8 }}>
-                  <label htmlFor="tb-global-tpl-name" className={styles.muted}>
+                  <label htmlFor="tc-global-tpl-name" className={styles.muted}>
                     {t('workflowTemplateNameLabel')}
                   </label>
                   <input
-                    id="tb-global-tpl-name"
+                    id="tc-global-tpl-name"
                     className={styles.input}
                     style={{ marginTop: 4 }}
                     value={tplName}
@@ -797,11 +797,11 @@ export function WorkflowPage({
                   />
                 </div>
                 <div style={{ marginBottom: 10 }}>
-                  <label htmlFor="tb-global-tpl-desc" className={styles.muted}>
+                  <label htmlFor="tc-global-tpl-desc" className={styles.muted}>
                     {t('workflowTemplateDescLabel')}
                   </label>
                   <input
-                    id="tb-global-tpl-desc"
+                    id="tc-global-tpl-desc"
                     className={styles.input}
                     style={{ marginTop: 4 }}
                     value={tplDesc}

@@ -1,5 +1,5 @@
 import React from 'react'
-import type { RuntimeKind } from '@dsh-team-buddy/dsh-team-buddy/shared'
+import type { RuntimeKind } from '@magic-agents/dsh-team-craft/shared'
 import styles from './styles.module.css'
 
 // Source SVG assets downloaded from LobeHub official brand icons (@lobehub/icons-static-svg)
@@ -22,7 +22,7 @@ export function HarnessIcon({ runtime, size = 15, title }: HarnessIconProps): Re
   if (runtime === 'dsh') {
     return (
       <span
-        className={styles.tbHarnessIcon}
+        className={styles.tcHarnessIcon}
         data-harness-icon="dsh"
         title={title ?? 'DSH'}
         style={{ width: size, height: size }}
@@ -40,7 +40,7 @@ export function HarnessIcon({ runtime, size = 15, title }: HarnessIconProps): Re
   if (runtime === 'codex') {
     return (
       <span
-        className={`${styles.tbHarnessIcon} ${styles.tbHarnessIconCodex}`}
+        className={`${styles.tcHarnessIcon} ${styles.tcHarnessIconCodex}`}
         data-harness-icon="codex"
         title={title ?? 'Codex'}
         style={{ width: size, height: size }}
@@ -55,7 +55,7 @@ export function HarnessIcon({ runtime, size = 15, title }: HarnessIconProps): Re
   if (runtime === 'claude') {
     return (
       <span
-        className={styles.tbHarnessIcon}
+        className={styles.tcHarnessIcon}
         data-harness-icon="claude"
         title={title ?? 'Claude Code'}
         style={{ width: size, height: size }}
@@ -73,7 +73,7 @@ export function HarnessIcon({ runtime, size = 15, title }: HarnessIconProps): Re
   if (runtime === 'qoder') {
     return (
       <span
-        className={`${styles.tbHarnessIcon} ${styles.tbHarnessIconCodex}`}
+        className={`${styles.tcHarnessIcon} ${styles.tcHarnessIconCodex}`}
         data-harness-icon="qoder"
         title={title ?? 'Qoder CN CLI'}
         style={{ width: size, height: size }}
@@ -91,7 +91,7 @@ export function HarnessIcon({ runtime, size = 15, title }: HarnessIconProps): Re
 
   return (
     <span
-      className={styles.tbHarnessIcon}
+      className={styles.tcHarnessIcon}
       data-harness-icon="antigravity"
       title={title ?? 'Antigravity'}
       style={{ width: size, height: size }}
@@ -102,7 +102,7 @@ export function HarnessIcon({ runtime, size = 15, title }: HarnessIconProps): Re
         aria-hidden="true"
         width={size}
         height={size}
-        className={styles.tbHarnessIconImg}
+        className={styles.tcHarnessIconImg}
       />
     </span>
   )

@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { assertInsideRoot, memberDirName, validateRolePackConfig } from '@dsh-team-buddy/dsh-team-buddy/shared'
-import { RolePackStore, WorktreeManager } from '@dsh-team-buddy/dsh-team-buddy/host'
+import { assertInsideRoot, memberDirName, validateRolePackConfig } from '@magic-agents/dsh-team-craft/shared'
+import { RolePackStore, WorktreeManager } from '@magic-agents/dsh-team-craft/host'
 
 const tempDirs: string[] = []
 
@@ -30,7 +30,7 @@ describe('RolePack validation, project override, and Windows path safety', () =>
   it('rejects reserved "team" in mcp.json, missing mcp refs, and readonly + fs:write', () => {
     const badTeamMcp = validateRolePackConfig(
       {
-        apiVersion: 'team-buddy/v1',
+        apiVersion: 'team-craft/v1',
         kind: 'Role',
         id: 'rev',
         name: 'Rev',
@@ -38,7 +38,7 @@ describe('RolePack validation, project override, and Windows path safety', () =>
         charter: './AGENTS.md',
         runtime: { default: 'dsh', allowed: ['dsh'] },
         capabilities: { fs: 'write', shell: 'none', network: false, mcp: ['team', 'missing_srv'] },
-        workspace: { mode: 'readonly', branchPrefix: 'tb/', cleanup: 'keep' },
+        workspace: { mode: 'readonly', branchPrefix: 'tc/', cleanup: 'keep' },
       },
       {
         mcpServers: {
@@ -53,8 +53,8 @@ describe('RolePack validation, project override, and Windows path safety', () =>
   })
 
   it('supports global + project-level RolePacks where project overrides global and loads .agents/skills', async () => {
-    const globalRoot = await makeTempDir('tb-global-roles-')
-    const workspace = await makeTempDir('tb-project-ws-')
+    const globalRoot = await makeTempDir('tc-global-roles-')
+    const workspace = await makeTempDir('tc-project-ws-')
     const bundledRoles = resolve(import.meta.dirname, '..', 'roles')
 
     const store = new RolePackStore(globalRoot, bundledRoles)
@@ -70,7 +70,7 @@ describe('RolePack validation, project override, and Windows path safety', () =>
       roleId: targetRoleId,
       scope: 'project',
       workspacePath: workspace,
-      roleYamlText: `apiVersion: team-buddy/v1
+      roleYamlText: `apiVersion: team-craft/v1
 kind: Role
 id: ${targetRoleId}
 name: Project Custom Role
@@ -89,7 +89,7 @@ skills:
   inheritWorkspaceSkills: true
 workspace:
   mode: readonly
-  branchPrefix: tb/
+  branchPrefix: tc/
   cleanup: keep
 budget:
   maxTurnsPerRun: 10
@@ -111,23 +111,23 @@ budget:
     expect(overridden.config.name).toBe('Project Custom Role')
     const savedSkill = overridden.skills.find(s => s.name === 'repo-audit')
     expect(savedSkill).toBeDefined()
-    expect(savedSkill?.skillFile).toBe(join(resolve(workspace), '.team-buddy', 'roles', targetRoleId, 'skills', 'repo-audit', 'SKILL.md'))
+    expect(savedSkill?.skillFile).toBe(join(resolve(workspace), '.team-craft', 'roles', targetRoleId, 'skills', 'repo-audit', 'SKILL.md'))
 
     const preview = store.buildMaterializationPreview(overridden, 'member:abc')
     expect(preview.dshPresetYaml).not.toContain('team-bridge')
-    expect(preview.antigravityExcludeEntries).toContain('.agents/agents/tb-member-abc/')
+    expect(preview.antigravityExcludeEntries).toContain('.agents/agents/tc-member-abc/')
   })
 
   it('ensureSeeded overwrites unmodified default roles on update while preserving user-modified default roles', async () => {
-    const globalRoot = await makeTempDir('tb-seed-global-')
-    const bundledRoot = await makeTempDir('tb-seed-bundled-')
+    const globalRoot = await makeTempDir('tc-seed-global-')
+    const bundledRoot = await makeTempDir('tc-seed-bundled-')
 
     const writeTemplate = async (root: string, id: string, charter: string) => {
       const dir = join(root, id)
       await mkdir(dir, { recursive: true })
       await writeFile(
         join(dir, 'role.yaml'),
-        `apiVersion: team-buddy/v1\nkind: Role\nid: ${id}\nname: ${id}\ndescription: desc\ncharter: ./AGENTS.md\nruntime:\n  default: dsh\n  allowed: [dsh]\ncapabilities:\n  fs: read\n  shell: none\n  network: false\n  mcp: [team]\n`,
+        `apiVersion: team-craft/v1\nkind: Role\nid: ${id}\nname: ${id}\ndescription: desc\ncharter: ./AGENTS.md\nruntime:\n  default: dsh\n  allowed: [dsh]\ncapabilities:\n  fs: read\n  shell: none\n  network: false\n  mcp: [team]\n`,
         'utf8',
       )
       await writeFile(join(dir, 'AGENTS.md'), charter, 'utf8')
@@ -160,8 +160,8 @@ budget:
 })
 
 describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
-  it('creates an isolated worktree under <project>/.team-buddy/worktrees, hides managed files via info/exclude without editing .gitignore, and blocks dirty removal', async () => {
-    const repo = await makeTempDir('tb-git-repo-')
+  it('creates an isolated worktree under <project>/.team-craft/worktrees, hides managed files via info/exclude without editing .gitignore, and blocks dirty removal', async () => {
+    const repo = await makeTempDir('tc-git-repo-')
 
     execFileSync('git', ['init', '-b', 'main'], { cwd: repo })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
@@ -177,21 +177,21 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       memberId: 'member:alpha',
       workspacePath: repo,
       mode: 'worktree',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
     })
 
-    expect(wt.path).toBe(join(resolve(repo), '.team-buddy', 'worktrees', 'member-alpha'))
-    expect(wt.branch).toBe('tb/team-1/member-alpha')
-    // Main repo stays clean because .team-buddy/worktrees/ is excluded via .git/info/exclude without modifying .gitignore
+    expect(wt.path).toBe(join(resolve(repo), '.team-craft', 'worktrees', 'member-alpha'))
+    expect(wt.branch).toBe('tc/team-1/member-alpha')
+    // Main repo stays clean because .team-craft/worktrees/ is excluded via .git/info/exclude without modifying .gitignore
     expect((await readFile(join(repo, '.gitignore'), 'utf8')).replaceAll('\r\n', '\n')).toBe('node_modules/\n')
     expect(await manager.listBusinessDirtyFiles(repo)).toEqual([])
 
-    const managedEntry = '.agents/agents/tb-member-alpha/'
+    const managedEntry = '.agents/agents/tc-member-alpha/'
     await manager.syncManagedExclude(wt.path, 'member-alpha', [managedEntry])
 
     // Write managed materialized file inside worktree
-    await mkdir(join(wt.path, '.agents', 'agents', 'tb-member-alpha'), { recursive: true })
-    await writeFile(join(wt.path, '.agents', 'agents', 'tb-member-alpha', 'agent.md'), '# agent', 'utf8')
+    await mkdir(join(wt.path, '.agents', 'agents', 'tc-member-alpha'), { recursive: true })
+    await writeFile(join(wt.path, '.agents', 'agents', 'tc-member-alpha', 'agent.md'), '# agent', 'utf8')
 
     // .gitignore stays untouched AND git status stays completely clean!
     expect((await readFile(join(wt.path, '.gitignore'), 'utf8')).replaceAll('\r\n', '\n')).toBe('node_modules/\n')
@@ -206,9 +206,9 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
   })
 
   it('only creates worktrees for independent Git repo roots in worktree/readonly mode, and migrates legacy external worktrees into project dir', async () => {
-    const repo = await makeTempDir('tb-git-boundary-')
-    const legacyRoot = await makeTempDir('tb-git-legacy-')
-    const nonGitDir = await makeTempDir('tb-non-git-')
+    const repo = await makeTempDir('tc-git-boundary-')
+    const legacyRoot = await makeTempDir('tc-git-legacy-')
+    const nonGitDir = await makeTempDir('tc-non-git-')
 
     execFileSync('git', ['init', '-b', 'main'], { cwd: repo })
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
@@ -228,7 +228,7 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       memberId: 'member-1',
       workspacePath: nestedSubdir,
       mode: 'worktree',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
     })
     expect(nestedWt.path).toBe(resolve(nestedSubdir))
     expect(nestedWt.branch).toBe('')
@@ -240,7 +240,7 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       memberId: 'member-1',
       workspacePath: nonGitDir,
       mode: 'worktree',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
     })
     expect(nonGitWt.path).toBe(resolve(nonGitDir))
     expect(nonGitWt.branch).toBe('')
@@ -252,27 +252,27 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       memberId: 'member-shared',
       workspacePath: repo,
       mode: 'shared',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
     })
     expect(sharedWt.path).toBe(resolve(repo))
 
-    // 4. Readonly mode on a git repo root creates worktree under <repo>/.team-buddy/worktrees/<memberDir>
+    // 4. Readonly mode on a git repo root creates worktree under <repo>/.team-craft/worktrees/<memberDir>
     const readonlyWt = await manager.ensureWorktree({
       teamId: 'team-root',
       memberId: 'member-ro',
       workspacePath: repo,
       mode: 'readonly',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
     })
-    expect(readonlyWt.path).toBe(join(resolve(repo), '.team-buddy', 'worktrees', 'member-ro'))
+    expect(readonlyWt.path).toBe(join(resolve(repo), '.team-craft', 'worktrees', 'member-ro'))
 
-    // 5. Legacy external worktree (simulating old $DSH_HOME/team-buddy/worktrees) migrates cleanly into project dir on rebuild
+    // 5. Legacy external worktree (simulating old $DSH_HOME/team-craft/worktrees) migrates cleanly into project dir on rebuild
     const legacyWt = await manager.ensureWorktree({
       teamId: 'team-root',
       memberId: 'member-mig',
       workspacePath: repo,
       mode: 'worktree',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
       customWorktreeRoot: legacyRoot,
     })
     expect(legacyWt.path).toBe(join(resolve(legacyRoot), 'team-root', 'member-mig'))
@@ -282,9 +282,9 @@ describe('WorktreeManager anti-pollution via .git/info/exclude', () => {
       memberId: 'member-mig',
       workspacePath: repo,
       mode: 'worktree',
-      branchPrefix: 'tb/',
+      branchPrefix: 'tc/',
     })
-    expect(migratedWt.path).toBe(join(resolve(repo), '.team-buddy', 'worktrees', 'member-mig'))
+    expect(migratedWt.path).toBe(join(resolve(repo), '.team-craft', 'worktrees', 'member-mig'))
     expect(migratedWt.branch).toBe(legacyWt.branch)
     expect(await manager.listBusinessDirtyFiles(repo)).toEqual([])
   })

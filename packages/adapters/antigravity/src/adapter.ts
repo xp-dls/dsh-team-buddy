@@ -24,7 +24,7 @@ import {
   type RuntimeReasoningEffortOption,
   type RuntimeRef,
   type SessionOrigin,
-} from '@dsh-team-buddy/dsh-team-buddy/shared'
+} from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
   type BridgeConnectionSpec,
@@ -37,7 +37,7 @@ import {
   type RuntimeSession,
   type RuntimeSnapshot,
   type StartRequest,
-} from '@dsh-team-buddy/dsh-team-buddy/adapters/contract'
+} from '@magic-agents/dsh-team-craft/adapters/contract'
 
 const execFileAsync = promisify(execFile)
 const AGY_MODEL_LIST_TIMEOUT_MS = 25_000
@@ -345,9 +345,9 @@ export function parseAntigravityModelsOutput(stdout: string): RuntimeModelInfo[]
 export interface AntigravityAdapterOptions {
   readonly executable?: string
   /**
-   * When false (default, zero-pollution), writes `.agents/agents/tb-<member>/agent.md`
+   * When false (default, zero-pollution), writes `.agents/agents/tc-<member>/agent.md`
    * and skills into the external member runtime directory and passes `--add-dir`.
-   * When true, writes into `<worktree>/.agents/.../tb-<member>/` and reports them in
+   * When true, writes into `<worktree>/.agents/.../tc-<member>/` and reports them in
    * `managedWorktreePaths` for automatic `.git/info/exclude` protection.
    */
   readonly writeIntoWorktree?: boolean
@@ -459,7 +459,7 @@ function buildAcpMcpServers(role: LoadedRolePack, bridge?: BridgeConnectionSpec)
 
   if (bridge) {
     const bridgeEnv: Array<{ name: string; value: string }> = [
-      { name: 'TB_BRIDGE_TOKEN', value: bridge.token },
+      { name: 'TC_BRIDGE_TOKEN', value: bridge.token },
     ]
     if (process.versions.electron) {
       bridgeEnv.push({ name: 'ELECTRON_RUN_AS_NODE', value: '1' })
@@ -530,7 +530,7 @@ const READONLY_PIPE_STAGE_PREFIXES: readonly RegExp[] = [
   /^(?:head|tail|grep|rg|findstr|wc|sort|uniq|cut|awk)\b/i,
 ]
 
-const TEAM_MCP_TOOL_PATTERN = /(?:^|[\s:/._-])(?:mcp_team_|team__|team_)?tb_[a-z0-9_]+\b/i
+const TEAM_MCP_TOOL_PATTERN = /(?:^|[\s:/._-])(?:mcp_team_|team__|team_)?tc_[a-z0-9_]+\b/i
 
 export function isDestructiveShellCommand(command: string): boolean {
   const normalized = command.trim()
@@ -569,7 +569,7 @@ function isReadOnlyShellCommand(command: string): boolean {
   return true
 }
 
-function isTeamBuddyMcpToolRequest(req: PermissionRequest): boolean {
+function isTeamCraftMcpToolRequest(req: PermissionRequest): boolean {
   const detail = req.detail as { name?: unknown; toolName?: unknown; title?: unknown } | undefined
   const candidates = [
     typeof detail?.name === 'string' ? detail.name : '',
@@ -582,7 +582,7 @@ function isTeamBuddyMcpToolRequest(req: PermissionRequest): boolean {
 }
 
 export function isPermissionAutoAllowedByRole(req: PermissionRequest, role: LoadedRolePack): boolean {
-  if (isTeamBuddyMcpToolRequest(req) && role.config.capabilities.mcp.includes('team')) {
+  if (isTeamCraftMcpToolRequest(req) && role.config.capabilities.mcp.includes('team')) {
     return true
   }
 
@@ -804,7 +804,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
             params: {
               protocolVersion: 1,
               clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-              clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+              clientInfo: { name: 'dsh-team-craft', version: '0.1.0' },
             },
           })}\n`,
         )
@@ -869,7 +869,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
 
   async materialize(req: MaterializeRequest): Promise<MaterializedRuntime> {
     const safeMember = memberDirName(req.member.id)
-    const agentName = `tb-${safeMember}`
+    const agentName = `tc-${safeMember}`
     const agyRuntimeDir = join(req.runtimeDir, 'antigravity')
     const baseRoot = this.writeIntoWorktree ? req.worktreePath : agyRuntimeDir
 
@@ -892,7 +892,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
         continue
       }
       const slug = safeAgySkillSlug(skill.skillDir, skill.name)
-      const targetName = this.writeIntoWorktree ? `tb-${safeMember}-${slug}` : slug
+      const targetName = this.writeIntoWorktree ? `tc-${safeMember}-${slug}` : slug
       const destDir = join(skillsTargetRoot, targetName)
       await cp(skill.skillDir, destDir, { recursive: true, force: true })
       materializedSkillRefs.push({ skill, materializedSkillFile: join(destDir, 'SKILL.md') })
@@ -943,7 +943,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     const meta = req.materialized.metadata
     const worktreePath = String(meta.worktreePath ?? req.team.workspacePath)
     const agyRuntimeDir = String(meta.agyRuntimeDir ?? req.materialized.runtimeDir)
-    const agentName = String(meta.agentName ?? `tb-${memberDirName(req.member.id)}`)
+    const agentName = String(meta.agentName ?? `tc-${memberDirName(req.member.id)}`)
     const stableInstructions = String(meta.stableInstructions ?? req.role.charterContent)
 
     const args = ['acp', '--stdio', '--agent', agentName]
@@ -997,7 +997,7 @@ export class AntigravityRuntimeAdapter implements RuntimeAdapter {
     await this.rpcCall(session, 'initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-      clientInfo: { name: 'dsh-team-buddy', version: '0.1.0' },
+      clientInfo: { name: 'dsh-team-craft', version: '0.1.0' },
     })
 
     const mcpServers = buildAcpMcpServers(req.role, req.bridge)

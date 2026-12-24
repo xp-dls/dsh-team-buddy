@@ -30,7 +30,7 @@ export type ToolResult<T = unknown> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: ToolErrorBody }
 
-export class TeamBuddyError extends Error {
+export class TeamCraftError extends Error {
   constructor(
     readonly code: string,
     message: string,
@@ -38,7 +38,7 @@ export class TeamBuddyError extends Error {
     options?: ErrorOptions,
   ) {
     super(message, options)
-    this.name = 'TeamBuddyError'
+    this.name = 'TeamCraftError'
   }
 
   toToolError(): ToolErrorBody {
@@ -66,7 +66,7 @@ export function errResult(code: string, message: string, recovery?: string): Too
 }
 
 export function classifyRuntimeError(error: unknown, fallbackCategory: RuntimeErrorCategory = 'internal'): RuntimeError {
-  if (error instanceof TeamBuddyError) {
+  if (error instanceof TeamCraftError) {
     return {
       category: fallbackCategory,
       code: error.code,

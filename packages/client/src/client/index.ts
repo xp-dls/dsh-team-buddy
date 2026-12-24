@@ -1,41 +1,41 @@
 /**
- * DSH 0.2.2-rc.5 Web Client Plugin Entry (`@dsh-team-buddy/dsh-team-buddy/client`).
+ * DSH 0.2.2-rc.5 Web Client Plugin Entry (`@magic-agents/dsh-team-craft/client`).
  *
- * - Mounts the `teamBuddy` Typert Remote and subscribes to DSH `ctx.locale` (zh -> Chinese, others -> English).
- * - Registers the `sidebar.panellist` entry (`team-buddy`) and keyed `main` panel (`team-buddy`).
- * - When entering Team Buddy mode, shadows `sidebar.workspaces` with `TeamBuddySidebar` (grouped by Project ->
+ * - Mounts the `teamCraft` Typert Remote and subscribes to DSH `ctx.locale` (zh -> Chinese, others -> English).
+ * - Registers the `sidebar.panellist` entry (`team-craft`) and keyed `main` panel (`team-craft`).
+ * - When entering Team Craft mode, shadows `sidebar.workspaces` with `TeamCraftSidebar` (grouped by Project ->
  *   Main Conversation + sub-conversations, plus Team Management, Task Board, Approvals, Settings & Health).
  * - When opening a Project Conversation, binds a lightweight DSH anchor session at the project's working directory
- *   and mounts Team Buddy's title in `conversation.header.leading` + `StreamPage` inside `conversation.hero.frame`
+ *   and mounts Team Craft's title in `conversation.header.leading` + `StreamPage` inside `conversation.hero.frame`
  *   (with explicit `id`) while keeping DSH's native `ConversationHeader` corner (`conversation.session.header.corner`)
  *   and native Right Sidebar (`rightbar` / Better Sidebar: File Tree, Git Diff, Terminal, Preview) 100% live.
  */
 
 import React, { useSyncExternalStore } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import teamBuddyRemote from '@dsh-team-buddy/dsh-team-buddy/remote'
-import { TeamBuddyApp } from './TeamBuddyApp.js'
-import { TeamBuddySidebar } from './TeamBuddySidebar.js'
+import teamCraftRemote from '@magic-agents/dsh-team-craft/remote'
+import { TeamCraftApp } from './TeamCraftApp.js'
+import { TeamCraftSidebar } from './TeamCraftSidebar.js'
 import { StreamPage } from './pages/StreamPage.js'
 import { en, I18nProvider, resolveUiLanguage, zh, type UiLanguage } from './i18n.js'
-import { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
-import type { DshWorkspaceChoice, TeamBuddyClientApi, TeamBuddyPage } from './types.js'
+import { TeamCraftDataStore, TeamCraftNavigation } from './navigation.js'
+import type { DshWorkspaceChoice, TeamCraftClientApi, TeamCraftPage } from './types.js'
 import styles from './styles.module.css'
 
-export const TEAM_BUDDY_PANEL_ID = 'team-buddy'
-export const TEAM_BUDDY_LOCALE_NS = 'teamBuddy'
+export const TEAM_CRAFT_PANEL_ID = 'team-craft'
+export const TEAM_CRAFT_LOCALE_NS = 'teamCraft'
 export const inject = ['slots', 'remote', 'locale', 'layout', 'workspaces', 'sessions', 'uiWorkspace']
 
-export { TeamBuddyApp } from './TeamBuddyApp.js'
-export { TeamBuddySidebar } from './TeamBuddySidebar.js'
-export { TeamBuddyDataStore, TeamBuddyNavigation } from './navigation.js'
+export { TeamCraftApp } from './TeamCraftApp.js'
+export { TeamCraftSidebar } from './TeamCraftSidebar.js'
+export { TeamCraftDataStore, TeamCraftNavigation } from './navigation.js'
 export { resolveUiLanguage, type UiLanguage } from './i18n.js'
 export type {
   DshWorkspaceChoice,
   ProjectSpecSubTab,
-  TeamBuddyClientApi,
-  TeamBuddyPage,
-  TeamBuddyTab,
+  TeamCraftClientApi,
+  TeamCraftPage,
+  TeamCraftTab,
   TeamManagementSubTab,
 } from './types.js'
 
@@ -64,7 +64,7 @@ interface DshClientCtxLike {
     register: (meta: Record<string, unknown>, component: unknown) => () => void
   }
   remote: {
-    teamBuddy?: Record<string, (...args: unknown[]) => Promise<unknown>>
+    teamCraft?: Record<string, (...args: unknown[]) => Promise<unknown>>
   }
   locale?: DshLocaleLike
   effect?: (fn: () => () => void, label?: string) => void
@@ -106,13 +106,13 @@ interface DshClientCtxLike {
 function unwrap<T>(res: RemoteMethodResult<T> | T): T {
   if (typeof res === 'object' && res !== null && 'ok' in res) {
     const r = res as RemoteMethodResult<T>
-    if (!r.ok) throw new Error(r.error?.message ?? 'Team Buddy remote call failed')
+    if (!r.ok) throw new Error(r.error?.message ?? 'Team Craft remote call failed')
     return r.value as T
   }
   return res as T
 }
 
-function TeamBuddyIcon(): React.ReactElement {
+function TeamCraftIcon(): React.ReactElement {
   return React.createElement(
     'svg',
     { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2 },
@@ -135,12 +135,12 @@ function registerUi(ctx: ClientContext): void {
   const anyCtx = ctx as unknown as DshClientCtxLike
 
   if (typeof anyCtx.locale?.register === 'function') {
-    const disposeZh = anyCtx.locale.register(TEAM_BUDDY_LOCALE_NS, 'zh', { sidebarLabel: zh.sidebarLabel })
-    const disposeEn = anyCtx.locale.register(TEAM_BUDDY_LOCALE_NS, 'en', { sidebarLabel: en.sidebarLabel })
+    const disposeZh = anyCtx.locale.register(TEAM_CRAFT_LOCALE_NS, 'zh', { sidebarLabel: zh.sidebarLabel })
+    const disposeEn = anyCtx.locale.register(TEAM_CRAFT_LOCALE_NS, 'en', { sidebarLabel: en.sidebarLabel })
     anyCtx.effect?.(() => () => {
       disposeZh()
       disposeEn()
-    }, 'team-buddy: locale')
+    }, 'team-craft: locale')
   }
 
   const getCurrentLanguage = (): UiLanguage => {
@@ -160,9 +160,9 @@ function registerUi(ctx: ClientContext): void {
   }
 
   const callRemote = async <T,>(method: string, ...args: unknown[]): Promise<T> => {
-    const svc = anyCtx.remote.teamBuddy
+    const svc = anyCtx.remote.teamCraft
     if (!svc || typeof svc[method] !== 'function') {
-      throw new Error(`Remote service "teamBuddy.${method}" is not mounted yet.`)
+      throw new Error(`Remote service "teamCraft.${method}" is not mounted yet.`)
     }
     return unwrap<T>((await svc[method](...args)) as RemoteMethodResult<T>)
   }
@@ -214,9 +214,9 @@ function registerUi(ctx: ClientContext): void {
     }
   }
 
-  const navigation = new TeamBuddyNavigation({ mode: 'normal', page: 'conversation' })
+  const navigation = new TeamCraftNavigation({ mode: 'normal', page: 'conversation' })
 
-  const api: TeamBuddyClientApi = {
+  const api: TeamCraftClientApi = {
     listTeams: () => callRemote('listTeams'),
     initTeam: req => callRemote('initTeam', req),
     removeTeam: async req => {
@@ -293,7 +293,7 @@ function registerUi(ctx: ClientContext): void {
     },
   }
 
-  const dataStore = new TeamBuddyDataStore(api)
+  const dataStore = new TeamCraftDataStore(api)
   const boundSessionByTeamId = new Map<string, string>()
   let heroFrameSlotReady = false
   let heroFrameShadowMounted = false
@@ -359,7 +359,7 @@ function registerUi(ctx: ClientContext): void {
     if (!sessionId) return false
 
     const navNow = navigation.getSnapshot()
-    if (navNow.mode !== 'team-buddy' || navNow.page !== 'conversation' || navNow.viewingMemberSessionId) {
+    if (navNow.mode !== 'team-craft' || navNow.page !== 'conversation' || navNow.viewingMemberSessionId) {
       return false
     }
 
@@ -453,22 +453,22 @@ function registerUi(ctx: ClientContext): void {
     void dataStore.refreshTeam(teamId)
     void (async () => {
       const bound = await ensureAndBindProjectSession(teamId)
-      if (navigation.getSnapshot().mode !== 'team-buddy' || navigation.getSnapshot().page !== 'conversation') return
+      if (navigation.getSnapshot().mode !== 'team-craft' || navigation.getSnapshot().page !== 'conversation') return
       if (!bound) {
         navigation.setNativeHostActive(false)
-        anyCtx.layout?.selectPanel?.(TEAM_BUDDY_PANEL_ID)
+        anyCtx.layout?.selectPanel?.(TEAM_CRAFT_PANEL_ID)
       }
     })()
   }
 
-  const selectPage = (page: TeamBuddyPage): void => {
+  const selectPage = (page: TeamCraftPage): void => {
     navigation.selectPage(page)
-    anyCtx.layout?.selectPanel?.(TEAM_BUDDY_PANEL_ID)
+    anyCtx.layout?.selectPanel?.(TEAM_CRAFT_PANEL_ID)
   }
 
-  const leaveTeamBuddy = (): void => {
+  const leaveTeamCraft = (): void => {
     const returnTo = navigation.getSnapshot().returnToSessionId
-    navigation.leaveTeamBuddy()
+    navigation.leaveTeamCraft()
     anyCtx.layout?.selectPanel?.(null)
     if (returnTo) {
       const byId = anyCtx.sessions?.list?.getSnapshot?.()?.byId
@@ -478,21 +478,21 @@ function registerUi(ctx: ClientContext): void {
     }
   }
 
-  // Sync HTML attributes so CSS hides DSH's ordinary New Session / panel rail in Team Buddy mode
-  // and styles DSH's native ConversationHeader cleanly while hosting a Team Buddy conversation.
+  // Sync HTML attributes so CSS hides DSH's ordinary New Session / panel rail in Team Craft mode
+  // and styles DSH's native ConversationHeader cleanly while hosting a Team Craft conversation.
   anyCtx.effect?.(() => {
     const syncAttr = () => {
       if (typeof document === 'undefined') return
       const nav = navigation.getSnapshot()
-      if (nav.mode === 'team-buddy') {
-        document.documentElement.dataset.teamBuddyMode = 'active'
+      if (nav.mode === 'team-craft') {
+        document.documentElement.dataset.teamCraftMode = 'active'
       } else {
-        delete document.documentElement.dataset.teamBuddyMode
+        delete document.documentElement.dataset.teamCraftMode
       }
-      if (nav.mode === 'team-buddy' && nav.page === 'conversation' && nav.nativeHostActive && !nav.viewingMemberSessionId) {
-        document.documentElement.dataset.teamBuddyConv = 'active'
+      if (nav.mode === 'team-craft' && nav.page === 'conversation' && nav.nativeHostActive && !nav.viewingMemberSessionId) {
+        document.documentElement.dataset.teamCraftConv = 'active'
       } else {
-        delete document.documentElement.dataset.teamBuddyConv
+        delete document.documentElement.dataset.teamCraftConv
       }
     }
     const unsub = navigation.subscribe(syncAttr)
@@ -500,11 +500,11 @@ function registerUi(ctx: ClientContext): void {
     return () => {
       unsub()
       if (typeof document !== 'undefined') {
-        delete document.documentElement.dataset.teamBuddyMode
-        delete document.documentElement.dataset.teamBuddyConv
+        delete document.documentElement.dataset.teamCraftMode
+        delete document.documentElement.dataset.teamCraftConv
       }
     }
-  }, 'team-buddy: mode marker')
+  }, 'team-craft: mode marker')
 
   // Keep rightSidebarOpen indicator synced with DSH's AppFrame `data-rightbar-collapsed` attribute.
   anyCtx.effect?.(() => {
@@ -520,21 +520,21 @@ function registerUi(ctx: ClientContext): void {
     })
     sync()
     return () => observer.disconnect()
-  }, 'team-buddy: rightbar sync')
+  }, 'team-craft: rightbar sync')
 
-  // Track DSH main panel selection: clicking Team Buddy enters Team Buddy mode; selecting another panel exits.
+  // Track DSH main panel selection: clicking Team Craft enters Team Craft mode; selecting another panel exits.
   anyCtx.effect?.(() => {
     const syncPanel = () => {
       const active = anyCtx.layout?.panelInfo?.getSnapshot?.()?.activePanelId ?? null
       const nav = navigation.getSnapshot()
-      if (active === TEAM_BUDDY_PANEL_ID) {
-        if (nav.mode !== 'team-buddy') {
+      if (active === TEAM_CRAFT_PANEL_ID) {
+        if (nav.mode !== 'team-craft') {
           const priorSession = currentMainSessionId()
-          navigation.enterTeamBuddy(priorSession)
+          navigation.enterTeamCraft(priorSession)
           void dataStore.refreshAll().then(() => {
             const st = dataStore.getSnapshot()
             const cur = navigation.getSnapshot()
-            if (cur.mode === 'team-buddy' && cur.page === 'conversation' && !cur.showNewProjectModal && st.teams.length > 0) {
+            if (cur.mode === 'team-craft' && cur.page === 'conversation' && !cur.showNewProjectModal && st.teams.length > 0) {
               const targetTeamId = cur.activeTeamId || st.teams[0]!.id
               const snap = st.snapshots[targetTeamId]
               const mainThread = snap?.threads.find(th => th.kind === 'main') ?? snap?.threads[0]
@@ -548,20 +548,20 @@ function registerUi(ctx: ClientContext): void {
         }
         return
       }
-      if (active !== null && nav.mode === 'team-buddy') {
-        navigation.leaveTeamBuddy()
+      if (active !== null && nav.mode === 'team-craft') {
+        navigation.leaveTeamCraft()
       }
     }
     const unsub = anyCtx.layout?.panelInfo?.subscribe?.(syncPanel) ?? subscribeNoop()
     syncPanel()
     return unsub
-  }, 'team-buddy: panel ownership')
+  }, 'team-craft: panel ownership')
 
-  function TeamBuddyMainPanel(): React.ReactElement {
+  function TeamCraftMainPanel(): React.ReactElement {
     const lang = useSyncExternalStore(subscribeLocale, getCurrentLanguage, getCurrentLanguage)
     const isRightbarOpen = useSyncExternalStore(subscribeRightbar, () => rightbarExpanded, () => rightbarExpanded)
     const dshWorkspaces = listDshWorkspaces()
-    return React.createElement(TeamBuddyApp, {
+    return React.createElement(TeamCraftApp, {
       api,
       activeWorkspace: dshWorkspaces[0],
       availableWorkspaces: dshWorkspaces,
@@ -573,16 +573,16 @@ function registerUi(ctx: ClientContext): void {
       onToggleRightSidebar: toggleRightSidebar,
       onOpenConversation: openProjectConversation,
       onSelectPage: selectPage,
-      onLeaveTeamBuddy: leaveTeamBuddy,
+      onLeaveTeamCraft: leaveTeamCraft,
     })
   }
 
-  function TeamBuddySidebarSlot(props: { wide?: boolean; expandSidebar?: () => void }): React.ReactElement {
+  function TeamCraftSidebarSlot(props: { wide?: boolean; expandSidebar?: () => void }): React.ReactElement {
     const lang = useSyncExternalStore(subscribeLocale, getCurrentLanguage, getCurrentLanguage)
     return React.createElement(
       I18nProvider,
       { lang },
-      React.createElement(TeamBuddySidebar, {
+      React.createElement(TeamCraftSidebar, {
         wide: props.wide ?? true,
         ...(props.expandSidebar ? { expandSidebar: props.expandSidebar } : {}),
         navigation,
@@ -590,12 +590,12 @@ function registerUi(ctx: ClientContext): void {
         api,
         onOpenConversation: openProjectConversation,
         onSelectPage: selectPage,
-        onLeaveTeamBuddy: leaveTeamBuddy,
+        onLeaveTeamCraft: leaveTeamCraft,
       }),
     )
   }
 
-  function TeamBuddyNativeHeaderLeading(): React.ReactElement | null {
+  function TeamCraftNativeHeaderLeading(): React.ReactElement | null {
     const lang = useSyncExternalStore(subscribeLocale, getCurrentLanguage, getCurrentLanguage)
     const nav = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot)
     const data = useSyncExternalStore(dataStore.subscribe, dataStore.getSnapshot, dataStore.getSnapshot)
@@ -613,19 +613,19 @@ function registerUi(ctx: ClientContext): void {
 
     return React.createElement(
       'div',
-      { className: styles.nativeHeaderTitle, 'data-tb-conv-header': '' },
+      { className: styles.nativeHeaderTitle, 'data-tc-conv-header': '' },
       React.createElement('h3', { className: styles.convTitle }, title),
       React.createElement('span', { className: styles.badge }, snap.team.name),
     )
   }
 
-  function TeamBuddyNativeConversationFrame({ children }: { children?: React.ReactNode }): React.ReactElement {
+  function TeamCraftNativeConversationFrame({ children }: { children?: React.ReactNode }): React.ReactElement {
     const lang = useSyncExternalStore(subscribeLocale, getCurrentLanguage, getCurrentLanguage)
     const nav = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot)
     const data = useSyncExternalStore(dataStore.subscribe, dataStore.getSnapshot, dataStore.getSnapshot)
     const isRightbarOpen = useSyncExternalStore(subscribeRightbar, () => rightbarExpanded, () => rightbarExpanded)
 
-    if (nav.mode !== 'team-buddy' || nav.page !== 'conversation' || !nav.nativeHostActive || nav.viewingMemberSessionId) {
+    if (nav.mode !== 'team-craft' || nav.page !== 'conversation' || !nav.nativeHostActive || nav.viewingMemberSessionId) {
       return React.createElement(React.Fragment, null, children)
     }
 
@@ -658,12 +658,12 @@ function registerUi(ctx: ClientContext): void {
     anyCtx.slots.register(
       {
         name: 'sidebar.panellist',
-        id: TEAM_BUDDY_PANEL_ID,
+        id: TEAM_CRAFT_PANEL_ID,
         order: 25,
         label: () => (getCurrentLanguage() === 'zh' ? zh.sidebarLabel : en.sidebarLabel),
-        locale: TEAM_BUDDY_LOCALE_NS,
+        locale: TEAM_CRAFT_LOCALE_NS,
       },
-      TeamBuddyIcon,
+      TeamCraftIcon,
     ),
   )
 
@@ -672,27 +672,27 @@ function registerUi(ctx: ClientContext): void {
     anyCtx.slots.register(
       {
         name: 'main',
-        key: TEAM_BUDDY_PANEL_ID,
+        key: TEAM_CRAFT_PANEL_ID,
         priority: -100,
-        locale: TEAM_BUDDY_LOCALE_NS,
+        locale: TEAM_CRAFT_LOCALE_NS,
       },
-      TeamBuddyMainPanel,
+      TeamCraftMainPanel,
     ),
   )
 
-  // 3. Dynamic left-sidebar shadow (`sidebar.workspaces`) while in Team Buddy mode
+  // 3. Dynamic left-sidebar shadow (`sidebar.workspaces`) while in Team Craft mode
   anyCtx.slots.inject('sidebar.workspaces', () => {
     let dispose: (() => void) | undefined
     const reconcile = () => {
-      const active = navigation.getSnapshot().mode === 'team-buddy'
+      const active = navigation.getSnapshot().mode === 'team-craft'
       if (active && !dispose) {
         dispose = anyCtx.slots.register(
           {
             name: 'sidebar.workspaces',
             priority: -100,
-            locale: TEAM_BUDDY_LOCALE_NS,
+            locale: TEAM_CRAFT_LOCALE_NS,
           },
-          TeamBuddySidebarSlot,
+          TeamCraftSidebarSlot,
         )
       } else if (!active && dispose) {
         dispose()
@@ -709,14 +709,14 @@ function registerUi(ctx: ClientContext): void {
   })
 
   // 4a. Dynamic `conversation.header.leading` shadow so DSH's native ConversationHeader displays
-  //     the active Team Buddy conversation title on the left while preserving DSH's real native
+  //     the active Team Craft conversation title on the left while preserving DSH's real native
   //     Right Sidebar toggle button in `conversation.session.header.corner` on the right.
   anyCtx.slots.inject('conversation.header.leading', () => {
     let dispose: (() => void) | undefined
     const reconcile = () => {
       const nav = navigation.getSnapshot()
       const active =
-        nav.mode === 'team-buddy' &&
+        nav.mode === 'team-craft' &&
         nav.page === 'conversation' &&
         nav.nativeHostActive &&
         !nav.viewingMemberSessionId
@@ -726,9 +726,9 @@ function registerUi(ctx: ClientContext): void {
             {
               name: 'conversation.header.leading',
               priority: -100,
-              locale: TEAM_BUDDY_LOCALE_NS,
+              locale: TEAM_CRAFT_LOCALE_NS,
             },
-            TeamBuddyNativeHeaderLeading,
+            TeamCraftNativeHeaderLeading,
           )
         } catch {
           dispose = undefined
@@ -748,7 +748,7 @@ function registerUi(ctx: ClientContext): void {
   })
 
   // 4b. Dynamic `conversation.hero.frame` HOC (with required `id`) while displaying a Project Conversation.
-  //     Replaces DSH's native conversation scroll body & composer with Team Buddy's `StreamPage` while keeping
+  //     Replaces DSH's native conversation scroll body & composer with Team Craft's `StreamPage` while keeping
   //     DSH's real `ConversationRoot`, `ConversationHeader` corner button, and native Right Sidebar (`rightbar`
   //     / Better Sidebar) 100% live and bound to the project working directory!
   anyCtx.slots.inject('conversation.hero.frame', () => {
@@ -757,7 +757,7 @@ function registerUi(ctx: ClientContext): void {
     const reconcile = () => {
       const nav = navigation.getSnapshot()
       const active =
-        nav.mode === 'team-buddy' &&
+        nav.mode === 'team-craft' &&
         nav.page === 'conversation' &&
         nav.nativeHostActive &&
         !nav.viewingMemberSessionId
@@ -766,12 +766,12 @@ function registerUi(ctx: ClientContext): void {
           dispose = anyCtx.slots.register(
             {
               name: 'conversation.hero.frame',
-              id: 'team-buddy-conversation',
+              id: 'team-craft-conversation',
               priority: -100,
               order: -100,
-              locale: TEAM_BUDDY_LOCALE_NS,
+              locale: TEAM_CRAFT_LOCALE_NS,
             },
-            TeamBuddyNativeConversationFrame,
+            TeamCraftNativeConversationFrame,
           )
           heroFrameShadowMounted = true
         } catch {
@@ -804,9 +804,9 @@ export async function apply(ctx: ClientContext): Promise<void> {
   }
 
   if (typeof anyCtx.remote?.$mount === 'function') {
-    const disposeRemote = await anyCtx.remote.$mount(teamBuddyRemote)
-    anyCtx.effect(() => () => { void disposeRemote() }, 'team-buddy: remote')
-    anyCtx.inject(['remote.teamBuddy'], ready => {
+    const disposeRemote = await anyCtx.remote.$mount(teamCraftRemote)
+    anyCtx.effect(() => () => { void disposeRemote() }, 'team-craft: remote')
+    anyCtx.inject(['remote.teamCraft'], ready => {
       registerUi(ready)
     })
   } else {
