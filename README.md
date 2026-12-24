@@ -2,12 +2,12 @@
 
 # `dsh-team-craft`
 
-**Multi-Runtime Agent Team Orchestration Plugin for DeepSeek Harness**
+**Turn DeepSeek Harness into your own AI company — assemble, direct, and scale a team of AI agents to handle coding, docs, and office work while you call the shots.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![DSH Engine](https://img.shields.io/badge/DSH-0.2.2--rc.5-0ea5e9.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.13.0-339933.svg)](https://nodejs.org/)
-[![npm](https://img.shields.io/npm/v/%40magic-agents%2Fdsh-team-craft.svg)](https://www.npmjs.com/package/@magic-agents/dsh-team-craft)
+[![npm beta](https://img.shields.io/npm/v/%40magic-agents%2Fdsh-team-craft/beta.svg?label=npm%20beta)](https://www.npmjs.com/package/@magic-agents/dsh-team-craft)
 [![CI](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml/badge.svg)](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml)
 
 English | [简体中文](README_zh.md)
@@ -57,7 +57,7 @@ English | [简体中文](README_zh.md)
 
 1. Open **DeepSeek Harness Desktop**.
 2. Go to **Plugins** in the left sidebar → click **Add plugin** (or **Install a third-party plugin**).
-3. Enter `@magic-agents/dsh-team-craft` (or the absolute path to your built local checkout) and click **Install**.
+3. Enter `@magic-agents/dsh-team-craft@beta` (public beta; or `@magic-agents/dsh-team-craft` for stable releases, or the absolute path to your built local checkout) and click **Install**.
 4. Approve dependency build scripts if prompted, then restart DSH Desktop.
 
 > **Note**: The `desktop` profile is managed exclusively by the DSH Electron app. Always install/manage desktop plugins through the Desktop UI rather than `dsh plugin --profile desktop`.
@@ -65,8 +65,8 @@ English | [简体中文](README_zh.md)
 ### Option 2: Install via DSH CLI (`web` / non-desktop profiles)
 
 ```bash
-# Install from npm
-dsh plugin --profile web add @magic-agents/dsh-team-craft
+# Install public beta from npm
+dsh plugin --profile web add @magic-agents/dsh-team-craft@beta
 
 # Or link a locally built checkout
 dsh plugin --profile web add link:/absolute/path/to/dsh-team-craft

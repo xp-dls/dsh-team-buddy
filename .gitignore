@@ -10,7 +10,6 @@ coverage/
 .DS_Store
 Thumbs.db
 buddy test/
-docs/
 dsh-agent-team/
 buddy scan/
 experts/

@@ -2,12 +2,12 @@
 
 # `dsh-team-craft`
 
-**面向 DeepSeek Harness 的多运行时 Agent Team 编排插件**
+**把 DeepSeek Harness 变成你的专属 AI 公司——组建并指挥一支跨运行时 AI Agent 团队，协同搞定代码开发、文档撰写与日常办公，你来拍板。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![DSH Engine](https://img.shields.io/badge/DSH-0.2.2--rc.5-0ea5e9.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.13.0-339933.svg)](https://nodejs.org/)
-[![npm](https://img.shields.io/npm/v/%40magic-agents%2Fdsh-team-craft.svg)](https://www.npmjs.com/package/@magic-agents/dsh-team-craft)
+[![npm beta](https://img.shields.io/npm/v/%40magic-agents%2Fdsh-team-craft/beta.svg?label=npm%20beta)](https://www.npmjs.com/package/@magic-agents/dsh-team-craft)
 [![CI](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml/badge.svg)](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml)
 
 [English](README.md) | 简体中文
@@ -57,7 +57,7 @@
 
 1. 打开 **DeepSeek Harness 桌面端**。
 2. 左侧进入 **Plugins（插件）** → 点击 **Add plugin（添加插件）** / **Install a third-party plugin（安装第三方插件）**。
-3. 输入包名 `@magic-agents/dsh-team-craft`（或本地构建后的项目根目录绝对路径），点击 **Install**。
+3. 输入包名 `@magic-agents/dsh-team-craft@beta`（公测版；正式版发布后可直接用 `@magic-agents/dsh-team-craft`，或输入本地构建后的项目根目录绝对路径），点击 **Install**。
 4. 如提示批准依赖构建脚本，按提示允许并重启 DSH 桌面端即可生效。
 
 > **注意**：`desktop` profile 由 DSH Electron 应用独占管理，请始终通过桌面端 UI 安装/卸载，不要使用 `dsh plugin --profile desktop` 命令行修改。
@@ -65,8 +65,8 @@
 ### 方式二：DSH CLI 安装（适用于 `web` 等非桌面端 profile）
 
 ```bash
-# 从 npm 安装
-dsh plugin --profile web add @magic-agents/dsh-team-craft
+# 从 npm 安装公测版
+dsh plugin --profile web add @magic-agents/dsh-team-craft@beta
 
 # 或链接本地已构建目录
 dsh plugin --profile web add link:/absolute/path/to/dsh-team-craft
