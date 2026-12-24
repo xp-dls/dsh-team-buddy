@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Richee 视觉设计守门 · 插件级 HTML 产物 lint。
+"""法律合规报告视觉设计守门 · 角色包级 HTML 产物 lint。
 
 扫描本插件所有 HTML 产物，调用 lint_design 检查视觉规范合规性。
 可独立运行（CI/本地），也可被 guardrail 脚本调用。
@@ -20,7 +20,7 @@ import lint_design as L  # noqa: E402
 def find_plugin_root() -> Path:
     p = HERE
     while p.parent != p:
-        if (p / ".codebuddy-plugin").exists():
+        if (p / "role.yaml").exists():
             return p
         p = p.parent
     return HERE.parent

@@ -2,7 +2,33 @@
   "name": "@dsh-team-buddy/dsh-team-buddy",
   "version": "0.1.0",
   "license": "MIT",
-  "description": "Multi-runtime Agent Team orchestration plugin for DeepSeek Harness (DSH, Codex, Antigravity) with project-scoped RolePacks, isolated skills/AGENTS.md, and MCP team bridge",
+  "description": "Multi-runtime Agent Team orchestration plugin for DeepSeek Harness (DSH, Codex, Antigravity, Claude Code, Qoder) with project-scoped RolePacks, isolated skills/AGENTS.md, and MCP team bridge",
+  "author": {
+    "name": "xp-dls",
+    "url": "https://github.com/xp-dls"
+  },
+  "homepage": "https://github.com/xp-dls/dsh-team-buddy#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xp-dls/dsh-team-buddy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xp-dls/dsh-team-buddy/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis",
+    "agent-team",
+    "multi-agent",
+    "mcp",
+    "codex",
+    "claude-code",
+    "antigravity",
+    "qoder",
+    "rolepack"
+  ],
+  "packageManager": "pnpm@11.21.0",
   "private": false,
   "type": "module",
   "engines": {

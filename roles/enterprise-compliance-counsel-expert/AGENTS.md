@@ -45,7 +45,7 @@
 ## 交付契约
 - **交付物三件套**：律师专业稿 + 业务可读摘要 + 成果校验报告（含不可见 `verification_record`）。
 - 用户可见清单只列人读交付物（docx/xlsx/pdf/ppt/html）；过程件（`risk_data.json`、`verification_record` 等）不列入、不罗列文件名。
-- 报告走 `richee-legal-report-v2` 黑色标题样式；正式文书 `preserveOriginalStyle=true`。
+- 报告走 `legal-report-tokens`（`assets/legal-report-tokens.css` / `scripts/legal_report_tokens.py`）黑色标题样式；正式文书 `preserveOriginalStyle=true`。
 - 交付后强制附下一步选项（A 逐条确认 / B 追加输出 / C 调整重做 / D 结束），缺失视为交付不完整。
 - 必须人工确认：律师函外发、制度生效、风险接受、续约决定与价格。
 

@@ -1,7 +1,6 @@
-"""Richee 共享设计系统 · tokens.py（自动生成，请勿手改）。
-source: tokens.json | hash: 4ebcd134397aa1c1
+"""法律合规报告共享设计系统 · legal_report_tokens.py。
 提供 hex 字符串与 (r,g,b) 元组；打印格式（docx/pdf/ppt）仅用浅色。
-用法： from richee_tokens import HEX, RGB, to_rgbcolor
+用法： from legal_report_tokens import HEX, RGB, to_rgbcolor
 """
 from __future__ import annotations
 

@@ -155,7 +155,7 @@ def main():
         _vl = _os.path.join(_here, "run_visual_lint.py")
         if not _os.path.exists(_vl):
             _p = _here
-            while _p != _os.path.dirname(_p) and not _os.path.exists(_os.path.join(_p, ".codebuddy-plugin")):
+            while _p != _os.path.dirname(_p) and not _os.path.exists(_os.path.join(_p, "role.yaml")):
                 _p = _os.path.dirname(_p)
             _vl = _os.path.join(_p, "scripts", "run_visual_lint.py")
         if _os.path.exists(_vl):

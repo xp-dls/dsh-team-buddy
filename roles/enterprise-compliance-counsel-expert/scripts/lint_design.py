@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Richee 共享设计系统 · 产物 lint。
+"""法律合规报告共享设计系统 · 产物 lint。
 
 检查 HTML 产物是否合规：
   - token 外硬编码十六进制色值
@@ -23,19 +23,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def _find_tokens_json() -> Path:
-    """动态查找 tokens.json：本目录 → 向上递归找 shared-design-system/。"""
-    local = ROOT / "tokens.json"
-    if local.exists():
-        return local
-    for parent in ROOT.parents:
-        cand = parent / "shared-design-system" / "tokens.json"
+def _find_tokens_json() -> Path | None:
+    """优先查找同目录或角色包目录下的 tokens.json（可选）。"""
+    for cand in (
+        ROOT / "tokens.json",
+        ROOT.parent / "assets" / "tokens.json",
+    ):
         if cand.exists():
             return cand
-    return local  # 回退（不存在时 load() 会报错，行为可预测）
+    return None
 
 
 TOKENS_JSON = _find_tokens_json()
+TOKENS_CSS = ROOT.parent / "assets" / "legal-report-tokens.css"
 
 FORBIDDEN_FONTS = ["Inter", "Roboto", "Arial", "Space Grotesk"]
 HEX_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b")
@@ -56,7 +56,28 @@ def norm_hex(val: str) -> str:
 
 
 def load() -> dict:
-    return json.loads(TOKENS_JSON.read_text(encoding="utf-8"))
+    """加载色板 token：优先读取同目录 tokens.json，否则读取同目录 legal_report_tokens.py 与 assets/legal-report-tokens.css。"""
+    if TOKENS_JSON is not None and TOKENS_JSON.exists():
+        return json.loads(TOKENS_JSON.read_text(encoding="utf-8"))
+
+    colors: dict[str, str] = {}
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        import legal_report_tokens as token_mod  # noqa: E402
+
+        for key, val in getattr(token_mod, "HEX", {}).items():
+            if isinstance(val, str) and val.startswith("#"):
+                colors[key] = val
+    except Exception:
+        pass
+
+    if TOKENS_CSS.exists():
+        css_text = TOKENS_CSS.read_text(encoding="utf-8", errors="replace")
+        for idx, match in enumerate(HEX_RE.finditer(css_text)):
+            colors[f"css_{idx}"] = match.group(0)
+
+    return {"color": colors}
 
 
 def allowed_hex_set(t: dict) -> set:
@@ -161,7 +182,7 @@ def main():
     if not args:
         print("用法: python3 lint_design.py <file.html> [...]")
         sys.exit(2)
-    t = json.loads(TOKENS_JSON.read_text(encoding="utf-8"))
+    t = load()
     allowed = allowed_hex_set(t)
     all_v = []
     for a in args:
