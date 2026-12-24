@@ -14,6 +14,7 @@ const targets = [
   'packages/adapters/codex/lib',
   'packages/adapters/antigravity/lib',
   'packages/adapters/claude/lib',
+  'packages/adapters/qoder/lib',
 ]
 
 for (const rel of targets) {

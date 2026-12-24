@@ -19,6 +19,7 @@
     "packages/adapters/codex/lib/**/*",
     "packages/adapters/antigravity/lib/**/*",
     "packages/adapters/claude/lib/**/*",
+    "packages/adapters/qoder/lib/**/*",
     "packages/bridge/lib/**/*",
     "packages/tools/lib/**/*",
     "packages/client/lib/**/*",
@@ -90,6 +91,10 @@
     "./adapters/claude": {
       "types": "./packages/adapters/claude/lib/index.d.ts",
       "default": "./packages/adapters/claude/lib/index.js"
+    },
+    "./adapters/qoder": {
+      "types": "./packages/adapters/qoder/lib/index.d.ts",
+      "default": "./packages/adapters/qoder/lib/index.js"
     },
     "./package.json": "./package.json"
   },

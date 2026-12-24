@@ -16,6 +16,7 @@ export default defineConfig({
       '@dsh-team-buddy/dsh-team-buddy/adapters/codex': resolve(__dirname, 'packages/adapters/codex/src/index.ts'),
       '@dsh-team-buddy/dsh-team-buddy/adapters/antigravity': resolve(__dirname, 'packages/adapters/antigravity/src/index.ts'),
       '@dsh-team-buddy/dsh-team-buddy/adapters/claude': resolve(__dirname, 'packages/adapters/claude/src/index.ts'),
+      '@dsh-team-buddy/dsh-team-buddy/adapters/qoder': resolve(__dirname, 'packages/adapters/qoder/src/index.ts'),
     },
   },
   test: {

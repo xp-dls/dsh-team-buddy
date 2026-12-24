@@ -186,6 +186,7 @@ export function SettingsPage({
                 <option value="codex">{t('runtimeCodex')}</option>
                 <option value="antigravity">{t('runtimeAntigravity')}</option>
                 <option value="claude">{t('runtimeClaude')}</option>
+                <option value="qoder">{t('runtimeQoder')}</option>
               </select>
             </div>
             <div style={{ marginBottom: 8 }}>
@@ -259,7 +260,7 @@ export function SettingsPage({
               {t('settingsMcpBridge', { endpoint: health.bridgeEndpoint ?? t('settingsNotListening') })}
             </div>
 
-            {(['dsh', 'codex', 'antigravity', 'claude'] as const).map(kind => {
+            {(['dsh', 'codex', 'antigravity', 'claude', 'qoder'] as const).map(kind => {
               const probe = health.runtimes[kind]
               if (!probe) return null
               const modelEntry = runtimeModels?.[kind]

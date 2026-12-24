@@ -542,6 +542,23 @@ export class RolePackStore {
       ...externalMcpNames.map(s => `#   mcpServers.${s} = ${pack.mcp.mcpServers[s]?.command ?? pack.mcp.mcpServers[s]?.url ?? ''}`),
     ].join('\n')
 
+    const qoderPermissionMode =
+      pack.config.runtime.options?.qoder?.permissionMode ??
+      (pack.config.capabilities.fs === 'write' ? 'accept_edits' : 'default')
+
+    const qoderPreview = [
+      `# Qoder CN CLI runtime preview (1.1.108 ACP)`,
+      `permissionMode = "${qoderPermissionMode}"`,
+      `model = "${pack.config.runtime.model?.qoder || '<inherit default>'}"`,
+      `# Skills materialized into external runtime dir (--add-dir, zero worktree pollution):`,
+      ...(pack.skills.length > 0
+        ? pack.skills.map(s => `#   ${s.name} (${s.source})`)
+        : ['#   (none)']),
+      `# MCP injected via ACP session/new:`,
+      `#   mcpServers.team = team-bridge stdio (session-scoped Bearer token)`,
+      ...externalMcpNames.map(s => `#   mcpServers.${s} = ${pack.mcp.mcpServers[s]?.command ?? pack.mcp.mcpServers[s]?.url ?? ''}`),
+    ].join('\n')
+
     if (pack.highRiskFlags.length > 0) {
       warnings.push(`High-risk capabilities declared: ${pack.highRiskFlags.join(', ')}`)
     }
@@ -554,6 +571,7 @@ export class RolePackStore {
       antigravityAgentMd: agyAgentMd,
       antigravityExcludeEntries: agyExcludeEntries,
       claudeConfigPreview: claudePreview,
+      qoderConfigPreview: qoderPreview,
       warnings,
     }
   }

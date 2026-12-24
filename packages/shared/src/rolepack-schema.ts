@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { RESERVED_MCP_TEAM_NAME } from './constants.js'
 import type { McpJsonConfig, RoleYamlConfig } from './types.js'
 
-const runtimeKindSchema = z.enum(['dsh', 'codex', 'antigravity', 'claude'])
+const runtimeKindSchema = z.enum(['dsh', 'codex', 'antigravity', 'claude', 'qoder'])
 
 export const roleYamlSchema = z.object({
   apiVersion: z.literal('team-buddy/v1'),
@@ -16,12 +16,13 @@ export const roleYamlSchema = z.object({
   triadTrack: z.enum(['auditor', 'builder', 'validator']).optional(),
   runtime: z.object({
     default: runtimeKindSchema.default('dsh'),
-    allowed: z.array(runtimeKindSchema).min(1).default(['dsh', 'codex', 'antigravity', 'claude']),
+    allowed: z.array(runtimeKindSchema).min(1).default(['dsh', 'codex', 'antigravity', 'claude', 'qoder']),
     model: z.object({
       dsh: z.string().optional(),
       codex: z.string().optional(),
       antigravity: z.string().optional(),
       claude: z.string().optional(),
+      qoder: z.string().optional(),
     }).optional(),
     options: z.object({
       codex: z.object({
@@ -33,6 +34,9 @@ export const roleYamlSchema = z.object({
       }).optional(),
       claude: z.object({
         permissionMode: z.enum(['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan']).optional(),
+      }).optional(),
+      qoder: z.object({
+        permissionMode: z.enum(['default', 'accept_edits', 'bypass_permissions', 'dont_ask', 'auto']).optional(),
       }).optional(),
     }).optional(),
   }),

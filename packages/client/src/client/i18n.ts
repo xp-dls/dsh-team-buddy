@@ -241,6 +241,7 @@ export const en = {
   runtimeCodex: 'Codex CLI',
   runtimeAntigravity: 'Antigravity ACP',
   runtimeClaude: 'Claude Code CLI',
+  runtimeQoder: 'Qoder CN CLI',
   scopeProject: 'project',
   scopeGlobal: 'global',
   threadKindMain: 'main',
@@ -480,6 +481,7 @@ export const en = {
   rolesCodexApprovalLabel: 'Codex Approval Policy',
   rolesAgyExecPolicyLabel: 'Antigravity Command Policy',
   rolesClaudePermModeLabel: 'Claude Code Permission Mode',
+  rolesQoderPermModeLabel: 'Qoder CN Permission Mode',
   rolesMcpLabel: 'mcp.json (Sole external MCP source; never define "team")',
   rolesSkillsSectionLabel: 'Role Skills (skills/<name>/SKILL.md)',
   rolesAddSkillBtn: '+ Add Skill',
@@ -498,6 +500,7 @@ export const en = {
   rolesPreviewCodexConfig: 'Codex Config',
   rolesPreviewAgyAgent: 'Antigravity agent.md',
   rolesPreviewClaudeConfig: 'Claude Code CLI (stream-json)',
+  rolesPreviewQoderConfig: 'Qoder CN CLI (1.1.108 ACP)',
   rolesPreviewExclude: 'Managed .git/info/exclude',
 
   // RunsPage
@@ -808,6 +811,7 @@ export const zh: Record<I18nKey, string> = {
   runtimeCodex: 'Codex CLI',
   runtimeAntigravity: 'Antigravity ACP',
   runtimeClaude: 'Claude Code CLI',
+  runtimeQoder: 'Qoder CN CLI',
   scopeProject: '项目级',
   scopeGlobal: '全局',
   threadKindMain: '主对话',
@@ -1047,6 +1051,7 @@ export const zh: Record<I18nKey, string> = {
   rolesCodexApprovalLabel: 'Codex 审批策略',
   rolesAgyExecPolicyLabel: 'Antigravity 命令策略',
   rolesClaudePermModeLabel: 'Claude Code 权限模式',
+  rolesQoderPermModeLabel: 'Qoder CN 权限模式',
   rolesMcpLabel: 'mcp.json（唯一外部 MCP 定义，禁止声明 "team"）',
   rolesSkillsSectionLabel: '角色专属 Skills（skills/<name>/SKILL.md）',
   rolesAddSkillBtn: '+ 添加 Skill',
@@ -1064,6 +1069,7 @@ export const zh: Record<I18nKey, string> = {
   rolesPreviewCodexConfig: 'Codex 配置',
   rolesPreviewAgyAgent: 'Antigravity agent.md',
   rolesPreviewClaudeConfig: 'Claude Code CLI（stream-json）',
+  rolesPreviewQoderConfig: 'Qoder CN CLI（1.1.108 ACP）',
   rolesPreviewExclude: '受管 .git/info/exclude',
 
   // RunsPage
@@ -1198,6 +1204,7 @@ export function formatRuntime(t: TranslateFn, runtime: RuntimeKind): string {
   if (runtime === 'dsh') return t('runtimeDsh')
   if (runtime === 'codex') return t('runtimeCodex')
   if (runtime === 'claude') return t('runtimeClaude')
+  if (runtime === 'qoder') return t('runtimeQoder')
   return t('runtimeAntigravity')
 }
 

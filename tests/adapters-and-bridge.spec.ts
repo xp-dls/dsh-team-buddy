@@ -56,6 +56,20 @@ import {
   parseClaudeInitializeModels,
   parseClaudeVersionOutput,
 } from '@dsh-team-buddy/dsh-team-buddy/adapters/claude'
+import {
+  buildQoderAcpMcpServers,
+  buildQoderSpawnArgs,
+  isQoderDestructiveShellCommand,
+  isQoderPermissionAutoAllowed,
+  mapQoderPermissionModeToAcpModeId,
+  parseQoderAcpModelsResult,
+  parseQoderListModelsOutput,
+  parseQoderStatusOutput,
+  parseQoderVersionOutput,
+  QODER_CN_DEFAULT_MODELS,
+  QoderRuntimeAdapter,
+  resolveQoderPermissionMode,
+} from '@dsh-team-buddy/dsh-team-buddy/adapters/qoder'
 import { TeamBridgeMcpServer } from '@dsh-team-buddy/dsh-team-buddy/bridge'
 import {
   RolePackStore,
@@ -4773,5 +4787,165 @@ budget:
     } finally {
       await engine.stop()
     }
+  })
+
+  it('QoderRuntimeAdapter (1.1.108 ACP): parses version/status/ACP & CLI models, builds ACP spawn args + MCP servers, enforces tool permissions, and materializes zero-pollution skills', async () => {
+    // 1. Version & status parsing
+    expect(parseQoderVersionOutput('1.1.108\n')).toBe('1.1.108')
+    expect(parseQoderStatusOutput('Version: 1.1.108\nAccount: Not logged in\n')).toEqual({
+      version: '1.1.108',
+      loggedIn: false,
+    })
+    expect(parseQoderStatusOutput('Version: 1.1.108\nAccount: dev@example.cn\n')).toEqual({
+      version: '1.1.108',
+      loggedIn: true,
+      account: 'dev@example.cn',
+    })
+    expect(
+      parseQoderStatusOutput(
+        'Version: 1.2.4\nUsername: alice\nEmail: alice@example.com\nUser Type: enterprise\nLogin Method: browser\nAuth Source: local\n',
+      ),
+    ).toEqual({
+      version: '1.2.4',
+      loggedIn: true,
+      account: 'alice',
+    })
+    expect(mapQoderPermissionModeToAcpModeId('accept_edits')).toBe('acceptEdits')
+    expect(mapQoderPermissionModeToAcpModeId('bypass_permissions')).toBe('yolo')
+    expect(mapQoderPermissionModeToAcpModeId('dont_ask')).toBe('dontAsk')
+
+    // 2. ACP models + configOptions & CLI --list-models parsing
+    const acpModels = parseQoderAcpModelsResult({
+      models: {
+        currentModelId: 'auto',
+        availableModels: [
+          { modelId: 'auto', name: 'Auto', description: 'Smart routing' },
+          { modelId: 'Qwen3.8-Max', name: 'Qwen3.8-Max', description: 'Flagship' },
+        ],
+      },
+      configOptions: [
+        {
+          id: 'reasoning_effort',
+          category: 'thought_level',
+          currentValue: 'high',
+          options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }],
+        },
+      ],
+    })
+    expect(acpModels.map(m => m.id)).toEqual(['auto', 'Qwen3.8-Max'])
+    expect(acpModels[0]!.isDefault).toBe(true)
+    expect(acpModels[1]!.supportedReasoningEfforts?.map(e => e.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+
+    const cliModels = parseQoderListModelsOutput(`
+Default
+  auto (default)  - Smart routing
+New Models
+  Qwen3.8-Max     - Flagship reasoning model
+  DeepSeek-V4-Pro - Agentic coding model
+`)
+    expect(cliModels.map(m => m.id)).toEqual(['auto', 'Qwen3.8-Max', 'DeepSeek-V4-Pro'])
+    expect(cliModels[0]!.isDefault).toBe(true)
+    expect(QODER_CN_DEFAULT_MODELS.some(m => m.id === 'auto' && m.isDefault)).toBe(true)
+
+    // 3. Zero-pollution materialization into external runtime dir
+    const wsDir = await makeTempDir('tb-qoder-ws-')
+    const rtDir = await makeTempDir('tb-qoder-rt-')
+    const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
+    const pptRole = (await store.listAllScopedRoles(wsDir, 'team-qoder')).find(r => r.id === 'ppt-implement')!
+    expect(pptRole).toBeTruthy()
+    expect(pptRole.config.runtime.allowed).toContain('qoder')
+
+    const adapter = new QoderRuntimeAdapter()
+    const bridgeSpec: BridgeConnectionSpec = {
+      endpoint: 'http://127.0.0.1:41234',
+      token: 'tok-qoder-test',
+      memberId: 'mem-qoder-1',
+      bridgeScriptPath: resolve(import.meta.dirname, '..', 'packages/bridge/src/cli.ts'),
+      allowedTools: [...TB_TOOL_NAMES],
+    }
+    const mat = await adapter.materialize({
+      team: { id: 'team-qoder', workspaceId: 'ws-qoder', name: 'QoderTeam', workspacePath: wsDir, createdAt: new Date().toISOString() },
+      member: {
+        id: 'mem-qoder-1',
+        teamId: 'team-qoder',
+        roleId: pptRole.id,
+        roleScope: pptRole.scope,
+        runtime: 'qoder',
+        handle: 'qoder-ppt',
+        displayName: 'Qoder PPT',
+        state: 'idle',
+        modelOverride: 'Qwen3.8-Max',
+        reasoningEffort: 'xhigh',
+        configHash: pptRole.packHash,
+        configStale: false,
+        consecutiveFailures: 0,
+        todayTokens: 0,
+        totalTokens: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      role: pptRole,
+      worktreePath: wsDir,
+      memberRootDir: rtDir,
+      runtimeDir: rtDir,
+      stableInstructions: pptRole.charterContent,
+      bridge: bridgeSpec,
+      resolveSecret: () => undefined,
+    })
+    expect(mat.runtime).toBe('qoder')
+    expect(mat.managedWorktreePaths).toEqual([])
+    expect(mat.configPreview).toContain('mode = "qoder-acp"')
+    expect(mat.configPreview).toContain('model = "Qwen3.8-Max"')
+    expect(mat.configPreview).toContain('reasoningEffort = "xhigh"')
+    expect(String(mat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
+    expect(String(mat.metadata.stableInstructions)).toContain('workbuddy-pptx')
+
+    // 4. Spawn args & ACP MCP servers
+    const permMode = resolveQoderPermissionMode(pptRole)
+    expect(permMode).toBe('accept_edits')
+    const spawnArgs = buildQoderSpawnArgs({
+      qoderRuntimeDir: String(mat.metadata.qoderRuntimeDir),
+      permissionMode: permMode,
+      model: 'Qwen3.8-Max',
+      reasoningEffort: 'xhigh',
+    })
+    expect(spawnArgs).toContain('--acp')
+    expect(spawnArgs).toContain('--add-dir')
+    expect(spawnArgs).toContain('--permission-mode')
+    expect(spawnArgs).toContain('accept_edits')
+    expect(spawnArgs).toContain('--model')
+    expect(spawnArgs).toContain('Qwen3.8-Max')
+    expect(spawnArgs).toContain('--reasoning-effort')
+    expect(spawnArgs).toContain('xhigh')
+
+    const bypassArgs = buildQoderSpawnArgs({
+      qoderRuntimeDir: String(mat.metadata.qoderRuntimeDir),
+      permissionMode: 'bypass_permissions',
+    })
+    expect(bypassArgs).toContain('--dangerously-skip-permissions')
+
+    const mcpServers = buildQoderAcpMcpServers(pptRole, bridgeSpec)
+    expect(mcpServers.some(s => s.name === 'team')).toBe(true)
+
+    // 5. Permission bridge auto-allows team MCP & in-scope fs writes, blocks destructive shell commands
+    expect(
+      isQoderPermissionAutoAllowed(
+        { id: 'p1', kind: 'other', action: 'mcp__team__tb_post', summary: 'tb_post', readOnly: false },
+        pptRole,
+      ),
+    ).toBe(true)
+    expect(
+      isQoderPermissionAutoAllowed(
+        { id: 'p2', kind: 'fs_write', action: 'edit deck.py', summary: 'edit deck.py', readOnly: false },
+        pptRole,
+      ),
+    ).toBe(true)
+    expect(isQoderDestructiveShellCommand('rm -rf /tmp/foo')).toBe(true)
+    expect(
+      isQoderPermissionAutoAllowed(
+        { id: 'p3', kind: 'shell_exec', action: 'rm -rf /tmp/foo', summary: 'rm -rf', readOnly: false },
+        pptRole,
+      ),
+    ).toBe(false)
   })
 })

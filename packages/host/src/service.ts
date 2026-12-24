@@ -338,7 +338,7 @@ export class TeamBuddyEngine {
     try {
       const raw = await readFile(this.runtimeModelsCacheFile, 'utf8')
       const parsed = JSON.parse(raw) as Partial<Record<RuntimeKind, RuntimeModelsEntry>>
-      for (const kind of ['dsh', 'codex', 'antigravity', 'claude'] as const) {
+      for (const kind of ['dsh', 'codex', 'antigravity', 'claude', 'qoder'] as const) {
         const entry = parsed?.[kind]
         if (entry && Array.isArray(entry.models) && entry.models.length > 0) {
           // Load with fetchedAtMs=0 so background warmup still refreshes it,
@@ -361,7 +361,7 @@ export class TeamBuddyEngine {
   private async persistRuntimeModelsCache(): Promise<void> {
     try {
       const snapshot: Partial<Record<RuntimeKind, RuntimeModelsEntry>> = {}
-      for (const kind of ['dsh', 'codex', 'antigravity', 'claude'] as const) {
+      for (const kind of ['dsh', 'codex', 'antigravity', 'claude', 'qoder'] as const) {
         const cached = this.runtimeModelsCache.get(kind)
         if (cached && cached.entry.models.length > 0) {
           snapshot[kind] = {
@@ -2153,20 +2153,21 @@ export class TeamBuddyEngine {
       return this.probeInFlight
     }
     const run = (async (): Promise<HealthSnapshot> => {
-      const [dsh, codex, antigravity, claude] = await Promise.all([
+      const [dsh, codex, antigravity, claude, qoder] = await Promise.all([
         this.probeSingleRuntime('dsh'),
         this.probeSingleRuntime('codex'),
         this.probeSingleRuntime('antigravity'),
         this.probeSingleRuntime('claude'),
+        this.probeSingleRuntime('qoder'),
       ])
-      const runtimes: Record<RuntimeKind, RuntimeProbeResult> = { dsh, codex, antigravity, claude }
+      const runtimes: Record<RuntimeKind, RuntimeProbeResult> = { dsh, codex, antigravity, claude, qoder }
       for (const [k, v] of Object.entries(runtimes) as Array<[RuntimeKind, RuntimeProbeResult]>) {
         this.healthCache.set(k, v)
       }
       this.lastHealthProbeAt = Date.now()
       // Warm up runtime model lists asynchronously for available adapters (never blocks probeHealth).
       if (!this.disposed) {
-        for (const kind of ['dsh', 'codex', 'antigravity', 'claude'] as const) {
+        for (const kind of ['dsh', 'codex', 'antigravity', 'claude', 'qoder'] as const) {
           const cached = this.runtimeModelsCache.get(kind)
           const needsWarmup = !cached || cached.fetchedAtMs === 0
           if (runtimes[kind].available && needsWarmup) {
@@ -2286,7 +2287,9 @@ export class TeamBuddyEngine {
     opts: { readonly runtime?: RuntimeKind; readonly refresh?: boolean } = {},
   ): Promise<RuntimeModelsSnapshot> {
     const forceRefresh = opts.refresh === true
-    const targets: readonly RuntimeKind[] = opts.runtime ? [opts.runtime] : ['dsh', 'codex', 'antigravity', 'claude']
+    const targets: readonly RuntimeKind[] = opts.runtime
+      ? [opts.runtime]
+      : ['dsh', 'codex', 'antigravity', 'claude', 'qoder']
     await Promise.all(targets.map(kind => this.fetchRuntimeModelsSingle(kind, forceRefresh)))
 
     const empty = (runtime: RuntimeKind): RuntimeModelsEntry => ({
@@ -2299,6 +2302,7 @@ export class TeamBuddyEngine {
       codex: this.runtimeModelsCache.get('codex')?.entry ?? empty('codex'),
       antigravity: this.runtimeModelsCache.get('antigravity')?.entry ?? empty('antigravity'),
       claude: this.runtimeModelsCache.get('claude')?.entry ?? empty('claude'),
+      qoder: this.runtimeModelsCache.get('qoder')?.entry ?? empty('qoder'),
     }
   }
 
@@ -2310,7 +2314,7 @@ export class TeamBuddyEngine {
       ...r,
       archived: archivedKeys.has(`${r.scope}:${r.id}`),
     }))
-    const health = this.healthCache.size === 4
+    const health = this.healthCache.size === 5
       ? {
           dshVersion: this.dshVersion,
           dshCompatible: this.dshVersion.startsWith('0.2.2'),
@@ -2322,6 +2326,7 @@ export class TeamBuddyEngine {
             codex: this.healthCache.get('codex')!,
             antigravity: this.healthCache.get('antigravity')!,
             claude: this.healthCache.get('claude')!,
+            qoder: this.healthCache.get('qoder')!,
           },
         }
       : await this.probeHealth()
@@ -2329,10 +2334,10 @@ export class TeamBuddyEngine {
     if (
       !this.disposed &&
       !this.probeInFlight &&
-      this.healthCache.size === 4 &&
+      this.healthCache.size === 5 &&
       Date.now() - this.lastHealthProbeAt >= TeamBuddyEngine.FAILED_HEALTH_RETRY_MS
     ) {
-      const hasUnavailable = (['dsh', 'codex', 'antigravity', 'claude'] as const).some(
+      const hasUnavailable = (['dsh', 'codex', 'antigravity', 'claude', 'qoder'] as const).some(
         kind => this.healthCache.get(kind)?.available === false,
       )
       if (hasUnavailable) {
@@ -2341,6 +2346,7 @@ export class TeamBuddyEngine {
           codex: this.healthCache.get('codex')?.available,
           antigravity: this.healthCache.get('antigravity')?.available,
           claude: this.healthCache.get('claude')?.available,
+          qoder: this.healthCache.get('qoder')?.available,
         }
         void this.probeHealth()
           .then(next => {
@@ -2349,7 +2355,8 @@ export class TeamBuddyEngine {
               next.runtimes.dsh.available !== before.dsh ||
               next.runtimes.codex.available !== before.codex ||
               next.runtimes.antigravity.available !== before.antigravity ||
-              next.runtimes.claude.available !== before.claude
+              next.runtimes.claude.available !== before.claude ||
+              next.runtimes.qoder.available !== before.qoder
             ) {
               this.emitChange(teamId, ['settings'])
             }

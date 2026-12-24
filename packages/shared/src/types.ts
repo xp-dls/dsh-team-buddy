@@ -2,7 +2,7 @@
 
 import type { RuntimeError } from './errors.js'
 
-export type RuntimeKind = 'dsh' | 'codex' | 'antigravity' | 'claude'
+export type RuntimeKind = 'dsh' | 'codex' | 'antigravity' | 'claude' | 'qoder'
 export type WorkMode = 'code' | 'office'
 
 export type SharedDirLockMode = 'parallel' | 'serialized'
@@ -80,6 +80,9 @@ export interface RoleYamlConfig {
       }
       readonly claude?: {
         readonly permissionMode?: 'acceptEdits' | 'auto' | 'bypassPermissions' | 'manual' | 'dontAsk' | 'plan'
+      }
+      readonly qoder?: {
+        readonly permissionMode?: 'default' | 'accept_edits' | 'bypass_permissions' | 'dont_ask' | 'auto'
       }
     }
   }
@@ -635,5 +638,6 @@ export interface MaterializationPreview {
   readonly antigravityAgentMd: string
   readonly antigravityExcludeEntries: readonly string[]
   readonly claudeConfigPreview?: string
+  readonly qoderConfigPreview?: string
   readonly warnings: readonly string[]
 }

@@ -15,6 +15,7 @@
     "packages/adapters/codex/src/**/*.ts",
     "packages/adapters/antigravity/src/**/*.ts",
     "packages/adapters/claude/src/**/*.ts",
+    "packages/adapters/qoder/src/**/*.ts",
     "packages/bridge/src/**/*.ts",
     "packages/tools/src/**/*.ts",
     "packages/host/src/**/*.ts",

@@ -56,7 +56,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
           name: 'Reviewer',
           description: 'Code reviewer',
           charter: './AGENTS.md',
-          runtime: { default: 'dsh', allowed: ['dsh', 'codex', 'antigravity', 'claude'] },
+          runtime: { default: 'dsh', allowed: ['dsh', 'codex', 'antigravity', 'claude', 'qoder'] },
           capabilities: { fs: 'read', shell: 'readonly', network: false, mcp: ['team'] },
           skills: { roots: ['./skills'], inheritWorkspaceSkills: true },
           workspace: { mode: 'worktree', branchPrefix: 'tb/', cleanup: 'keep' },
@@ -156,6 +156,7 @@ function buildFixtureSnapshot(): TeamSnapshot {
         codex: { runtime: 'codex', available: true, version: '0.171.0', capabilities: ['app-server'], checkedAt: now },
         antigravity: { runtime: 'antigravity', available: true, version: '1.5.25', capabilities: ['acp-v1'], checkedAt: now },
         claude: { runtime: 'claude', available: true, version: '2.1.356', mode: 'claude-stream-json', capabilities: ['stream-json-v2'], checkedAt: now },
+        qoder: { runtime: 'qoder', available: true, version: '1.1.108', mode: 'qoder-acp', capabilities: ['acp-v1', 'effort-control'], checkedAt: now },
       },
     },
   }
@@ -247,6 +248,25 @@ function makeMockApi(snap: TeamSnapshot, overrides: Partial<TeamBuddyClientApi> 
             id: 'fable',
             label: 'Fable',
             isDefault: true,
+            defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }, { id: 'max' }],
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
+      qoder: {
+        runtime: 'qoder',
+        models: [
+          {
+            id: 'auto',
+            label: 'Auto',
+            isDefault: true,
+            defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }, { id: 'max' }],
+          },
+          {
+            id: 'Qwen3.8-Max',
+            label: 'Qwen3.8-Max',
             defaultReasoningEffort: 'high',
             supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }, { id: 'max' }],
           },
@@ -1088,6 +1108,11 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       claude: {
         runtime: 'claude' as const,
         models: [{ id: 'fable', label: 'Fable', isDefault: true }],
+        fetchedAt: new Date().toISOString(),
+      },
+      qoder: {
+        runtime: 'qoder' as const,
+        models: [{ id: 'auto', label: 'Auto', isDefault: true }],
         fetchedAt: new Date().toISOString(),
       },
     }))
@@ -2228,6 +2253,19 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
         ],
         fetchedAt: new Date().toISOString(),
       },
+      qoder: {
+        runtime: 'qoder' as const,
+        models: [
+          {
+            id: 'auto',
+            label: 'Auto',
+            isDefault: true,
+            defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }, { id: 'max' }],
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
+      },
     }))
 
     const api = makeMockApi(base, { addMember, listRuntimeModels })
@@ -2524,6 +2562,12 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(within(claudeHealthCard).getByText('Claude Code CLI')).toBeTruthy()
     expect(within(claudeHealthCard).getByText('2.1.356')).toBeTruthy()
     expect(within(claudeHealthCard).getByText('Fable')).toBeTruthy()
+
+    const qoderHealthCard = document.querySelector('[data-tb-runtime-health="qoder"]') as HTMLElement | null
+    expect(qoderHealthCard).toBeTruthy()
+    expect(within(qoderHealthCard!).getByText('Qoder CN CLI')).toBeTruthy()
+    expect(within(qoderHealthCard!).getByText('1.1.108')).toBeTruthy()
+    expect(within(qoderHealthCard!).getByText('Qwen3.8-Max')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
     const claudeModal = await screen.findByRole('dialog', { name: '添加团队成员' })

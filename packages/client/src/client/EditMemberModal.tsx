@@ -89,7 +89,7 @@ export function EditMemberModal({
 
   const allowedRuntimes = useMemo<readonly RuntimeKind[]>(() => {
     const base: readonly RuntimeKind[] =
-      matchedRole?.config.runtime.allowed ?? ['dsh', 'codex', 'antigravity', 'claude']
+      matchedRole?.config.runtime.allowed ?? ['dsh', 'codex', 'antigravity', 'claude', 'qoder']
     if (member && !base.includes(member.runtime)) {
       return [member.runtime, ...base]
     }

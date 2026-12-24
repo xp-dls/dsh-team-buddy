@@ -85,7 +85,7 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
     () => selectableRoles.find(r => `${r.scope}:${r.id}` === roleKey),
     [selectableRoles, roleKey],
   )
-  const allowedRuntimes: readonly RuntimeKind[] = selectedRole?.config.runtime.allowed ?? ['dsh', 'codex', 'antigravity', 'claude']
+  const allowedRuntimes: readonly RuntimeKind[] = selectedRole?.config.runtime.allowed ?? ['dsh', 'codex', 'antigravity', 'claude', 'qoder']
 
   useEffect(() => {
     if (selectedRole && !selectedRole.config.runtime.allowed.includes(runtime)) {

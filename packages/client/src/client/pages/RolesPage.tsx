@@ -27,7 +27,7 @@ description: Project-specific role with custom skills and AGENTS.md
 charter: ./AGENTS.md
 runtime:
   default: dsh
-  allowed: [dsh, codex, antigravity, claude]
+  allowed: [dsh, codex, antigravity, claude, qoder]
   options:
     codex:
       approvalPolicy: never
@@ -36,6 +36,8 @@ runtime:
       commandExecutionPolicy: auto
     claude:
       permissionMode: acceptEdits
+    qoder:
+      permissionMode: default
 capabilities:
   fs: read
   shell: readonly
@@ -58,6 +60,7 @@ function buildFallbackRoleYaml(pack: LoadedRolePack): string {
   const codexOpts = pack.config.runtime.options?.codex
   const agyOpts = pack.config.runtime.options?.antigravity
   const claudeOpts = pack.config.runtime.options?.claude
+  const qoderOpts = pack.config.runtime.options?.qoder
   return [
     'apiVersion: team-buddy/v1',
     'kind: Role',
@@ -76,6 +79,8 @@ function buildFallbackRoleYaml(pack: LoadedRolePack): string {
     `      commandExecutionPolicy: ${agyOpts?.commandExecutionPolicy ?? 'sandbox'}`,
     '    claude:',
     `      permissionMode: ${claudeOpts?.permissionMode ?? (pack.config.capabilities.fs === 'write' ? 'acceptEdits' : 'auto')}`,
+    '    qoder:',
+    `      permissionMode: ${qoderOpts?.permissionMode ?? (pack.config.capabilities.fs === 'write' ? 'accept_edits' : 'default')}`,
     'capabilities:',
     `  fs: ${pack.config.capabilities.fs}`,
     `  shell: ${pack.config.capabilities.shell}`,
@@ -114,24 +119,68 @@ function syncYamlId(yamlText: string, nextId: string): string {
   return yamlText
 }
 
-function readYamlOption(yamlText: string, key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy', fallback: string): string {
-  const match = new RegExp(`^\\s*${key}:\\s*["']?([^\\s"'#]+)["']?\\s*$`, 'm').exec(yamlText)
-  return match?.[1] ?? fallback
+function readYamlOption(
+  yamlText: string,
+  section: 'codex' | 'antigravity' | 'claude' | 'qoder',
+  key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy' | 'permissionMode',
+  fallback: string,
+): string {
+  const sectionRe = new RegExp(`^([ \\t]*)${section}:\\s*$`, 'm')
+  const secMatch = sectionRe.exec(yamlText)
+  if (secMatch && secMatch.index !== undefined) {
+    const indent = secMatch[1] ?? ''
+    const rest = yamlText.slice(secMatch.index + secMatch[0].length)
+    const lines = rest.split(/\r?\n/)
+    const keyRe = new RegExp(`^\\s+${key}:\\s*["']?([^\\s"'#]+)["']?\\s*$`)
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i]!
+      if (line.trim() === '' || line.trim().startsWith('#')) continue
+      const leadLen = line.length - line.trimStart().length
+      if (leadLen <= indent.length) break
+      const m = keyRe.exec(line)
+      if (m?.[1]) return m[1]
+    }
+  }
+  if (key !== 'permissionMode') {
+    const match = new RegExp(`^\\s*${key}:\\s*["']?([^\\s"'#]+)["']?\\s*$`, 'm').exec(yamlText)
+    if (match?.[1]) return match[1]
+  }
+  return fallback
 }
 
 function setYamlRuntimeOption(
   yamlText: string,
-  section: 'codex' | 'antigravity' | 'claude',
+  section: 'codex' | 'antigravity' | 'claude' | 'qoder',
   key: 'sandbox' | 'approvalPolicy' | 'commandExecutionPolicy' | 'permissionMode',
   value: string,
 ): string {
-  const existingRe = new RegExp(`^(\\s*)${key}:\\s*.*$`, 'm')
-  if (existingRe.test(yamlText)) {
-    return yamlText.replace(existingRe, `$1${key}: ${value}`)
-  }
-  const sectionRe = new RegExp(`^(\\s*)${section}:\\s*$`, 'm')
-  if (sectionRe.test(yamlText)) {
-    return yamlText.replace(sectionRe, `$1${section}:\n$1  ${key}: ${value}`)
+  const sectionRe = new RegExp(`^([ \\t]*)${section}:\\s*$`, 'm')
+  const secMatch = sectionRe.exec(yamlText)
+  if (secMatch && secMatch.index !== undefined) {
+    const indent = secMatch[1] ?? ''
+    const startIdx = secMatch.index + secMatch[0].length
+    const rest = yamlText.slice(startIdx)
+    const lines = rest.split(/\r?\n/)
+    const eol = yamlText.includes('\r\n') ? '\r\n' : '\n'
+    let endLine = lines.length
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i]!
+      if (line.trim() === '' || line.trim().startsWith('#')) continue
+      const leadLen = line.length - line.trimStart().length
+      if (leadLen <= indent.length) {
+        endLine = i
+        break
+      }
+    }
+    const blockLines = lines.slice(0, endLine)
+    const keyLineRe = new RegExp(`^(\\s+)${key}:\\s*.*$`)
+    const existingIdx = blockLines.findIndex((l, idx) => idx > 0 && keyLineRe.test(l))
+    if (existingIdx > 0) {
+      blockLines[existingIdx] = blockLines[existingIdx]!.replace(keyLineRe, `$1${key}: ${value}`)
+    } else {
+      blockLines.splice(1, 0, `${indent}  ${key}: ${value}`)
+    }
+    return yamlText.slice(0, startIdx) + [...blockLines, ...lines.slice(endLine)].join(eol)
   }
   const optionsRe = /^(\s*)options:\s*$/m
   if (optionsRe.test(yamlText)) {
@@ -168,10 +217,11 @@ function RolePackFields({
   setSkills,
 }: RolePackFieldsProps): React.ReactElement {
   const { t } = useI18n()
-  const codexSandbox = readYamlOption(roleYamlText, 'sandbox', 'workspace-write')
-  const codexApproval = readYamlOption(roleYamlText, 'approvalPolicy', 'never')
-  const agyExecPolicy = readYamlOption(roleYamlText, 'commandExecutionPolicy', 'sandbox')
-  const claudePermMode = readYamlOption(roleYamlText, 'permissionMode', 'acceptEdits')
+  const codexSandbox = readYamlOption(roleYamlText, 'codex', 'sandbox', 'workspace-write')
+  const codexApproval = readYamlOption(roleYamlText, 'codex', 'approvalPolicy', 'never')
+  const agyExecPolicy = readYamlOption(roleYamlText, 'antigravity', 'commandExecutionPolicy', 'sandbox')
+  const claudePermMode = readYamlOption(roleYamlText, 'claude', 'permissionMode', 'acceptEdits')
+  const qoderPermMode = readYamlOption(roleYamlText, 'qoder', 'permissionMode', 'default')
 
   return (
     <>
@@ -259,6 +309,28 @@ function RolePackFields({
               <option value="manual">manual</option>
               <option value="dontAsk">dontAsk</option>
               <option value="plan">plan</option>
+            </select>
+          </div>
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <label className={styles.muted} htmlFor={`${idPrefix}-qoder-perm`}>
+              {t('rolesQoderPermModeLabel')}
+            </label>
+            <select
+              id={`${idPrefix}-qoder-perm`}
+              className={styles.select}
+              style={{ marginTop: 4 }}
+              value={qoderPermMode}
+              onChange={e =>
+                onRoleYamlChange(
+                  setYamlRuntimeOption(roleYamlText, 'qoder', 'permissionMode', e.target.value),
+                )
+              }
+            >
+              <option value="default">default</option>
+              <option value="accept_edits">accept_edits</option>
+              <option value="bypass_permissions">bypass_permissions</option>
+              <option value="dont_ask">dont_ask</option>
+              <option value="auto">auto</option>
             </select>
           </div>
         </div>
@@ -847,6 +919,12 @@ export function RolesPage({ snapshot, api, onRefresh }: RolesPageProps): React.R
                 <>
                   <h5>{t('rolesPreviewClaudeConfig')}</h5>
                   <pre className={`${styles.pre} ${styles.mono}`}>{preview.claudeConfigPreview}</pre>
+                </>
+              )}
+              {preview.qoderConfigPreview && (
+                <>
+                  <h5>{t('rolesPreviewQoderConfig')}</h5>
+                  <pre className={`${styles.pre} ${styles.mono}`}>{preview.qoderConfigPreview}</pre>
                 </>
               )}
               <h5>{t('rolesPreviewExclude')}</h5>

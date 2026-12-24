@@ -12,11 +12,13 @@ runtime:
     - codex
     - antigravity
     - claude
+    - qoder
   model:
     dsh: ""
     codex: ""
     antigravity: ""
     claude: ""
+    qoder: ""
   options:
     codex:
       approvalPolicy: never
@@ -25,6 +27,8 @@ runtime:
       commandExecutionPolicy: auto
     claude:
       permissionMode: acceptEdits
+    qoder:
+      permissionMode: accept_edits
 capabilities:
   fs: write
   shell: readonly
