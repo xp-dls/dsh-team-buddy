@@ -2,7 +2,13 @@
 import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_TEAM_SETTINGS, type TeamSnapshot } from '@magic-agents/dsh-team-craft/shared'
+import {
+  DEFAULT_TEAM_SETTINGS,
+  type RunEvent,
+  type RuntimeKind,
+  type RuntimeModelsEntry,
+  type TeamSnapshot,
+} from '@magic-agents/dsh-team-craft/shared'
 import { resolveUiLanguage, TeamCraftApp, type TeamCraftClientApi } from '@magic-agents/dsh-team-craft/client'
 
 afterEach(() => {
@@ -439,7 +445,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', onLeaveTeamCraft, onToggleRightSidebar }))
 
     // Default conversation view shows Main Team Chat message, Back button, collapsible Projects section, and sub-conversation
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
     expect(screen.getAllByText(/Architecture Sync/).length).toBeGreaterThanOrEqual(1)
 
@@ -805,7 +811,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
 
     const { rerender } = render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
 
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
     expect(screen.getByRole('button', { name: '任务看板' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /^审批队列/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: '更多' })).toBeTruthy()
@@ -852,7 +858,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
     const api = makeMockApi(snap)
 
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'Member conversation actions for rev' })).toBeNull()
     expect(screen.queryByRole('button', { name: /@ rev/ })).toBeNull()
   })
@@ -1028,7 +1034,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
     })
 
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. Open More -> Project Specs -> Collaboration Spec, click Edit, switch to Triad Contract, configure commands + checkbox + debate rounds
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
@@ -1125,7 +1131,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
 
     const api = makeMockApi(base, { addMember, listRuntimeModels })
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. Sidebar '+' button opens CreateMemberModal with unified title '添加团队成员'
     fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
@@ -1228,7 +1234,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
 
     const api = makeMockApi(snap)
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. DSH idle member: has DSH harness icon, no '@' prefix, no spinner/queue badge
     const revActionBtn = screen.getByRole('button', { name: '成员对话操作 rev' })
@@ -1339,7 +1345,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
 
     const dataStore = new (await import('@magic-agents/dsh-team-craft/client')).TeamCraftDataStore(api)
     render(React.createElement(TeamCraftApp, { api, dataStore, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // Open Project Specs -> Collaboration Spec (starts read-only)
     fireEvent.click(screen.getByRole('button', { name: '更多' }))
@@ -1446,8 +1452,8 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
   it('hides task threads and member-to-member DM threads from sidebar, and displays member tasks & execution runs inside member private DM', async () => {
     const base = buildFixtureSnapshot()
     const now = new Date().toISOString()
-    const listRunEvents = vi.fn(async () => [
-      { seq: 1, runId: 'run-prod-1', kind: 'tool.call' as const, payload: { name: 'tc_post' }, createdAt: now },
+    const listRunEvents = vi.fn(async (): Promise<RunEvent[]> => [
+      { seq: 1, runId: 'run-prod-1', teamId: 'team-1', memberId: 'member-prod', kind: 'tool.call', payload: { name: 'tc_post' }, at: now },
     ])
     const snap: TeamSnapshot = {
       ...base,
@@ -1510,11 +1516,11 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
           teamId: 'team-1',
           memberId: 'member-prod',
           trigger: 'delivery:del-1',
+          triggerByHuman: true,
           status: 'completed',
           startedAt: now,
           endedAt: now,
-          inputTokens: 400,
-          outputTokens: 120,
+          usage: { inputTokens: 400, outputTokens: 120 },
           finalOutput: '已完成 Excel 功能树分析并同步给架构师。',
           postedMessageIds: ['msg-main-posted'],
         },
@@ -1526,7 +1532,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
     await waitFor(() =>
       expect(
         screen.getByText(
-          (_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === '@architect 请评审 AI 网关产品功能树',
+          (_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === '@architect 请评审 AI 网关产品功能树',
         ),
       ).toBeTruthy(),
     )
@@ -2187,7 +2193,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
       modelOverride: req.modelOverride,
       reasoningEffort: req.reasoningEffort,
     }))
-    const listRuntimeModels = vi.fn(async () => ({
+    const listRuntimeModels = vi.fn(async (): Promise<Readonly<Record<RuntimeKind, RuntimeModelsEntry>>> => ({
       dsh: {
         runtime: 'dsh' as const,
         models: [
@@ -2274,7 +2280,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
 
     const api = makeMockApi(base, { addMember, listRuntimeModels })
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     // 1. Sidebar CreateMemberModal: switch to Antigravity -> pick Gemini Neon + xhigh, then switch to Claude Opus 5.5 (which lacks xhigh -> resets), then pick high
     fireEvent.click(screen.getByRole('button', { name: '新建成员 (Core Repo Team)' }))
@@ -2378,7 +2384,7 @@ describe('TeamCraftApp Multi-Project Sidebar & Pages Web UI', () => {
     }
     const api = makeMockApi(snap)
     render(React.createElement(TeamCraftApp, { api, initialTeamId: 'team-1', locale: 'zh-CN' }))
-    await waitFor(() => expect(screen.getByText((_c, el) => el?.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText((_c, el) => el !== null && el.getAttribute('data-tc-message-body') !== null && el.textContent === 'Hello @rev')).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: /任务看板/ }))
     const projectSection = await waitFor(() => {

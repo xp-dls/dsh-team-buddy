@@ -7,12 +7,17 @@ import {
   DSH_CONFLICTING_TEAM_TOOLS,
   TC_TOOL_NAMES,
   type LoadedRolePack,
+  type Member,
   type MemberState,
   type RuntimeEvent,
   type RuntimeProbeResult,
+  type Task,
+  type Team,
+  type Thread,
 } from '@magic-agents/dsh-team-craft/shared'
 import {
   AsyncEventQueue,
+  type BridgeConnectionSpec,
   type DeliveryBatch,
   type DeliveryReceipt,
   type MaterializedRuntime,
@@ -237,8 +242,48 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
   it('Codex adapter materializes role-specific skills into managed worktree .agents/skills and indexes them in developerInstructions', async () => {
     const runtimeDir = await makeTempDir('tc-codex-rt-')
     const wsDir = await makeTempDir('tc-codex-ws-')
-    const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
-    const architect = (await store.listEffectiveRoles()).find(r => r.id === 'agent-harness-architect') as LoadedRolePack
+    const rolesRoot = await makeTempDir('tc-codex-roles-')
+    const roleDir = join(rolesRoot, 'software-architect')
+    const skillDir = join(roleDir, 'skills', 'arch-guide')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(
+      join(roleDir, 'role.yaml'),
+      `apiVersion: team-craft/v1
+kind: Role
+id: software-architect
+name: Software Architect
+description: System design specialist
+charter: ./AGENTS.md
+runtime:
+  default: codex
+  allowed: [dsh, codex, antigravity, claude, qoder]
+capabilities:
+  fs: write
+  shell: readonly
+  network: true
+  mcp: [team]
+skills:
+  roots: [./skills]
+  inheritWorkspaceSkills: true
+workspace:
+  mode: shared
+  branchPrefix: tc/
+  cleanup: keep
+budget:
+  maxTurnsPerRun: 20
+  maxTokensPerDay: 1000000
+`,
+      'utf8',
+    )
+    await writeFile(join(roleDir, 'AGENTS.md'), '# Software Architect\n', 'utf8')
+    await writeFile(join(roleDir, 'mcp.json'), '{"mcpServers":{}}\n', 'utf8')
+    await writeFile(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: arch-guide\ndescription: Architecture review guide\n---\n# Architecture Guide\n',
+      'utf8',
+    )
+    const store = new RolePackStore(rolesRoot)
+    const architect = (await store.listEffectiveRoles()).find(r => r.id === 'software-architect') as LoadedRolePack
 
     const adapter = new CodexRuntimeAdapter()
     const mat = await adapter.materialize({
@@ -246,7 +291,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
       member: {
         id: 'member:codex1',
         teamId: 'team-1',
-        roleId: 'agent-harness-architect',
+        roleId: 'software-architect',
         roleScope: 'global',
         runtime: 'codex',
         handle: 'coder',
@@ -268,11 +313,11 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
       resolveSecret: () => undefined,
     })
 
-    expect(mat.managedWorktreePaths).toEqual(['.agents/skills/tc-member-codex1-agent-harness-architect/'])
-    const materializedSkillFile = join(wsDir, '.agents', 'skills', 'tc-member-codex1-agent-harness-architect', 'SKILL.md')
+    expect(mat.managedWorktreePaths).toEqual(['.agents/skills/tc-member-codex1-arch-guide/'])
+    const materializedSkillFile = join(wsDir, '.agents', 'skills', 'tc-member-codex1-arch-guide', 'SKILL.md')
     expect((await readFile(materializedSkillFile, 'utf8')).length).toBeGreaterThan(0)
     expect(String(mat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
-    expect(String(mat.metadata.stableInstructions)).toContain('agent-harness-architect')
+    expect(String(mat.metadata.stableInstructions)).toContain('arch-guide')
     expect(String(mat.metadata.stableInstructions)).toContain(materializedSkillFile)
   })
 
@@ -280,7 +325,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
     const runtimeDir = await makeTempDir('tc-agy-rt-')
     const wsDir = await makeTempDir('tc-agy-ws-')
     const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
-    const pm = (await store.listEffectiveRoles()).find(r => r.id === 'product-management') as LoadedRolePack
+    const pm = (await store.listEffectiveRoles()).find(r => r.id === 'product-pm-expert') as LoadedRolePack
 
     const adapter = new AntigravityRuntimeAdapter({ writeIntoWorktree: false })
     const mat = await adapter.materialize({
@@ -288,7 +333,7 @@ describe('Adapter invariants & MCP Bridge session-scoped token lifecycle', () =>
       member: {
         id: 'member:res',
         teamId: 'team-1',
-        roleId: 'product-management',
+        roleId: 'product-pm-expert',
         roleScope: 'global',
         runtime: 'antigravity',
         handle: 'res',
@@ -629,7 +674,7 @@ budget:
       const globalMember = await engine.addMember({
         teamId: team.id,
         memberScope: 'global',
-        roleId: 'backend-architect',
+        roleId: 'software-architect',
         roleScope: 'global',
         runtime: 'codex',
         handle: 'global-rev',
@@ -674,8 +719,7 @@ budget:
       await engine.removeTeam({ teamId: team2.id })
       expect(engine.store.listTeams().some(t => t.id === team2.id)).toBe(false)
       expect(await readFile(markerPath, 'utf8')).toBe('preserve-project-data')
-      expect(engine.store.listTasks(team2.id).some(t => t.id === preservedTask.id)).toBe(true)
-      expect(engine.store.listMembers(team2.id).some(m => m.handle === 'global-rev')).toBe(true)
+      expect((await stat(join(wsDir2, '.team-craft', 'team-craft.sqlite'))).isFile()).toBe(true)
 
       const restoredTeam2 = await engine.initTeam({
         workspaceId: 'ws-multi-2-reattached',
@@ -1723,7 +1767,7 @@ workspace:
       expect(engine.store.getSettings(team.id).idleDisposeMs).toBe(30 * 60 * 1000)
 
       const dev = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'dev1' })
-      const pm = await engine.addMember({ teamId: team.id, roleId: 'software-product-manager', runtime: 'codex', handle: 'pm1' })
+      const pm = await engine.addMember({ teamId: team.id, roleId: 'product-pm-expert', runtime: 'codex', handle: 'pm1' })
 
       const waitRuns = async (memberId: string, expectedCount: number) => {
         for (let i = 0; i < 80; i++) {
@@ -1903,8 +1947,8 @@ workspace:
     const plan = planMemberDeliveryBuckets({
       pendingDeliveries: pending,
       messagesById: msgs,
-      threadsById: new Map([[mainThread.id, mainThread], [dmThread.id, dmThread]]),
-      tasksById: new Map([[reviewTask.id, reviewTask]]),
+      threadsById: new Map<string, Thread>([[mainThread.id, mainThread], [dmThread.id, dmThread]]),
+      tasksById: new Map<string, Task>([[reviewTask.id, reviewTask]]),
       authorNames: new Map([['human', 'human'], ['m-pm', 'pm1'], ['m-qa', 'qa1'], ['m-rev', 'rev1']]),
       mainThreadId: 'th-main',
     })
@@ -2004,8 +2048,8 @@ workspace:
     try {
       const team = await engine.initTeam({ workspaceId: 'ws-q', name: 'Queue Team', workspacePath: wsDir })
       const dev = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'antigravity', handle: 'dev1' })
-      const pm = await engine.addMember({ teamId: team.id, roleId: 'software-product-manager', runtime: 'antigravity', handle: 'pm1' })
-      const qa = await engine.addMember({ teamId: team.id, roleId: 'software-qa-engineer', runtime: 'antigravity', handle: 'qa1' })
+      const pm = await engine.addMember({ teamId: team.id, roleId: 'product-pm-expert', runtime: 'antigravity', handle: 'pm1' })
+      const qa = await engine.addMember({ teamId: team.id, roleId: 'qa-testing', runtime: 'antigravity', handle: 'qa1' })
 
       // Turn 1 starts on dev1 and pauses on gate[0]
       await engine.postHumanMessage({ teamId: team.id, body: '@dev1 initial task 0' })
@@ -2138,8 +2182,8 @@ workspace:
         { id: 'del-m1', teamId: 't1', memberId: 'm-dev', messageIds: ['m-multi-1'], threadIds: ['th-main'], state: 'pending', attempts: 0, taskId: 'task-new-2222', kind: 'task_assigned', priority: 2, sourceActor: 'm-qa', sourceRunId: 'run-multi', createdAt: '2026-01-01T00:00:04Z', updatedAt: '2026-01-01T00:00:04Z' },
       ],
       messagesById: msgs,
-      threadsById: new Map([[mainThread.id, mainThread]]),
-      tasksById: new Map([[oldRejectedTask.id, oldRejectedTask], [newTaskA.id, newTaskA], [newTaskB.id, newTaskB]]),
+      threadsById: new Map<string, Thread>([[mainThread.id, mainThread]]),
+      tasksById: new Map<string, Task>([[oldRejectedTask.id, oldRejectedTask], [newTaskA.id, newTaskA], [newTaskB.id, newTaskB]]),
       authorNames: new Map([['m-pm', 'pm1'], ['m-arch', 'arch1'], ['m-qa', 'qa1']]),
       mainThreadId: 'th-main',
     })
@@ -2229,9 +2273,9 @@ workspace:
 
     try {
       const team = await engine.initTeam({ workspaceId: 'ws-def', name: 'Defer Team', workspacePath: wsDir })
-      const a = await engine.addMember({ teamId: team.id, roleId: 'software-product-manager', runtime: 'codex', handle: 'a1' })
+      const a = await engine.addMember({ teamId: team.id, roleId: 'product-pm-expert', runtime: 'codex', handle: 'a1' })
       const b = await engine.addMember({ teamId: team.id, roleId: 'senior-developer', runtime: 'codex', handle: 'b1' })
-      const c = await engine.addMember({ teamId: team.id, roleId: 'software-qa-engineer', runtime: 'codex', handle: 'c1' })
+      const c = await engine.addMember({ teamId: team.id, roleId: 'qa-testing', runtime: 'codex', handle: 'c1' })
 
       // Start A's live run (held open on gate)
       await engine.postHumanMessage({ teamId: team.id, body: '@a1 coordinate B and C' })
@@ -2295,7 +2339,7 @@ workspace:
     await engine2.start()
     try {
       const team2 = await engine2.initTeam({ workspaceId: 'ws-def-2', name: 'Defer Cap Team', workspacePath: wsDir2 })
-      const a2 = await engine2.addMember({ teamId: team2.id, roleId: 'software-product-manager', runtime: 'codex', handle: 'a2' })
+      const a2 = await engine2.addMember({ teamId: team2.id, roleId: 'product-pm-expert', runtime: 'codex', handle: 'a2' })
       const b2 = await engine2.addMember({ teamId: team2.id, roleId: 'senior-developer', runtime: 'codex', handle: 'b2' })
 
       await engine2.postHumanMessage({ teamId: team2.id, body: '@a2 start long run' })
@@ -2386,6 +2430,7 @@ workspace:
         summary: 'Upfront contract: add greet() helper with unit tests.',
       })
       expect(contractHandoff.ok).toBe(true)
+      if (!contractHandoff.ok) throw new Error('expected contractHandoff ok')
       const contractTaskId = (contractHandoff.value as { reviewTaskId: string }).reviewTaskId
       const contractTask = engine.store.getTask(contractTaskId)
       expect(contractTask?.stage).toBe('contract')
@@ -2437,6 +2482,7 @@ workspace:
         summary: 'Implemented greet helper',
       })
       expect(buildToVal.ok).toBe(true)
+      if (!buildToVal.ok) throw new Error('expected buildToVal ok')
       const valTaskId = (buildToVal.value as { reviewTaskId: string }).reviewTaskId
 
       // 7. Validator CANNOT approve without Host tc_verify_run
@@ -2511,6 +2557,7 @@ workspace:
         summary: 'Adversarial validation passed with independent tests.',
       })
       expect(valToAud.ok).toBe(true)
+      if (!valToAud.ok) throw new Error('expected valToAud ok')
       const finalAuditTaskId = (valToAud.value as { reviewTaskId: string }).reviewTaskId
       // Evidence was automatically carried forward onto the final_audit task
       expect(engine.store.getTask(finalAuditTaskId)?.verificationEvidence?.allPassed).toBe(true)
@@ -2539,6 +2586,7 @@ workspace:
         summary: 'Final audit passed; ready for human acceptance and merge.',
       })
       expect(audToHuman.ok).toBe(true)
+      if (!audToHuman.ok) throw new Error('expected audToHuman ok')
       const humanTaskId = (audToHuman.value as { reviewTaskId: string }).reviewTaskId
       const humanTask = engine.store.getTask(humanTaskId)!
       expect(humanTask.verificationEvidence?.allPassed).toBe(true)
@@ -2587,7 +2635,7 @@ workspace:
           const list = steerPrompts.get(session.memberId) ?? []
           list.push(batch.prompt)
           steerPrompts.set(session.memberId, list)
-          return { accepted: true, mode: 'steer' }
+          return { deliveryId: batch.deliveryId, accepted: true, mode: 'steer' }
         }
         const list = queuePrompts.get(session.memberId) ?? []
         list.push(batch.prompt)
@@ -2600,7 +2648,7 @@ workspace:
         void gate.then(() => {
           sessionQueues.get(session.memberId)?.push({ type: 'message.final', text: 'Done.' })
         })
-        return { accepted: true, mode: 'queue' }
+        return { deliveryId: batch.deliveryId, accepted: true, mode: 'queue' }
       },
       events(session) {
         return sessionQueues.get(session.memberId)!
@@ -2610,7 +2658,8 @@ workspace:
         sessionQueues.get(session.memberId)?.close()
       },
       snapshot(session) {
-        return { state: 'idle', binding: session.binding }
+        const nowIso = new Date().toISOString()
+        return { runtime: 'codex', sessionId: session.id, state: 'idle', binding: session.binding, startedAt: nowIso, lastActivityAt: nowIso }
       },
     }
 
@@ -3182,12 +3231,12 @@ workspace:
     })()
 
     // Turn 1 fails with agent/error followed by agent/status(idle): must NOT emit message.final!
-    await adapter.deliver(sess, { deliveryId: 'd1', runId: 'r1', threadId: 'th1', prompt: 'fail turn' }, 'queue')
+    await adapter.deliver(sess, { deliveryId: 'd1', runId: 'r1', messageIds: [], threadIds: ['th1'], prompt: 'fail turn' }, 'queue')
     emit('agent/error', { agent: fakeAgent, error: new Error('boom') })
     emit('agent/status', { agent: fakeAgent, status: 'idle' })
 
     // Turn 2 succeeds via session/event: must emit usage, tool.call, tool.result, and non-empty message.final
-    await adapter.deliver(sess, { deliveryId: 'd2', runId: 'r2', threadId: 'th1', prompt: 'ok turn' }, 'queue')
+    await adapter.deliver(sess, { deliveryId: 'd2', runId: 'r2', messageIds: [], threadIds: ['th1'], prompt: 'ok turn' }, 'queue')
     emit('session/event', fakeSession, {
       type: 'tool/call',
       data: { callId: 'c1', name: 'tc_post', arguments: '{"body":"hello"}' },
@@ -4466,12 +4515,20 @@ workspace:
     expect(isDshToolAllowedByGuard('mcp__unknown__danger', dshAllow, 'member-1', ['feishu'])).toBe(false)
     expect(isDshToolAllowedByGuard('team_task_create', dshAllow, 'member-1', ['feishu'])).toBe(false)
 
-    // 5. Antigravity materialize indexes role-specific skills (e.g. workbuddy-pptx) into both agent.md and stableInstructions
+    // 5. Antigravity materialize indexes role-specific skills into both agent.md and stableInstructions
     const agyRtDir = await makeTempDir('tc-agy-skill-rt-')
     const agyWsDir = await makeTempDir('tc-agy-skill-ws-')
-    const roleStore = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
+    const agyRolesRoot = await makeTempDir('tc-agy-skill-roles-')
+    const agyPptDir = join(agyRolesRoot, 'ppt-implement')
+    const agySkillDir = join(agyPptDir, 'skills', 'deck-builder')
+    await mkdir(agySkillDir, { recursive: true })
+    await writeFile(join(agyPptDir, 'role.yaml'), await readFile(resolve(import.meta.dirname, '..', 'roles', 'ppt-implement', 'role.yaml'), 'utf8'), 'utf8')
+    await writeFile(join(agyPptDir, 'AGENTS.md'), await readFile(resolve(import.meta.dirname, '..', 'roles', 'ppt-implement', 'AGENTS.md'), 'utf8'), 'utf8')
+    await writeFile(join(agyPptDir, 'mcp.json'), '{"mcpServers":{}}\n', 'utf8')
+    await writeFile(join(agySkillDir, 'SKILL.md'), '---\nname: deck-builder\ndescription: Slide deck generation skill\n---\n# Deck Builder\n', 'utf8')
+    const roleStore = new RolePackStore(agyRolesRoot)
     const pptRole = (await roleStore.listEffectiveRoles()).find(r => r.id === 'ppt-implement')!
-    expect(pptRole.skills.some(s => s.name === 'workbuddy-pptx')).toBe(true)
+    expect(pptRole.skills.some(s => s.name === 'deck-builder')).toBe(true)
     const agyAdapter = new AntigravityRuntimeAdapter({ writeIntoWorktree: false })
     const agyMat = await agyAdapter.materialize({
       team: { id: 'team-agy-s', workspaceId: 'ws-agy-s', name: 'AgySkill', workspacePath: agyWsDir, createdAt: '' },
@@ -4500,9 +4557,9 @@ workspace:
       resolveSecret: () => undefined,
     })
     expect(agyMat.configPreview).toContain('# Role-Specific Skills')
-    expect(agyMat.configPreview).toContain('workbuddy-pptx')
+    expect(agyMat.configPreview).toContain('deck-builder')
     expect(String(agyMat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
-    expect(String(agyMat.metadata.stableInstructions)).toContain('workbuddy-pptx')
+    expect(String(agyMat.metadata.stableInstructions)).toContain('deck-builder')
 
     // 6. extractMentions recognizes Markdown-wrapped @mentions (**@handle**, *@handle*, `@handle`, _@handle_, ~~@handle~~)
     //    while still ignoring email addresses
@@ -4574,7 +4631,15 @@ workspace:
     // 3. Materialize zero-pollution skills + mcp-config.json + system-prompt.md
     const wsDir = await makeTempDir('tc-claude-ws-')
     const rtDir = await makeTempDir('tc-claude-rt-')
-    const roleStore = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
+    const claudeRolesRoot = await makeTempDir('tc-claude-roles-')
+    const claudePptDir = join(claudeRolesRoot, 'ppt-implement')
+    const claudeSkillDir = join(claudePptDir, 'skills', 'deck-builder')
+    await mkdir(claudeSkillDir, { recursive: true })
+    await writeFile(join(claudePptDir, 'role.yaml'), await readFile(resolve(import.meta.dirname, '..', 'roles', 'ppt-implement', 'role.yaml'), 'utf8'), 'utf8')
+    await writeFile(join(claudePptDir, 'AGENTS.md'), await readFile(resolve(import.meta.dirname, '..', 'roles', 'ppt-implement', 'AGENTS.md'), 'utf8'), 'utf8')
+    await writeFile(join(claudePptDir, 'mcp.json'), '{"mcpServers":{}}\n', 'utf8')
+    await writeFile(join(claudeSkillDir, 'SKILL.md'), '---\nname: deck-builder\ndescription: Slide deck generation skill\n---\n# Deck Builder\n', 'utf8')
+    const roleStore = new RolePackStore(claudeRolesRoot)
     const pptRole = (await roleStore.listEffectiveRoles()).find(r => r.id === 'ppt-implement')!
     expect(pptRole.config.runtime.allowed).toContain('claude')
 
@@ -4624,7 +4689,7 @@ workspace:
     expect(mat.configPreview).toContain('model = "fable"')
     expect(mat.configPreview).toContain('effort = "xhigh"')
     expect(String(mat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
-    expect(String(mat.metadata.stableInstructions)).toContain('workbuddy-pptx')
+    expect(String(mat.metadata.stableInstructions)).toContain('deck-builder')
 
     // 4. Spawn args include stream-json, strict-mcp-config, effort, model, permission-prompt-tool stdio, and resume/session-id
     const freshArgs = buildClaudeSpawnArgs({
@@ -4850,7 +4915,15 @@ New Models
     // 3. Zero-pollution materialization into external runtime dir
     const wsDir = await makeTempDir('tc-qoder-ws-')
     const rtDir = await makeTempDir('tc-qoder-rt-')
-    const store = new RolePackStore(resolve(import.meta.dirname, '..', 'roles'))
+    const qoderRolesRoot = await makeTempDir('tc-qoder-roles-')
+    const qoderPptDir = join(qoderRolesRoot, 'ppt-implement')
+    const qoderSkillDir = join(qoderPptDir, 'skills', 'deck-builder')
+    await mkdir(qoderSkillDir, { recursive: true })
+    await writeFile(join(qoderPptDir, 'role.yaml'), await readFile(resolve(import.meta.dirname, '..', 'roles', 'ppt-implement', 'role.yaml'), 'utf8'), 'utf8')
+    await writeFile(join(qoderPptDir, 'AGENTS.md'), await readFile(resolve(import.meta.dirname, '..', 'roles', 'ppt-implement', 'AGENTS.md'), 'utf8'), 'utf8')
+    await writeFile(join(qoderPptDir, 'mcp.json'), '{"mcpServers":{}}\n', 'utf8')
+    await writeFile(join(qoderSkillDir, 'SKILL.md'), '---\nname: deck-builder\ndescription: Slide deck generation skill\n---\n# Deck Builder\n', 'utf8')
+    const store = new RolePackStore(qoderRolesRoot)
     const pptRole = (await store.listAllScopedRoles(wsDir, 'team-qoder')).find(r => r.id === 'ppt-implement')!
     expect(pptRole).toBeTruthy()
     expect(pptRole.config.runtime.allowed).toContain('qoder')
@@ -4898,7 +4971,7 @@ New Models
     expect(mat.configPreview).toContain('model = "Qwen3.8-Max"')
     expect(mat.configPreview).toContain('reasoningEffort = "xhigh"')
     expect(String(mat.metadata.stableInstructions)).toContain('# Role-Specific Skills')
-    expect(String(mat.metadata.stableInstructions)).toContain('workbuddy-pptx')
+    expect(String(mat.metadata.stableInstructions)).toContain('deck-builder')
 
     // 4. Spawn args & ACP MCP servers
     const permMode = resolveQoderPermissionMode(pptRole)

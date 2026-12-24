@@ -736,7 +736,7 @@ export function StreamPage({
             timelineEntries.map(entry => {
               if (entry.kind === 'run') {
                 const run = entry.run
-                const totalTokens = (run.inputTokens ?? 0) + (run.outputTokens ?? 0)
+                const totalTokens = (run.usage?.inputTokens ?? 0) + (run.usage?.outputTokens ?? 0)
                 const postedMsgs = run.postedMessageIds
                   .map(id => messageById.get(id))
                   .filter((m): m is Message => m !== undefined && m.threadId !== activeThreadId)
