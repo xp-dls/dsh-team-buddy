@@ -6,8 +6,9 @@
  * atomically. High-frequency `run_events` live in a dedicated non-ledger table.
  */
 
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   DEFAULT_TEAM_SETTINGS,
@@ -63,6 +64,32 @@ export interface CommitReceipt {
   readonly committed: boolean
   readonly changeVersion: number
   readonly at: string
+}
+
+export interface ExportedTeamBundle {
+  readonly teamId: string
+  readonly team: Record<string, unknown>
+  readonly rolesIndex: readonly Record<string, unknown>[]
+  readonly members: readonly Record<string, unknown>[]
+  readonly threads: readonly Record<string, unknown>[]
+  readonly messages: readonly Record<string, unknown>[]
+  readonly messageReads: readonly Record<string, unknown>[]
+  readonly tasks: readonly Record<string, unknown>[]
+  readonly runs: readonly Record<string, unknown>[]
+  readonly deliveries: readonly Record<string, unknown>[]
+  readonly approvals: readonly Record<string, unknown>[]
+  readonly usageDaily: readonly Record<string, unknown>[]
+  readonly settings: readonly Record<string, unknown>[]
+  readonly runEvents: readonly Record<string, unknown>[]
+  readonly teamSummaries: readonly Record<string, unknown>[]
+  readonly blackboardCursors: readonly Record<string, unknown>[]
+  readonly ledgerOps: readonly Record<string, unknown>[]
+}
+
+export interface RekeyProjectResult {
+  readonly oldTeamId: string
+  readonly newTeamId: string
+  readonly memberIdMap: ReadonlyMap<string, string>
 }
 
 const DDL = `
@@ -2021,6 +2048,640 @@ export class TeamBuddyStore {
            updated_at = excluded.updated_at`,
       )
       .run(memberId, teamId, Math.max(0, Math.floor(lastSeq)), now)
+  }
+
+  getMeta(key: string): string | undefined {
+    const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value?: string } | undefined
+    return typeof row?.value === 'string' ? row.value : undefined
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)').run(key, value)
+  }
+
+  checkpointWal(): void {
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+    } catch {
+      // Non-fatal if another reader temporarily holds a lock or DB is in-memory
+    }
+  }
+
+  listAllTeamsIncludingRemoved(): Array<{ readonly team: Team; readonly removed: boolean }> {
+    const rows = this.db
+      .prepare('SELECT id, workspace_id, name, workspace_path, removed, created_at FROM teams ORDER BY created_at ASC')
+      .all() as Array<{
+      id: string
+      workspace_id: string
+      name: string
+      workspace_path: string
+      removed: number
+      created_at: string
+    }>
+    return rows.map(r => ({
+      team: {
+        id: r.id,
+        workspaceId: r.workspace_id,
+        name: r.name,
+        workspacePath: r.workspace_path,
+        createdAt: r.created_at,
+      },
+      removed: r.removed === 1,
+    }))
+  }
+
+  listIndexedIds(): {
+    readonly memberIds: string[]
+    readonly threadIds: string[]
+    readonly taskIds: string[]
+    readonly runIds: string[]
+  } {
+    const pluck = (sql: string): string[] =>
+      (this.db.prepare(sql).all() as Array<{ id: string }>).map(r => String(r.id))
+    return {
+      memberIds: pluck('SELECT id FROM members'),
+      threadIds: pluck('SELECT id FROM threads'),
+      taskIds: pluck('SELECT id FROM tasks'),
+      runIds: pluck('SELECT id FROM runs'),
+    }
+  }
+
+  /**
+   * Clean up machine-specific or interrupted runtime state when restoring/relocating/migrating
+   * a project SQLite store to a new path or machine.
+   */
+  sanitizeForMigration(
+    newWorkspacePath: string,
+    opts: {
+      readonly clearBindings: boolean
+      readonly clearStaleWorktrees: boolean
+      readonly newName?: string
+      readonly newWorkspaceId?: string
+    },
+  ): void {
+    const resolvedWs = resolve(newWorkspacePath)
+    const normWs = resolvedWs.replace(/[\\/]+$/, '').toLowerCase()
+    const now = new Date().toISOString()
+
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const teamRow = this.db.prepare('SELECT id, name, workspace_id FROM teams ORDER BY created_at ASC LIMIT 1').get() as
+        | { id: string; name: string; workspace_id: string }
+        | undefined
+      if (teamRow) {
+        this.db
+          .prepare('UPDATE teams SET workspace_path = ?, removed = 0, name = COALESCE(?, name), workspace_id = COALESCE(?, workspace_id) WHERE id = ?')
+          .run(resolvedWs, opts.newName?.trim() || null, opts.newWorkspaceId?.trim() || null, teamRow.id)
+      }
+
+      if (opts.clearBindings) {
+        this.db.prepare('UPDATE members SET binding_json = NULL, updated_at = ?').run(now)
+      }
+
+      if (opts.clearStaleWorktrees) {
+        const members = this.db.prepare('SELECT id, worktree_json FROM members WHERE worktree_json IS NOT NULL').all() as Array<{
+          id: string
+          worktree_json: string
+        }>
+        for (const m of members) {
+          try {
+            const wt = JSON.parse(m.worktree_json) as { path?: string }
+            const wtNorm = typeof wt.path === 'string' ? resolve(wt.path).replace(/[\\/]+$/, '').toLowerCase() : ''
+            const insideNewWs = wtNorm === normWs || wtNorm.startsWith(`${normWs}\\`) || wtNorm.startsWith(`${normWs}/`)
+            if (!insideNewWs) {
+              this.db.prepare('UPDATE members SET worktree_json = NULL, updated_at = ? WHERE id = ?').run(now, m.id)
+            }
+          } catch {
+            this.db.prepare('UPDATE members SET worktree_json = NULL, updated_at = ? WHERE id = ?').run(now, m.id)
+          }
+        }
+      }
+
+      // Recover any stale running/waiting state left over from before removal or machine migration.
+      const errJson = JSON.stringify({
+        code: 'runtime/interrupted-on-migration',
+        category: 'transport',
+        message: 'Run was interrupted before project removal or migration.',
+        retryable: true,
+      })
+      this.db
+        .prepare(`UPDATE runs SET status = 'failed', error_json = COALESCE(error_json, ?), ended_at = COALESCE(ended_at, ?) WHERE status IN ('queued', 'starting', 'running', 'settling')`)
+        .run(errJson, now)
+      this.db
+        .prepare(`UPDATE members SET state = 'idle', active_run_id = NULL, updated_at = ? WHERE state IN ('running', 'waiting_approval', 'provisioning') OR active_run_id IS NOT NULL`)
+        .run(now)
+      this.db
+        .prepare(`UPDATE approvals SET state = 'timed_out', decided_by = 'system', decided_at = COALESCE(decided_at, ?) WHERE state = 'pending'`)
+        .run(now)
+      this.db
+        .prepare(`UPDATE deliveries SET state = 'pending', updated_at = ? WHERE state = 'delivering'`)
+        .run(now)
+
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /**
+   * Atomically re-key every primary & foreign key inside this single-project SQLite database
+   * when a user duplicates an existing project folder on the same machine (Clone Collision).
+   * Guarantees 100% global ID uniqueness across all mounted projects without losing history.
+   */
+  rekeyProjectAtomic(params: {
+    readonly newWorkspacePath: string
+    readonly newWorkspaceId: string
+    readonly newName?: string
+  }): RekeyProjectResult {
+    const resolvedWs = resolve(params.newWorkspacePath)
+    const now = new Date().toISOString()
+
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const teamRow = this.db
+        .prepare('SELECT id, name, created_at FROM teams ORDER BY created_at ASC LIMIT 1')
+        .get() as { id: string; name: string; created_at: string } | undefined
+      if (!teamRow) {
+        throw new TeamBuddyError('team/not-found', 'Cannot re-key empty project database without a team row')
+      }
+
+      const oldTeamId = teamRow.id
+      const newTeamId = `team-${randomUUID()}`
+
+      const memberIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM members').all() as Array<{ id: string }>) {
+        memberIdMap.set(r.id, `member-${randomUUID()}`)
+      }
+
+      const threadIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id, kind FROM threads').all() as Array<{ id: string; kind: string }>) {
+        threadIdMap.set(
+          r.id,
+          r.kind === 'main' ? `thread-main-${newTeamId}` : `thread-${randomUUID()}`,
+        )
+      }
+
+      const messageIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM messages').all() as Array<{ id: string }>) {
+        messageIdMap.set(r.id, `msg-${randomUUID()}`)
+      }
+
+      const taskIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM tasks').all() as Array<{ id: string }>) {
+        taskIdMap.set(r.id, `task-${randomUUID()}`)
+      }
+
+      const runIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM runs').all() as Array<{ id: string }>) {
+        runIdMap.set(r.id, `run-${randomUUID()}`)
+      }
+
+      const deliveryIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM deliveries').all() as Array<{ id: string }>) {
+        deliveryIdMap.set(r.id, `del-${randomUUID()}`)
+      }
+
+      const approvalIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM approvals').all() as Array<{ id: string }>) {
+        approvalIdMap.set(r.id, `apr-${randomUUID()}`)
+      }
+
+      const summaryIdMap = new Map<string, string>()
+      for (const r of this.db.prepare('SELECT id FROM team_summaries').all() as Array<{ id: string }>) {
+        summaryIdMap.set(r.id, `sum-${randomUUID()}`)
+      }
+
+      const mapOrKeep = (map: Map<string, string>, val: unknown): string | null => {
+        if (typeof val !== 'string' || !val) return null
+        return map.get(val) ?? val
+      }
+      const mapJsonIdList = (map: Map<string, string>, raw: unknown): string => {
+        try {
+          const arr = JSON.parse(String(raw ?? '[]')) as unknown[]
+          return JSON.stringify(arr.map(v => (typeof v === 'string' ? map.get(v) ?? v : v)))
+        } catch {
+          return '[]'
+        }
+      }
+
+      // 1. teams
+      this.db
+        .prepare('UPDATE teams SET id = ?, workspace_id = ?, name = ?, workspace_path = ?, removed = 0 WHERE id = ?')
+        .run(newTeamId, params.newWorkspaceId, params.newName?.trim() || teamRow.name, resolvedWs, oldTeamId)
+
+      // 2. roles_index
+      this.db.prepare('UPDATE roles_index SET team_id = ? WHERE team_id = ?').run(newTeamId, oldTeamId)
+
+      // 3. members
+      const memberRows = this.db.prepare('SELECT * FROM members').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM members').run()
+      const insMember = this.db.prepare(
+        `INSERT INTO members(
+          id, team_id, member_scope, role_id, role_scope, runtime, handle, display_name, state, dm_thread_id,
+          model_override, reasoning_effort, avatar, config_hash, config_stale, binding_json, worktree_json,
+          consecutive_failures, last_error, active_run_id, created_at, updated_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of memberRows) {
+        const nextState =
+          r.state === 'running' || r.state === 'waiting_approval' || r.state === 'provisioning'
+            ? 'idle'
+            : String(r.state)
+        insMember.run(
+          memberIdMap.get(String(r.id))!,
+          newTeamId,
+          String(r.member_scope ?? 'project'),
+          String(r.role_id),
+          String(r.role_scope),
+          String(r.runtime),
+          String(r.handle),
+          String(r.display_name),
+          nextState,
+          mapOrKeep(threadIdMap, r.dm_thread_id),
+          r.model_override ? String(r.model_override) : null,
+          r.reasoning_effort ? String(r.reasoning_effort) : null,
+          r.avatar ? String(r.avatar) : null,
+          String(r.config_hash ?? ''),
+          Number(r.config_stale ?? 0),
+          null, // clear machine/session binding on clone
+          null, // clear old worktree path on clone
+          Number(r.consecutive_failures ?? 0),
+          r.last_error ? String(r.last_error) : null,
+          null,
+          String(r.created_at),
+          now,
+        )
+      }
+
+      // 4. threads
+      const threadRows = this.db.prepare('SELECT * FROM threads').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM threads').run()
+      const insThread = this.db.prepare(
+        `INSERT INTO threads(id, team_id, kind, title, participants_json, task_id, closed, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of threadRows) {
+        insThread.run(
+          threadIdMap.get(String(r.id))!,
+          newTeamId,
+          String(r.kind),
+          String(r.title),
+          mapJsonIdList(memberIdMap, r.participants_json),
+          mapOrKeep(taskIdMap, r.task_id),
+          Number(r.closed ?? 0),
+          String(r.created_at),
+          String(r.updated_at),
+        )
+      }
+
+      // 5. messages
+      const msgRows = this.db.prepare('SELECT * FROM messages').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM messages').run()
+      const insMsg = this.db.prepare(
+        `INSERT INTO messages(id, team_id, thread_id, author, body, mentions_json, reply_to, run_id, task_id, created_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of msgRows) {
+        insMsg.run(
+          messageIdMap.get(String(r.id))!,
+          newTeamId,
+          mapOrKeep(threadIdMap, r.thread_id) ?? String(r.thread_id),
+          mapOrKeep(memberIdMap, r.author) ?? String(r.author),
+          String(r.body),
+          String(r.mentions_json ?? '[]'),
+          mapOrKeep(messageIdMap, r.reply_to),
+          mapOrKeep(runIdMap, r.run_id),
+          mapOrKeep(taskIdMap, r.task_id),
+          String(r.created_at),
+        )
+      }
+
+      // 6. message_reads
+      const readRows = this.db.prepare('SELECT * FROM message_reads').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM message_reads').run()
+      const insRead = this.db.prepare(
+        'INSERT OR IGNORE INTO message_reads(team_id, member_id, message_id, read_at) VALUES(?, ?, ?, ?)',
+      )
+      for (const r of readRows) {
+        insRead.run(
+          newTeamId,
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          mapOrKeep(messageIdMap, r.message_id) ?? String(r.message_id),
+          String(r.read_at),
+        )
+      }
+
+      // 7. tasks
+      const taskRows = this.db.prepare('SELECT * FROM tasks').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM tasks').run()
+      const insTask = this.db.prepare(
+        `INSERT INTO tasks(
+          id, team_id, title, description, acceptance, kind, stage, status, owner_member_id, reviewer_member_id,
+          depends_on_json, artifacts_json, workspace_mode, thread_id, branch, commit_sha, source_branch,
+          source_commit_sha, merge_commit_sha, review_note, rejection_count, verification_evidence_json, created_at, updated_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of taskRows) {
+        insTask.run(
+          taskIdMap.get(String(r.id))!,
+          newTeamId,
+          String(r.title),
+          String(r.description),
+          String(r.acceptance),
+          String(r.kind ?? 'work'),
+          r.stage ? String(r.stage) : null,
+          String(r.status),
+          mapOrKeep(memberIdMap, r.owner_member_id),
+          mapOrKeep(memberIdMap, r.reviewer_member_id),
+          mapJsonIdList(taskIdMap, r.depends_on_json),
+          String(r.artifacts_json ?? '[]'),
+          String(r.workspace_mode),
+          mapOrKeep(threadIdMap, r.thread_id) ?? String(r.thread_id),
+          r.branch ? String(r.branch) : null,
+          r.commit_sha ? String(r.commit_sha) : null,
+          r.source_branch ? String(r.source_branch) : null,
+          r.source_commit_sha ? String(r.source_commit_sha) : null,
+          r.merge_commit_sha ? String(r.merge_commit_sha) : null,
+          r.review_note ? String(r.review_note) : null,
+          Number(r.rejection_count ?? 0),
+          r.verification_evidence_json ? String(r.verification_evidence_json) : null,
+          String(r.created_at),
+          String(r.updated_at),
+        )
+      }
+
+      // 8. runs
+      const runRows = this.db.prepare('SELECT * FROM runs').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM runs').run()
+      const insRun = this.db.prepare(
+        `INSERT INTO runs(
+          id, team_id, member_id, trigger_text, trigger_thread_id, trigger_by_human, status, runtime_ref_json,
+          final_output, posted_message_ids_json, input_tokens, output_tokens, error_json, started_at, ended_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of runRows) {
+        const isStaleActive =
+          r.status === 'queued' || r.status === 'starting' || r.status === 'running' || r.status === 'settling'
+        insRun.run(
+          runIdMap.get(String(r.id))!,
+          newTeamId,
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          String(r.trigger_text),
+          mapOrKeep(threadIdMap, r.trigger_thread_id),
+          Number(r.trigger_by_human ?? 0),
+          isStaleActive ? 'failed' : String(r.status),
+          r.runtime_ref_json ? String(r.runtime_ref_json) : null,
+          r.final_output !== null && r.final_output !== undefined ? String(r.final_output) : null,
+          mapJsonIdList(messageIdMap, r.posted_message_ids_json),
+          Number(r.input_tokens ?? 0),
+          Number(r.output_tokens ?? 0),
+          r.error_json ? String(r.error_json) : null,
+          String(r.started_at),
+          r.ended_at ? String(r.ended_at) : isStaleActive ? now : null,
+        )
+      }
+
+      // 9. deliveries
+      const delRows = this.db.prepare('SELECT * FROM deliveries').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM deliveries').run()
+      const insDel = this.db.prepare(
+        `INSERT INTO deliveries(
+          id, team_id, member_id, message_ids_json, thread_ids_json, state, attempts, last_error,
+          task_id, kind, priority, source_actor, source_run_id, created_at, updated_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of delRows) {
+        insDel.run(
+          deliveryIdMap.get(String(r.id))!,
+          newTeamId,
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          mapJsonIdList(messageIdMap, r.message_ids_json),
+          mapJsonIdList(threadIdMap, r.thread_ids_json),
+          r.state === 'delivering' ? 'pending' : String(r.state),
+          Number(r.attempts ?? 0),
+          r.last_error ? String(r.last_error) : null,
+          mapOrKeep(taskIdMap, r.task_id),
+          r.kind ? String(r.kind) : null,
+          r.priority !== null && r.priority !== undefined ? Number(r.priority) : null,
+          mapOrKeep(memberIdMap, r.source_actor),
+          mapOrKeep(runIdMap, r.source_run_id),
+          String(r.created_at),
+          String(r.updated_at),
+        )
+      }
+
+      // 10. approvals
+      const aprRows = this.db.prepare('SELECT * FROM approvals').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM approvals').run()
+      const insApr = this.db.prepare(
+        `INSERT INTO approvals(
+          id, team_id, run_id, member_id, kind, action, summary, detail_json, state,
+          decided_by, decided_at, expires_at, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of aprRows) {
+        const isPending = r.state === 'pending'
+        insApr.run(
+          approvalIdMap.get(String(r.id))!,
+          newTeamId,
+          mapOrKeep(runIdMap, r.run_id) ?? String(r.run_id),
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          String(r.kind),
+          String(r.action),
+          String(r.summary),
+          r.detail_json ? String(r.detail_json) : null,
+          isPending ? 'timed_out' : String(r.state),
+          isPending ? 'system' : r.decided_by ? String(r.decided_by) : null,
+          isPending ? now : r.decided_at ? String(r.decided_at) : null,
+          String(r.expires_at),
+          String(r.created_at),
+        )
+      }
+
+      // 11. usage_daily
+      const usageRows = this.db.prepare('SELECT * FROM usage_daily').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM usage_daily').run()
+      const insUsage = this.db.prepare(
+        'INSERT INTO usage_daily(team_id, member_id, day, input_tokens, output_tokens) VALUES(?, ?, ?, ?, ?)',
+      )
+      for (const r of usageRows) {
+        insUsage.run(
+          newTeamId,
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          String(r.day),
+          Number(r.input_tokens ?? 0),
+          Number(r.output_tokens ?? 0),
+        )
+      }
+
+      // 12. settings
+      this.db.prepare('UPDATE settings SET team_id = ? WHERE team_id = ?').run(newTeamId, oldTeamId)
+
+      // 13. run_events
+      const evRows = this.db.prepare('SELECT * FROM run_events ORDER BY seq ASC').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM run_events').run()
+      const insEv = this.db.prepare(
+        'INSERT INTO run_events(run_id, team_id, member_id, kind, payload_json, at) VALUES(?, ?, ?, ?, ?, ?)',
+      )
+      for (const r of evRows) {
+        insEv.run(
+          mapOrKeep(runIdMap, r.run_id) ?? String(r.run_id),
+          newTeamId,
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          String(r.kind),
+          String(r.payload_json),
+          String(r.at),
+        )
+      }
+
+      // 14. team_summaries
+      const sumRows = this.db.prepare('SELECT * FROM team_summaries ORDER BY rowid ASC').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM team_summaries').run()
+      const insSum = this.db.prepare(
+        `INSERT INTO team_summaries(
+          id, team_id, kind, actor, actor_handle, stage, task_id, title, summary, artifacts_json, branch, commit_sha, breaking, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of sumRows) {
+        insSum.run(
+          summaryIdMap.get(String(r.id))!,
+          newTeamId,
+          String(r.kind),
+          mapOrKeep(memberIdMap, r.actor) ?? String(r.actor),
+          String(r.actor_handle),
+          r.stage ? String(r.stage) : null,
+          mapOrKeep(taskIdMap, r.task_id),
+          String(r.title),
+          String(r.summary),
+          String(r.artifacts_json ?? '[]'),
+          r.branch ? String(r.branch) : null,
+          r.commit_sha ? String(r.commit_sha) : null,
+          Number(r.breaking ?? 0),
+          String(r.created_at),
+        )
+      }
+
+      // 15. member_blackboard_cursor
+      const curRows = this.db.prepare('SELECT * FROM member_blackboard_cursor').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM member_blackboard_cursor').run()
+      const insCur = this.db.prepare(
+        'INSERT INTO member_blackboard_cursor(member_id, team_id, last_seq, updated_at) VALUES(?, ?, ?, ?)',
+      )
+      for (const r of curRows) {
+        insCur.run(
+          mapOrKeep(memberIdMap, r.member_id) ?? String(r.member_id),
+          newTeamId,
+          Number(r.last_seq ?? 0),
+          String(r.updated_at),
+        )
+      }
+
+      // 16. ledger_ops (re-scope team_id & idempotency_key cleanly)
+      const opRows = this.db.prepare('SELECT * FROM ledger_ops ORDER BY seq ASC').all() as Array<Record<string, unknown>>
+      this.db.prepare('DELETE FROM ledger_ops').run()
+      const insOp = this.db.prepare(
+        `INSERT INTO ledger_ops(team_id, at, actor, idempotency_key, op_type, payload_json, schema_version)
+         VALUES(?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const r of opRows) {
+        insOp.run(
+          newTeamId,
+          String(r.at),
+          mapOrKeep(memberIdMap, r.actor) ?? String(r.actor),
+          `rekey:${newTeamId}:${String(r.seq)}:${String(r.idempotency_key)}`,
+          String(r.op_type),
+          String(r.payload_json),
+          Number(r.schema_version ?? LEDGER_SCHEMA_VERSION),
+        )
+      }
+
+      // 17. meta
+      this.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)').run('project_uid', newTeamId)
+      this.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)').run('last_workspace_path', resolvedWs)
+
+      this.db.exec('COMMIT')
+      return { oldTeamId, newTeamId, memberIdMap }
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /**
+   * Export every row belonging to `teamId` for lossless one-time migration from a legacy
+   * global multi-team SQLite database into a standalone per-project SQLite database.
+   */
+  exportTeamBundle(teamId: string): ExportedTeamBundle | undefined {
+    const team = this.db.prepare('SELECT * FROM teams WHERE id = ?').get(teamId) as Record<string, unknown> | undefined
+    if (!team) return undefined
+    const q = (sql: string): Record<string, unknown>[] =>
+      this.db.prepare(sql).all(teamId) as Record<string, unknown>[]
+    return {
+      teamId,
+      team,
+      rolesIndex: q('SELECT * FROM roles_index WHERE team_id = ?'),
+      members: q('SELECT * FROM members WHERE team_id = ?'),
+      threads: q('SELECT * FROM threads WHERE team_id = ?'),
+      messages: q('SELECT * FROM messages WHERE team_id = ?'),
+      messageReads: q('SELECT * FROM message_reads WHERE team_id = ?'),
+      tasks: q('SELECT * FROM tasks WHERE team_id = ?'),
+      runs: q('SELECT * FROM runs WHERE team_id = ?'),
+      deliveries: q('SELECT * FROM deliveries WHERE team_id = ?'),
+      approvals: q('SELECT * FROM approvals WHERE team_id = ?'),
+      usageDaily: q('SELECT * FROM usage_daily WHERE team_id = ?'),
+      settings: q('SELECT * FROM settings WHERE team_id = ?'),
+      runEvents: q('SELECT * FROM run_events WHERE team_id = ? ORDER BY seq ASC'),
+      teamSummaries: q('SELECT * FROM team_summaries WHERE team_id = ? ORDER BY rowid ASC'),
+      blackboardCursors: q('SELECT * FROM member_blackboard_cursor WHERE team_id = ?'),
+      ledgerOps: q('SELECT * FROM ledger_ops WHERE team_id = ? ORDER BY seq ASC'),
+    }
+  }
+
+  /**
+   * Import an exported team bundle into a fresh per-project SQLite database atomically.
+   */
+  importTeamBundle(bundle: ExportedTeamBundle): void {
+    const insertRows = (table: string, rows: readonly Record<string, unknown>[], skipCols: readonly string[] = []) => {
+      if (rows.length === 0) return
+      const skip = new Set(skipCols)
+      const cols = Object.keys(rows[0]!).filter(c => !skip.has(c))
+      const placeholders = cols.map(() => '?').join(', ')
+      const stmt = this.db.prepare(`INSERT OR REPLACE INTO ${table}(${cols.join(', ')}) VALUES(${placeholders})`)
+      for (const row of rows) {
+        stmt.run(...(cols.map(c => (row[c] === undefined ? null : row[c])) as Array<string | number | null>))
+      }
+    }
+
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      insertRows('teams', [bundle.team])
+      insertRows('roles_index', bundle.rolesIndex)
+      insertRows('members', bundle.members)
+      insertRows('threads', bundle.threads)
+      insertRows('messages', bundle.messages)
+      insertRows('message_reads', bundle.messageReads)
+      insertRows('tasks', bundle.tasks)
+      insertRows('runs', bundle.runs)
+      insertRows('deliveries', bundle.deliveries)
+      insertRows('approvals', bundle.approvals)
+      insertRows('usage_daily', bundle.usageDaily)
+      insertRows('settings', bundle.settings)
+      insertRows('run_events', bundle.runEvents, ['seq'])
+      insertRows('team_summaries', bundle.teamSummaries)
+      insertRows('member_blackboard_cursor', bundle.blackboardCursors)
+      insertRows('ledger_ops', bundle.ledgerOps, ['seq'])
+      this.db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)').run('project_uid', bundle.teamId)
+      if (typeof bundle.team.workspace_path === 'string') {
+        this.db
+          .prepare('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)')
+          .run('last_workspace_path', bundle.team.workspace_path)
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   close(): void {

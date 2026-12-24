@@ -36,6 +36,15 @@ export interface RolePackSaveInput {
   readonly mode?: 'create' | 'edit'
 }
 
+export interface RoleHydrationResult {
+  /** Role IDs initialized into `~/.dsh/team-buddy/roles/` because target machine did not have them. */
+  readonly hydratedGlobal: readonly string[]
+  /** Role IDs materialized into `<workspace>/.team-buddy/roles/` as project overrides (different hash on target machine). */
+  readonly hydratedProjectOverride: readonly string[]
+  /** Role IDs synthesized as minimal read-only project fallbacks when neither global nor snapshot existed. */
+  readonly fallbackPlaceholders: readonly string[]
+}
+
 function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: string; description: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown)
   if (!match?.[1]) {
@@ -100,7 +109,7 @@ async function computeDirectoryTreeHash(rootDir: string): Promise<string> {
     const entries = await readdir(dir, { withFileTypes: true })
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
-      if (relPrefix === '' && entry.name === '.seeded-manifest.json') continue
+      if (relPrefix === '' && (entry.name === '.seeded-manifest.json' || entry.name === '.snapshot.json')) continue
       const fullPath = join(dir, entry.name)
       const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
@@ -143,6 +152,168 @@ export class RolePackStore {
 
   projectRolesRoot(workspacePath: string): string {
     return join(resolve(workspacePath), '.team-buddy', 'roles')
+  }
+
+  projectRoleSnapshotsRoot(workspacePath: string): string {
+    return join(resolve(workspacePath), '.team-buddy', 'role-snapshots')
+  }
+
+  /**
+   * Snapshot a global RolePack referenced by a project member into
+   * `<workspacePath>/.team-buddy/role-snapshots/<roleId>/` so migrating the
+   * project folder to another machine can auto-hydrate missing or customized roles.
+   */
+  async snapshotGlobalRoleForProject(workspacePath: string, roleId: string): Promise<boolean> {
+    const safeId = sanitizePathSegment(roleId)
+    const srcDir = assertInsideRoot(this.globalRolesRoot, join(this.globalRolesRoot, safeId))
+    if (!(await existsFile(join(srcDir, 'role.yaml')))) {
+      return false
+    }
+
+    const packHash = await computeDirectoryTreeHash(srcDir)
+    const snapshotsRoot = this.projectRoleSnapshotsRoot(workspacePath)
+    const dstDir = assertInsideRoot(snapshotsRoot, join(snapshotsRoot, safeId))
+    const metaPath = join(dstDir, '.snapshot.json')
+
+    if (await existsFile(metaPath)) {
+      try {
+        const existing = JSON.parse(await readFile(metaPath, 'utf8')) as { packHash?: string }
+        if (existing.packHash === packHash && (await existsFile(join(dstDir, 'role.yaml')))) {
+          return false
+        }
+      } catch {
+        // rewrite snapshot
+      }
+    }
+
+    await mkdir(snapshotsRoot, { recursive: true })
+    await rm(dstDir, { recursive: true, force: true })
+    await cp(srcDir, dstDir, {
+      recursive: true,
+      force: true,
+      filter: src => basename(src) !== '.seeded-manifest.json',
+    })
+    await writeFile(
+      metaPath,
+      `${JSON.stringify({ version: 1, roleId: safeId, packHash, exportedAt: new Date().toISOString() }, null, 2)}\n`,
+      'utf8',
+    )
+    return true
+  }
+
+  /**
+   * Auto-hydrate global roles referenced by migrated/restored project members:
+   * - Missing on target machine + snapshot present -> initialize into `~/.dsh/team-buddy/roles/<roleId>/`.
+   * - Exists on target machine with different hash + snapshot present -> NEVER overwrite global;
+   *   materialize into `<workspacePath>/.team-buddy/roles/<roleId>/` as a project-level override.
+   * - Missing on target machine + no snapshot -> create a minimal safe read-only fallback project role
+   *   so historical tasks/threads still open cleanly.
+   */
+  async hydrateGlobalRolesForProject(
+    workspacePath: string,
+    referencedGlobalRoleIds: readonly string[],
+  ): Promise<RoleHydrationResult> {
+    const hydratedGlobal: string[] = []
+    const hydratedProjectOverride: string[] = []
+    const fallbackPlaceholders: string[] = []
+    const uniqueIds = [...new Set(referencedGlobalRoleIds.filter(Boolean))]
+
+    for (const rawId of uniqueIds) {
+      let safeId: string
+      try {
+        safeId = sanitizePathSegment(rawId)
+      } catch {
+        continue
+      }
+
+      const projRolesRoot = this.projectRolesRoot(workspacePath)
+      const projRoleDir = assertInsideRoot(projRolesRoot, join(projRolesRoot, safeId))
+      if (await existsFile(join(projRoleDir, 'role.yaml'))) {
+        // Project already has a project-level override for this role.
+        continue
+      }
+
+      const snapshotsRoot = this.projectRoleSnapshotsRoot(workspacePath)
+      const snapDir = assertInsideRoot(snapshotsRoot, join(snapshotsRoot, safeId))
+      const hasSnapshot = await existsFile(join(snapDir, 'role.yaml'))
+
+      const globalDir = assertInsideRoot(this.globalRolesRoot, join(this.globalRolesRoot, safeId))
+      const hasGlobal = await existsFile(join(globalDir, 'role.yaml'))
+
+      if (!hasGlobal) {
+        if (hasSnapshot) {
+          await mkdir(this.globalRolesRoot, { recursive: true })
+          await cp(snapDir, globalDir, {
+            recursive: true,
+            force: true,
+            filter: src => basename(src) !== '.snapshot.json',
+          })
+          hydratedGlobal.push(safeId)
+        } else {
+          // Extreme fallback when neither global nor snapshot exists: safe read-only placeholder in project scope.
+          await mkdir(projRoleDir, { recursive: true })
+          await writeFile(
+            join(projRoleDir, 'role.yaml'),
+            [
+              'apiVersion: team-buddy/v1',
+              'kind: Role',
+              `id: ${safeId}`,
+              `name: "${safeId} (Recovered Placeholder)"`,
+              'description: Auto-generated read-only placeholder for a migrated global role whose RolePack was missing.',
+              'charter: ./AGENTS.md',
+              'runtime:',
+              '  default: dsh',
+              '  allowed: [dsh, codex, antigravity, claude, qoder]',
+              'capabilities:',
+              '  fs: read',
+              '  shell: none',
+              '  network: false',
+              '  mcp: [team]',
+              'skills:',
+              '  roots: [./skills]',
+              '  inheritWorkspaceSkills: true',
+              'workspace:',
+              '  mode: readonly',
+              '  branchPrefix: tb/',
+              '  cleanup: keep',
+              'budget:',
+              '  maxTurnsPerRun: 12',
+              '  maxTokensPerDay: 10000000',
+              '',
+            ].join('\n'),
+            'utf8',
+          )
+          await writeFile(
+            join(projRoleDir, 'AGENTS.md'),
+            `# ${safeId} (Recovered Placeholder)\n\nThis role was auto-recovered as a read-only placeholder after project migration because neither a global RolePack nor a snapshot was found. Please update its configuration in Roles & Members.\n`,
+            'utf8',
+          )
+          await writeFile(join(projRoleDir, 'mcp.json'), '{\n  "mcpServers": {}\n}\n', 'utf8')
+          fallbackPlaceholders.push(safeId)
+        }
+        continue
+      }
+
+      // Target machine ALREADY has a global role with the same ID.
+      if (hasSnapshot) {
+        const [globalHash, snapHash] = await Promise.all([
+          computeDirectoryTreeHash(globalDir),
+          computeDirectoryTreeHash(snapDir),
+        ])
+        if (globalHash !== snapHash) {
+          // Never overwrite target machine's existing global role -> drop snapshot as project-level override!
+          await mkdir(projRolesRoot, { recursive: true })
+          await cp(snapDir, projRoleDir, {
+            recursive: true,
+            force: true,
+            filter: src => basename(src) !== '.snapshot.json',
+          })
+          hydratedProjectOverride.push(safeId)
+        }
+      }
+    }
+
+    return { hydratedGlobal, hydratedProjectOverride, fallbackPlaceholders }
   }
 
   /**

@@ -56,6 +56,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export * from './storage.js'
+export * from './store-router.js'
 export * from './file-lease.js'
 export * from './rolepack-store.js'
 export * from './worktree-manager.js'

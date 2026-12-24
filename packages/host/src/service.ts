@@ -102,7 +102,7 @@ import {
   writeProjectSpecContent,
   type ProjectSpecScanResult,
 } from './project-spec.js'
-import { TeamBuddyStore } from './storage.js'
+import { projectMembersMemoryRoot, TeamBuddyStoreRouter } from './store-router.js'
 import {
   deleteCustomWorkflowTemplate,
   formatWorkflowPromptSection,
@@ -258,7 +258,7 @@ export function extractMentions(body: string): string[] {
 }
 
 export class TeamBuddyEngine {
-  readonly store: TeamBuddyStore
+  readonly store: TeamBuddyStoreRouter
   readonly rolePacks: RolePackStore
   readonly worktrees: WorktreeManager
   readonly bridgeServer: TeamBridgeServer
@@ -310,7 +310,7 @@ export class TeamBuddyEngine {
       Object.entries(options.adapters).filter(([, v]) => v !== undefined) as Array<[RuntimeKind, RuntimeAdapter]>,
     )
 
-    this.store = new TeamBuddyStore(join(this.dataDir, 'team-buddy.sqlite'))
+    this.store = new TeamBuddyStoreRouter(join(this.dataDir, 'registry.sqlite'))
     this.rolePacks = new RolePackStore(join(this.dataDir, 'roles'), options.bundledRolesDir)
     this.worktrees = new WorktreeManager(join(this.dataDir, 'worktrees'))
     this.bridgeServer = new TeamBridgeServer({
@@ -323,8 +323,15 @@ export class TeamBuddyEngine {
     await mkdir(this.dataDir, { recursive: true })
     await this.loadPersistedRuntimeModelsCache()
     await this.rolePacks.ensureSeeded()
+    await this.store.migrateLegacyGlobalDbIfNeeded({
+      legacyDbPath: join(this.dataDir, 'team-buddy.sqlite'),
+      legacyTeamsDir: join(this.dataDir, 'teams'),
+    })
+    this.store.mountAllActiveProjects()
     this.store.recoverInterruptedRuns()
     for (const team of this.store.listTeams()) {
+      await this.ensureProjectExclude(team.workspacePath)
+      await this.hydrateAndSyncProjectRoles(team)
       await this.ensureMemberDmThreads(team.id)
     }
     await this.bridgeServer.start()
@@ -504,14 +511,105 @@ export class TeamBuddyEngine {
   }
 
   private memberPrivateDir(teamId: string, memberId: string): string {
+    const team = this.store.getTeam(teamId)
+    if (team) {
+      return join(projectMembersMemoryRoot(team.workspacePath), memberDirName(memberId))
+    }
     return join(this.dataDir, 'teams', teamDirName(teamId), 'members', memberDirName(memberId))
+  }
+
+  private memberRuntimeDir(teamId: string, memberId: string): string {
+    return join(this.dataDir, 'runtime-cache', teamDirName(teamId), memberDirName(memberId))
+  }
+
+  private async ensureProjectExclude(workspacePath: string): Promise<void> {
+    try {
+      if (await this.worktrees.isGitRepoRoot(workspacePath)) {
+        await this.worktrees.syncManagedExclude(workspacePath, 'project-metadata', ['.team-buddy/'])
+      }
+    } catch {
+      // Non-fatal on non-Git or read-only directories
+    }
+  }
+
+  private async syncProjectGlobalRoleSnapshots(team: Team): Promise<void> {
+    const globalRoleIds = new Set(
+      this.store
+        .listMembers(team.id)
+        .filter(m => m.state !== 'archived' && m.roleScope === 'global')
+        .map(m => m.roleId),
+    )
+    for (const roleId of globalRoleIds) {
+      try {
+        await this.rolePacks.snapshotGlobalRoleForProject(team.workspacePath, roleId)
+      } catch {
+        // Non-fatal best-effort snapshot
+      }
+    }
+  }
+
+  private async hydrateAndSyncProjectRoles(team: Team): Promise<void> {
+    const activeGlobalMembers = this.store
+      .listMembers(team.id)
+      .filter(m => m.state !== 'archived' && m.roleScope === 'global')
+    const globalRoleIds = [...new Set(activeGlobalMembers.map(m => m.roleId))]
+    if (globalRoleIds.length > 0) {
+      const hydrated = await this.rolePacks.hydrateGlobalRolesForProject(team.workspacePath, globalRoleIds)
+      const switchedToProject = new Set([
+        ...hydrated.hydratedProjectOverride,
+        ...hydrated.fallbackPlaceholders,
+      ])
+      if (switchedToProject.size > 0) {
+        const stamp = Date.now()
+        await this.enqueueWrite(() => {
+          for (const member of activeGlobalMembers) {
+            if (!switchedToProject.has(member.roleId)) continue
+            this.store.commitOp({
+              teamId: team.id,
+              actor: 'system',
+              idempotencyKey: `hydrate-role-override:${team.id}:${member.id}:${member.roleId}:${stamp}`,
+              opType: 'member/updated',
+              payload: { memberId: member.id, roleScope: 'project' },
+            })
+          }
+        })
+      }
+
+      // Ensure newly hydrated global or project override roles are indexed in `roles_index`.
+      const hydratedAll = [
+        ...hydrated.hydratedGlobal.map(id => ({ id, scope: 'global' as const })),
+        ...hydrated.hydratedProjectOverride.map(id => ({ id, scope: 'project' as const })),
+        ...hydrated.fallbackPlaceholders.map(id => ({ id, scope: 'project' as const })),
+      ]
+      for (const item of hydratedAll) {
+        try {
+          const loaded = await this.rolePacks.loadRolePack(item.id, item.scope, team.workspacePath, team.id)
+          await this.enqueueWrite(() => {
+            this.store.commitOp({
+              teamId: team.id,
+              actor: 'system',
+              idempotencyKey: `hydrate-role-index:${team.id}:${item.scope}:${loaded.id}:${loaded.packHash}`,
+              opType: 'role/registered',
+              payload: {
+                roleId: loaded.id,
+                scope: loaded.scope,
+                packPath: loaded.packPath,
+                packHash: loaded.packHash,
+              },
+            })
+          })
+        } catch {
+          // ignore if role couldn't be indexed
+        }
+      }
+    }
+    await this.syncProjectGlobalRoleSnapshots(team)
   }
 
   private async ensureMemberPrivateSpace(teamId: string, memberId: string): Promise<string> {
     const dir = this.memberPrivateDir(teamId, memberId)
     await mkdir(join(dir, 'notes'), { recursive: true })
-    await mkdir(join(dir, '.agents', 'skills'), { recursive: true })
-    await mkdir(join(dir, 'runtime'), { recursive: true })
+    await mkdir(this.memberRuntimeDir(teamId, memberId), { recursive: true })
     try {
       await writeFile(
         join(dir, 'memory.md'),
@@ -633,54 +731,32 @@ export class TeamBuddyEngine {
   }): Promise<Team> {
     const resolvedPath = resolve(params.workspacePath)
     const initResult = await this.enqueueWrite(async () => {
-      const existingRec = this.store.findTeamRecordByWorkspace(params.workspaceId, resolvedPath)
-      if (existingRec) {
-        if (!existingRec.removed) {
-          return { team: existingRec.team, created: false, restored: false }
-        }
-        // Re-attach a previously removed project directory without losing preserved members, roles, tasks, or history.
-        this.store.commitOp({
-          teamId: existingRec.team.id,
-          actor: 'human',
-          idempotencyKey: params.requestId ?? `restore-team:${existingRec.team.id}:${Date.now()}`,
-          opType: 'team/restored',
-          payload: {
-            name: params.name.trim() || existingRec.team.name,
-            workspaceId: existingRec.team.workspaceId,
-          },
-        })
-        const restoredTeam = this.store.getTeam(existingRec.team.id)!
-        this.emitChange(restoredTeam.id, ['teams', 'members', 'roles', 'threads', 'tasks'])
-        return { team: restoredTeam, created: false, restored: true }
-      }
-      const teamId = `team-${randomUUID()}`
-      const mainThreadId = `thread-main-${teamId}`
-      this.store.commitOp({
-        teamId,
-        actor: 'human',
-        idempotencyKey: params.requestId ?? `init-team:${params.workspaceId}`,
-        opType: 'team/initialized',
-        payload: {
-          workspaceId: params.workspaceId,
-          name: params.name,
-          workspacePath: resolvedPath,
-          mainThreadId,
-        },
+      const mountRes = await this.store.mountOrInitProject({
+        workspaceId: params.workspaceId,
+        name: params.name,
+        workspacePath: resolvedPath,
+        requestId: params.requestId,
       })
-      const team = this.store.getTeam(teamId)!
-      const roles = await this.rolePacks.listEffectiveRoles(team.workspacePath, team.id)
-      for (const role of roles) {
-        this.store.commitOp({
-          teamId,
-          actor: 'system',
-          idempotencyKey: `seed-role:${teamId}:${role.scope}:${role.id}:${role.packHash}`,
-          opType: 'role/registered',
-          payload: { roleId: role.id, scope: role.scope, packPath: role.packPath, packHash: role.packHash },
-        })
+      if (mountRes.created) {
+        const roles = await this.rolePacks.listEffectiveRoles(mountRes.team.workspacePath, mountRes.team.id)
+        for (const role of roles) {
+          this.store.commitOp({
+            teamId: mountRes.team.id,
+            actor: 'system',
+            idempotencyKey: `seed-role:${mountRes.team.id}:${role.scope}:${role.id}:${role.packHash}`,
+            opType: 'role/registered',
+            payload: { roleId: role.id, scope: role.scope, packPath: role.packPath, packHash: role.packHash },
+          })
+        }
+        this.emitChange(mountRes.team.id, ['teams', 'roles', 'threads', 'settings'])
+      } else if (mountRes.restored) {
+        this.emitChange(mountRes.team.id, ['teams', 'members', 'roles', 'threads', 'tasks', 'runs', 'approvals', 'settings'])
       }
-      this.emitChange(teamId, ['teams', 'roles', 'threads', 'settings'])
-      return { team, created: true, restored: false }
+      return mountRes
     })
+
+    await this.ensureProjectExclude(initResult.team.workspacePath)
+
     if (initResult.created) {
       await this.seedGlobalMembersIntoTeam(initResult.team.id)
       const resolvedWorkMode: WorkMode = params.workMode === 'office' ? 'office' : 'code'
@@ -733,11 +809,45 @@ export class TeamBuddyEngine {
         )
         await writeProjectSpecContent(initResult.team.workspacePath, scanned.content)
       }
+      await this.syncProjectGlobalRoleSnapshots(initResult.team)
     } else if (initResult.restored) {
+      await this.hydrateAndSyncProjectRoles(initResult.team)
       await this.ensureMemberDmThreads(initResult.team.id)
+
+      // Repair member private spaces and any worktrees cleared during relocation/migration/rekey.
+      const restoredSettings = this.store.getSettings(initResult.team.id)
+      const stamp = Date.now()
+      for (const member of this.store.listMembers(initResult.team.id)) {
+        if (member.state === 'archived') continue
+        await this.ensureMemberPrivateSpace(initResult.team.id, member.id)
+        if (!member.worktree || initResult.migratedPath || initResult.rekeyed) {
+          try {
+            const role = await this.resolveRoleForMember(initResult.team, member)
+            const wt = await this.worktrees.ensureWorktree({
+              teamId: initResult.team.id,
+              memberId: member.id,
+              workspacePath: initResult.team.workspacePath,
+              mode: role.config.workspace.mode,
+              branchPrefix: role.config.workspace.branchPrefix,
+              customWorktreeRoot: restoredSettings.worktreeRoot || undefined,
+            })
+            await this.enqueueWrite(() => {
+              this.store.commitOp({
+                teamId: initResult.team.id,
+                actor: 'system',
+                idempotencyKey: `worktree-restored:${member.id}:${wt.branch}:${stamp}`,
+                opType: 'member/worktree-bound',
+                payload: { memberId: member.id, worktree: wt },
+              })
+            })
+          } catch {
+            // Non-fatal: worktree will auto-recover on next member turn
+          }
+        }
+      }
+
       const existingSpec = await readProjectSpecContent(initResult.team.workspacePath)
       if (!existingSpec.trim()) {
-        const restoredSettings = this.store.getSettings(initResult.team.id)
         const restoredMode: WorkMode = restoredSettings.workMode === 'office' ? 'office' : 'code'
         const scanned = await scanWorkspaceAndGenerateProjectSpec(
           initResult.team.workspacePath,
@@ -746,27 +856,51 @@ export class TeamBuddyEngine {
         )
         await writeProjectSpecContent(initResult.team.workspacePath, scanned.content)
       }
+      this.emitChange(initResult.team.id, ['teams', 'members', 'roles', 'threads', 'tasks', 'settings'])
     }
     return initResult.team
   }
 
   /**
    * Unlink a project working directory from Team Buddy metadata without deleting any
-   * workspace files, members, roles, tasks, threads, or message history.
+   * workspace files, local `.team-buddy/team-buddy.sqlite`, members, roles, tasks, or history.
    */
   async removeTeam(params: { teamId: string; requestId?: string }): Promise<void> {
     const team = this.requireTeam(params.teamId)
     for (const member of this.store.listMembers(team.id)) {
+      if (member.activeRunId) {
+        try {
+          await this.cancelRun(team.id, member.activeRunId)
+        } catch {
+          // best-effort cancel before unmounting
+        }
+      }
+      this.memberWaitingDirLockBy.delete(member.id)
       await this.disposeMemberSession(member.id)
     }
     await this.enqueueWrite(() => {
-      this.store.commitOp({
-        teamId: team.id,
-        actor: 'human',
-        idempotencyKey: params.requestId ?? `remove-team:${team.id}:${Date.now()}`,
-        opType: 'team/removed',
-        payload: { teamId: team.id },
-      })
+      const stamp = Date.now()
+      for (const approval of this.store.listApprovals(team.id, true)) {
+        this.store.commitOp({
+          teamId: team.id,
+          actor: 'system',
+          idempotencyKey: `remove-team-expire-apr:${approval.id}:${stamp}`,
+          opType: 'approval/decided',
+          payload: { approvalId: approval.id, state: 'timed_out', decidedBy: 'system' },
+        })
+      }
+      for (const member of this.store.listMembers(team.id)) {
+        if (member.state === 'running' || member.state === 'waiting_approval' || member.state === 'provisioning') {
+          this.store.commitOp({
+            teamId: team.id,
+            actor: 'system',
+            idempotencyKey: `remove-team-reset-member:${member.id}:${stamp}`,
+            opType: 'member/state-changed',
+            payload: { memberId: member.id, state: 'idle', clearError: false },
+          })
+        }
+      }
+      this.store.unmountProject(team.id, params.requestId)
     })
     this.emitChange(team.id, ['teams'])
   }
@@ -827,6 +961,16 @@ export class TeamBuddyEngine {
         },
       })
     })
+    if (saved.scope === 'global') {
+      for (const mountedTeam of this.store.listTeams()) {
+        const usesRole = this.store
+          .listMembers(mountedTeam.id)
+          .some(m => m.state !== 'archived' && m.roleScope === 'global' && m.roleId === saved.id)
+        if (usesRole) {
+          await this.rolePacks.snapshotGlobalRoleForProject(mountedTeam.workspacePath, saved.id).catch(() => undefined)
+        }
+      }
+    }
     this.emitChange(teamId, ['roles', 'members'])
     return {
       ...saved,
@@ -1076,6 +1220,10 @@ export class TeamBuddyEngine {
         payload: { memberId, state: 'idle', clearError: true },
       })
     })
+
+    if (role.scope === 'global') {
+      await this.rolePacks.snapshotGlobalRoleForProject(team.workspacePath, role.id).catch(() => undefined)
+    }
 
     this.emitChange(team.id, ['members', 'threads'])
     return this.store.getMember(memberId)!
@@ -5252,7 +5400,7 @@ export class TeamBuddyEngine {
       role: roleWithSecrets,
       worktreePath,
       memberRootDir,
-      runtimeDir: join(memberRootDir, 'runtime'),
+      runtimeDir: this.memberRuntimeDir(team.id, activeMember.id),
       stableInstructions,
       allowedTbTools,
       ...(bridge ? { bridge } : {}),
@@ -5611,7 +5759,7 @@ export class TeamBuddyEngine {
   private async buildMemberHandoverSection(
     team: Team,
     member: Member,
-    batch: readonly ReturnType<TeamBuddyStore['listPendingDeliveries']>[number][],
+    batch: readonly Delivery[],
   ): Promise<string | undefined> {
     const sections: string[] = []
     const dir = this.memberPrivateDir(team.id, member.id)
