@@ -11,7 +11,7 @@ import type {
 } from '@dsh-team-buddy/dsh-team-buddy/shared'
 
 export const WORK_MODE_BUILTIN_TEMPLATES: Readonly<Record<WorkMode, readonly Exclude<BuiltinWorkflowTemplateId, 'custom'>[]>> = {
-  code: ['freeform', 'software-delivery', 'triad-contract'],
+  code: ['freeform', 'triad-contract'],
   office: ['freeform', 'triad-contract'],
 }
 
@@ -128,16 +128,6 @@ export const CLIENT_BUILTIN_WORKFLOW_RECORDS: readonly WorkflowTemplateRecord[] 
     builtin: true,
     content: CLIENT_WORKFLOW_PRESETS.freeform,
     defaultHumanGateMode: 'exceptions_only',
-    defaultHumanGateDescription: '',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'software-delivery',
-    name: 'Software Delivery (PRD → Arch → Dev → QA → Acceptance)',
-    description: 'End-to-end 5-stage software engineering pipeline with dependencies and review_merge tasks.',
-    builtin: true,
-    content: CLIENT_WORKFLOW_PRESETS['software-delivery'],
-    defaultHumanGateMode: 'milestones',
     defaultHumanGateDescription: '',
     updatedAt: '2026-01-01T00:00:00.000Z',
   },

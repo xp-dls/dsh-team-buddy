@@ -899,6 +899,11 @@ export function MembersPage({ snapshot, api, onRefresh }: MembersPageProps): Rea
       <EditMemberModal
         open={editingMember !== null}
         member={editingMember}
+        toneIdx={
+          editingMember
+            ? buildMemberColorIndexMap(snapshot.members).get(editingMember.handle.toLowerCase())
+            : undefined
+        }
         team={snapshot.team}
         roles={snapshot.roles}
         api={api}

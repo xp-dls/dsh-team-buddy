@@ -1303,6 +1303,13 @@ export function TeamBuddySidebar({
       <EditMemberModal
         open={editingMember !== null}
         member={editingMember?.member ?? null}
+        toneIdx={
+          editingMember
+            ? buildMemberColorIndexMap(data.snapshots[editingMember.teamId]?.members ?? []).get(
+                editingMember.member.handle.toLowerCase(),
+              )
+            : undefined
+        }
         team={
           editingMember
             ? data.teams.find(tm => tm.id === editingMember.teamId) ??

@@ -269,11 +269,6 @@ function TeamBuddyAppInner({
       <form onSubmit={handleCreateProject} className={styles.card} style={{ maxWidth: 540, margin: '24px auto' }}>
         <div className={styles.row} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
           <h3 style={{ margin: 0 }}>{canCancel ? t('newProjectModalTitle') : t('initTitle')}</h3>
-          {canCancel && (
-            <button type="button" className={styles.btn} onClick={() => localNav.setShowNewProjectModal(false)}>
-              {t('cancel')}
-            </button>
-          )}
         </div>
         <p className={styles.muted}>{t('initDescription')}</p>
 

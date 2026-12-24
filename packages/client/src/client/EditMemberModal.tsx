@@ -21,6 +21,7 @@ import styles from './styles.module.css'
 export interface EditMemberModalProps {
   readonly open: boolean
   readonly member: Member | null
+  readonly toneIdx?: number
   readonly team: Team | null
   readonly roles: readonly LoadedRolePack[]
   readonly api: TeamBuddyClientApi
@@ -31,6 +32,7 @@ export interface EditMemberModalProps {
 export function EditMemberModal({
   open,
   member,
+  toneIdx,
   team,
   roles,
   api,
@@ -42,7 +44,7 @@ export function EditMemberModal({
   const [runtime, setRuntime] = useState<RuntimeKind>(member?.runtime ?? 'dsh')
   const [displayName, setDisplayName] = useState(member?.displayName ?? '')
   const [avatar, setAvatar] = useState<MemberAvatarId>(
-    member ? resolveMemberAvatarId(member.avatar, member.handle) : 'cyber-cat',
+    member ? resolveMemberAvatarId(member, toneIdx) : 'cyber-cat',
   )
   const [modelOverride, setModelOverride] = useState(member?.modelOverride ?? '')
   const [reasoningEffort, setReasoningEffort] = useState(member?.reasoningEffort ?? '')
@@ -54,12 +56,12 @@ export function EditMemberModal({
     if (!open || !member) return
     setRuntime(member.runtime)
     setDisplayName(member.displayName ?? '')
-    setAvatar(resolveMemberAvatarId(member.avatar, member.handle))
+    setAvatar(resolveMemberAvatarId(member, toneIdx))
     setModelOverride(member.modelOverride ?? '')
     setReasoningEffort(member.reasoningEffort ?? '')
     setSelectedModelInfo(undefined)
     setError(null)
-  }, [open, member])
+  }, [open, member, toneIdx])
 
   useEffect(() => {
     if (!open) return

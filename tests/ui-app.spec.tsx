@@ -746,8 +746,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.change(templateSelect, { target: { value: 'custom' } })
     expect(playbookTextarea.value).toBe('')
 
-    fireEvent.change(templateSelect, { target: { value: 'software-delivery' } })
-    expect(playbookTextarea.value).toContain('Software Delivery Collaboration Playbook')
+    fireEvent.change(templateSelect, { target: { value: 'triad-contract' } })
+    expect(playbookTextarea.value).toContain('Triad Contract Collaboration Playbook')
 
     fireEvent.change(humanGateSelect, { target: { value: 'custom' } })
     fireEvent.change(screen.getByLabelText('Natural-Language Human Confirmation Rules (optional in any mode)'), {
@@ -758,7 +758,7 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
       expect(updateSettings).toHaveBeenCalledWith(
         'team-1',
         expect.objectContaining({
-          workflowTemplate: 'software-delivery',
+          workflowTemplate: 'triad-contract',
           humanGateMode: 'custom',
           humanGateDescription: 'Confirm DB migrations and release merges with @human',
         }),
@@ -835,6 +835,12 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     rerender(React.createElement(TeamBuddyApp, { api, initialTeamId: 'team-1', locale: 'ja' }))
     expect(screen.getByRole('button', { name: 'Roles & Members' })).toBeTruthy()
     expect(screen.getByText('Runtime Health')).toBeTruthy()
+
+    // New Project modal shows only one bottom Cancel button (no duplicate top-right Cancel)
+    fireEvent.click(screen.getByRole('button', { name: 'New Project' }))
+    await waitFor(() => expect(screen.getByText('New Project (Working Directory)')).toBeTruthy())
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   })
 
   it('hides archived member DM sub-conversations from the left sidebar', async () => {
@@ -1344,17 +1350,17 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(templateSelect.value).toBe('freeform')
     expect(templateSelect.disabled).toBe(true)
 
-    // Enter edit mode and switch template to software-delivery (unsaved)
+    // Enter edit mode and switch template to triad-contract (unsaved)
     fireEvent.click(screen.getByRole('button', { name: '编辑' }))
     expect(templateSelect.disabled).toBe(false)
-    fireEvent.change(templateSelect, { target: { value: 'software-delivery' } })
-    expect(templateSelect.value).toBe('software-delivery')
+    fireEvent.change(templateSelect, { target: { value: 'triad-contract' } })
+    expect(templateSelect.value).toBe('triad-contract')
 
     // Trigger a background dataStore.refreshAll() returning a brand-new snapshot & settings object reference
     await dataStore.refreshAll()
 
     // Unsaved template selection must NOT snap back to freeform
-    expect((screen.getByLabelText('协作规范模板') as HTMLSelectElement).value).toBe('software-delivery')
+    expect((screen.getByLabelText('协作规范模板') as HTMLSelectElement).value).toBe('triad-contract')
 
     // Clicking Cancel reverts unsaved changes and locks the form back to read-only
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
@@ -1752,13 +1758,11 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect(workModeSelect.compareDocumentPosition(wfSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(workModeSelect.value).toBe('code')
 
-    // Code mode options: freeform, software-delivery, triad-contract + custom global (NO parallel-research)
+    // Code mode options: freeform, triad-contract + custom global (NO hidden software-delivery / parallel-research)
     const codeOptionValues = Array.from(wfSelect.options).map(o => o.value)
-    expect(codeOptionValues).toEqual(['freeform', 'software-delivery', 'triad-contract', 'tpl-global-custom'])
+    expect(codeOptionValues).toEqual(['freeform', 'triad-contract', 'tpl-global-custom'])
 
-    // Pick software-delivery, then switch to Office mode -> incompatible template resets to freeform
-    fireEvent.change(wfSelect, { target: { value: 'software-delivery' } })
-    expect(wfSelect.value).toBe('software-delivery')
+    // Switch to Office mode -> keeps compatible options (NO hidden software-delivery / parallel-research)
     fireEvent.change(workModeSelect, { target: { value: 'office' } })
     expect(workModeSelect.value).toBe('office')
     expect(wfSelect.value).toBe('freeform')
@@ -2701,6 +2705,9 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     fireEvent.change(displayInput, { target: { value: '代码评审专家' } })
 
     const avatarGroup = within(editDialog).getByRole('radiogroup', { name: '成员头像' })
+    // Must pre-select reviewer's existing avatar (`fox` = 元气橘狐), NOT default to the first avatar (`cyber-cat`)
+    expect(within(avatarGroup).getByRole('radio', { name: '元气橘狐' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(avatarGroup).getByRole('radio', { name: '蓝调机甲猫' }).getAttribute('aria-checked')).toBe('false')
     fireEvent.click(within(avatarGroup).getByRole('radio', { name: '眼镜羊驼' }))
 
     const effortSelect = within(editDialog).getByLabelText('推理强度（可选）') as HTMLSelectElement
@@ -2735,5 +2742,8 @@ describe('TeamBuddyApp Multi-Project Sidebar & Pages Web UI', () => {
     expect((within(pageEditDialog).getByLabelText('成员代号（不可重复，同时作为对话名称）') as HTMLInputElement).value).toBe('reviewer')
     expect((within(pageEditDialog).getByLabelText('Harness / 运行时') as HTMLSelectElement).value).toBe('claude')
     expect((within(pageEditDialog).getByLabelText('显示名称（可选）') as HTMLInputElement).value).toBe('代码评审专家')
+    // Must reflect the newly saved avatar (`alpaca` = 眼镜羊驼)
+    const pageAvatarGroup = within(pageEditDialog).getByRole('radiogroup', { name: '成员头像' })
+    expect(within(pageAvatarGroup).getByRole('radio', { name: '眼镜羊驼' }).getAttribute('aria-checked')).toBe('true')
   })
 })
