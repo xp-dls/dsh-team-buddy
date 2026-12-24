@@ -1,0 +1,129 @@
+# optimization_manifest.yaml
+# lawyer_ai_search_content 优化清单
+
+skill_name: lawyer_ai_search_content
+optimizer_version: 4.0.0-core
+optimized_at: 2026-03-16
+current_version: v1.0
+
+# 四维分诊结果
+intent: clear
+legal_risk: medium
+dependency: standalone
+script_signals: none
+
+# 执行的分析器
+analyzers_run:
+  - IntentAnalyzer
+  - UXAnalyzer
+  - ImplAnalyzer
+  - LegalAnalyzer
+
+# 补读文件（无）
+supplementary_reads: []
+
+# 诊断发现
+findings:
+  - id: INT-01
+    category: intent
+    severity: info
+    confidence: 0.95
+    title: 核心目标清晰
+    evidence: 技能明确界定为"AI搜索全网留痕内容生成"，适用场景和限制清晰
+    recommendation: 无需修改
+
+  - id: UX-01
+    category: ux
+    severity: high
+    confidence: 0.90
+    title: 缺少输入规范章节
+    evidence: 技能描述了输入项但无结构化的输入规范章节
+    recommendation: 新增输入规范章节，区分必需/可选输入
+
+  - id: UX-02
+    category: ux
+    severity: high
+    confidence: 0.88
+    title: 缺少输出格式规范
+    evidence: 有输出示例但无明确的输出格式要求和质量标准
+    recommendation: 新增输出要求章节，明确格式和质量标准
+
+  - id: UX-03
+    category: ux
+    severity: medium
+    confidence: 0.85
+    title: 缺少工作流程章节
+    evidence: 技能描述了内容生成方法但无标准化流程
+    recommendation: 新增核心工作流程章节
+
+  - id: UX-04
+    category: ux
+    severity: medium
+    confidence: 0.82
+    title: 缺少何时使用/不使用章节
+    evidence: 有简单描述但无明确的适用边界
+    recommendation: 新增何时使用/何时不要使用章节
+
+  - id: LEG-01
+    category: legal
+    severity: medium
+    confidence: 0.88
+    title: 缺少管辖范围声明
+    evidence: 法律内容涉及地域适用性但未声明管辖范围
+    recommendation: 新增管辖范围声明章节
+
+  - id: LEG-02
+    category: legal
+    severity: medium
+    confidence: 0.85
+    title: 缺少局限性说明
+    evidence: 法律内容生成技能未明确能力局限
+    recommendation: 新增局限性说明章节
+
+  - id: LEG-03
+    category: legal
+    severity: high
+    confidence: 0.92
+    title: 缺少免责声明
+    evidence: 生成法律内容但无免责声明
+    recommendation: 新增免责声明章节
+
+# 脚本化候选（无）
+script_candidates: []
+
+# 实质性法律变更标记
+substantive_legal_change: false
+
+# 是否需要人工复核
+requires_human_review: true
+
+# 输出文件列表
+output_files:
+  - skill.md
+  - CHANGELOG.md
+  - optimization_manifest.yaml
+
+# 优化摘要
+optimization_summary:
+  structure_changes:
+    - 新增使命章节
+    - 新增何时使用/何时不要使用章节
+    - 新增输入规范章节（必需/可选输入、验证、降级策略）
+    - 新增输出要求章节（格式、质量标准）
+    - 新增核心工作流程章节（6步流程）
+    - 新增管辖范围声明
+    - 新增法律依据章节
+    - 新增局限性说明章节
+    - 新增需律师复核的情形清单
+    - 新增免责声明
+  legal_updates:
+    - 添加管辖范围声明（中国大陆，不含港澳台）
+    - 添加法规时效提示
+    - 添加律师执业行为规范引用
+  risk_enhancements:
+    - 为问题标题生成添加[中风险]标记
+    - 为专业解答撰写添加[中风险]标记
+  notes:
+    - 本技能为内容生成工具，不涉及计算逻辑
+    - 生成内容需经律师人工审核后发布
+    - 需遵守《律师执业行为规范》和平台规则

@@ -1,0 +1,136 @@
+{
+  "$schema": "report-template-schema-v1",
+  "version": "1.0.0",
+
+  "template": {
+    "template_id": "renewal-focused",
+    "template_name": "续约专版",
+    "template_name_en": "Renewal Focused Report",
+    "description": "侧重服务价值量化与续约建议，完整复用年度模板的战略路线图和续签升级章节，强化'成本中心→战略赋能伙伴'叙事",
+    "applicable_periods": ["annual"],
+    "default_period": "annual",
+    "output_styles": {
+      "cover_page": true,
+      "toc_page": true,
+      "signature_page": true,
+      "three_line_tables": true,
+      "header_footer": true
+    }
+  },
+
+  "cover": {
+    "fields": [
+      {"key": "client_logo", "label": "客户公司Logo", "type": "image", "required": false},
+      {"key": "law_firm_team", "label": "律所名称 法律顾问团队", "type": "text", "required": true},
+      {"key": "report_title", "label": "报告标题", "type": "text", "required": true,
+       "default": "年度法律顾问服务报告 —— 护航战略 · 管控风险 · 创造可衡量的法律价值"},
+      {"key": "report_period", "label": "报告期间", "type": "date_range", "required": true},
+      {"key": "report_to", "label": "呈报对象", "type": "text", "required": true, "default": "{company_name} 董事会 / CEO办公室"},
+      {"key": "report_date", "label": "呈报日期", "type": "date", "required": true},
+      {"key": "lead_partner", "label": "主办合伙人", "type": "text", "required": true},
+      {"key": "project_team", "label": "项目团队", "type": "text", "required": false},
+      {"key": "contact_info", "label": "联系方式", "type": "text", "required": false},
+      {"key": "positioning_note", "label": "定位说明", "type": "text", "required": true,
+       "default": "本报告是对全年法律顾问服务的系统性价值审计，并基于下年度战略方向，提出精准、可执行的法律赋能建议。"}
+    ]
+  },
+
+  "sections": [
+    {
+      "section_id": 1,
+      "title": "执行摘要",
+      "content_spec": {
+        "format": "1页浓缩版，✅/🔜标记的关键指标清单",
+        "required_metrics": [
+          {"icon": "✅", "label": "全年规避潜在损失", "type": "currency"},
+          {"icon": "✅", "label": "支持重大战略项目", "type": "count"},
+          {"icon": "✅", "label": "风险治理能力提升", "type": "kpi_list"},
+          {"icon": "✅", "label": "监管处罚", "type": "count_or_zero"},
+          {"icon": "🔜", "label": "下年度聚焦方向", "type": "direction_list"}
+        ],
+        "core_conclusion": "一句话总结（如'法律团队已从成本中心转型为战略赋能伙伴'）"
+      },
+      "required_inputs": ["service_list", "achievements", "risk_matters", "annual_strategy_directions"]
+    },
+    {
+      "section_id": 2,
+      "title": "全年服务全景",
+      "content_spec": {
+        "table_columns": ["指标", "数量", "同比变化", "说明"],
+        "metrics_rows": [
+          {"metric": "合同审查", "type": "count"},
+          {"metric": "法律咨询", "type": "count"},
+          {"metric": "争议处理", "type": "count"},
+          {"metric": "合规输出", "type": "count"},
+          {"metric": "律师投入", "type": "hours"},
+          {"metric": "市场价值估算", "type": "currency"}
+        ],
+        "distribution_note": "建议插入服务分布热力图或说明高峰分布"
+      },
+      "required_inputs": ["service_list", "lawyer_hours", "market_value_estimate"]
+    },
+    {
+      "section_id": 3,
+      "title": "重大事项价值复盘",
+      "content_spec": {
+        "table_columns": ["项目", "法律介入点", "关键动作", "量化商业价值"],
+        "value_format": "具体金额 + 战略影响描述"
+      },
+      "required_inputs": ["achievements", "dispute_cases"]
+    },
+    {
+      "section_id": 4,
+      "title": "风险治理成熟度进化",
+      "content_spec": {
+        "table_columns": ["维度", "年初状态", "年末状态", "提升效果"],
+        "dimensions": ["合同管理", "合规响应", "争议预防", "制度体系"]
+      },
+      "required_inputs": ["risk_matters", "achievements"]
+    },
+    {
+      "section_id": 5,
+      "title": "ROI与价值总结",
+      "content_spec": {
+        "roi_calculation": {
+          "formula": "规避损失总金额 / 年度费用",
+          "label": "投入1元，规避风险价值约{roi}元"
+        },
+        "value_dimensions": ["风险规避", "效率提升", "合规保障", "战略支持"]
+      },
+      "required_inputs": ["current_service_package", "achievements", "risk_matters"]
+    },
+    {
+      "section_id": 6,
+      "title": "续签方案与升级建议",
+      "content_spec": {
+        "subsections": [
+          {"id": "6.1", "title": "当前服务回顾",
+           "fields": ["套餐类型", "覆盖范围", "年度费用", "性价比（ROI）"]},
+          {"id": "6.2", "title": "推荐升级选项",
+           "table_columns": ["升级包", "内容", "年费", "核心价值"]},
+          {"id": "6.3", "title": "续签优惠",
+           "items": ["早鸟签约折扣", "多年打包折扣"]}
+        ]
+      },
+      "required_inputs": ["current_service_package", "upgrade_options"]
+    }
+  ],
+
+  "appendix": {
+    "title": "附件索引",
+    "standard_items": [
+      {"id": "A", "title": "全年服务明细总表"},
+      {"id": "B", "title": "重大案件结案报告（脱敏版）"},
+      {"id": "C", "title": "合规制度与培训材料汇编"},
+      {"id": "D", "title": "下年度服务报价单与升级包说明"}
+    ]
+  },
+
+  "signature_page": {
+    "fields": [
+      {"key": "lead_partner", "label": "主办合伙人", "type": "signature_line", "required": true},
+      {"key": "law_firm_name", "label": "律所名称（盖章）", "type": "text", "required": true},
+      {"key": "date", "label": "日期", "type": "date", "required": true}
+    ]
+  }
+}

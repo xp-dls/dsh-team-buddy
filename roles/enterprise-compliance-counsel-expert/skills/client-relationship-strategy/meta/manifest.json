@@ -1,0 +1,14 @@
+{
+  "name": "律师客户关系经营策略助手",
+  "name_en": "client-relationship-strategy",
+  "description": "为律师生成客户关系经营策略方案（诊断关系温度、推荐适配的互动方式、编排30天行动清单）。触发：律师需要经营客户关系、检查客户关系健康度、获得互动建议时。不触发：具体案件分析、法律研究、合同审查。",
+  "version": "1.3.1",
+  "blueprint": "bp-research-organization-v1",
+  "blueprint_note": "本技能不完全属于法律研究，现有8蓝图中无完全匹配者。bp-research-organization-v1最接近（分析+策略建议型产出），建议v2.0提议新蓝图bp-client-relationship-management-v1。",
+  "risk_level": "L2",
+  "release_level": "LIMITED",
+  "script_necessity": "none",
+  "knowledge_cutoff": "2026-05-27",
+  "created": "2026-05-27",
+  "updated": "2026-05-27"
+}

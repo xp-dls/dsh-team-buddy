@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>客户关系快速扫描 — {{DATE}}</title>
+  <style>
+    body { counter-reset: page-counter; }
+    .page-number::after { content: counter(page-counter); counter-increment: page-counter; }
+    @page { size: A4 portrait; margin: 25mm 20mm 25mm 20mm; }
+    @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
+      .screen-only { display: none !important; }
+      body { margin: 0; padding: 0; background: #fff !important; }
+      tr { page-break-inside: avoid; }
+      h2 { page-break-after: avoid; }
+    }
+    @media screen {
+      body { background: #F7F7F7; padding: 1em; }
+      .report-wrapper { max-width: 210mm; margin: 1em auto; box-shadow: 0 2px 20px rgba(10,22,40,0.12); background: #fff; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;font-family:'PingFang SC','Microsoft YaHei','SimSun',serif;font-size:11pt;line-height:1.7;color:#3A3A3A;background:#fff;">
+
+<div class="report-wrapper" style="padding:25mm 20mm;">
+
+<!-- ============================================================ -->
+<!-- 顶部 Header Bar                                                 -->
+<!-- ============================================================ -->
+<div style="background:#1A1A1A;margin:-25mm -20mm 1.5em -20mm;padding:20px 20mm;">
+  <div style="display:flex;align-items:center;justify-content:space-between;">
+    <div>
+      <p style="font-size:8.5pt;color:rgba(255,255,255,0.5);margin:0;letter-spacing:1px;">MODE 0 · 快速扫描</p>
+      <h1 style="font-size:18pt;font-weight:500;color:#fff;margin:4px 0 0 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">客户关系温度矩阵</h1>
+    </div>
+    <div style="text-align:right;">
+      <p style="font-size:9pt;color:rgba(255,255,255,0.7);margin:0;">{{DATE}}</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 温度矩阵表格                                                     -->
+<!-- ============================================================ -->
+<table style="border-collapse:collapse;width:100%;font-size:10pt;margin-bottom:1.5em;">
+  <tr style="background:#1A1A1A;color:#fff;">
+    <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">#</th>
+    <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">客户</th>
+    <th style="padding:8px 12px;text-align:center;font-weight:500;font-size:9pt;">关系温度</th>
+    <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">风险信号</th>
+    <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">上次互动</th>
+    <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">建议</th>
+  </tr>
+  {{TEMP_MATRIX_ROWS}}
+</table>
+
+<!-- ============================================================ -->
+<!-- 温度图例                                                        -->
+<!-- ============================================================ -->
+<div style="display:flex;gap:16px;margin-bottom:1.5em;font-size:9pt;color:#6B6B6B;">
+  <div style="display:flex;align-items:center;gap:6px;">
+    <span style="display:inline-block;width:16px;height:16px;background:#D54941;border-radius:3px;"></span> 低温（0-4） · 紧急关注
+  </div>
+  <div style="display:flex;align-items:center;gap:6px;">
+    <span style="display:inline-block;width:16px;height:16px;background:#E37318;border-radius:3px;"></span> 中温（5-6） · 中度关注
+  </div>
+  <div style="display:flex;align-items:center;gap:6px;">
+    <span style="display:inline-block;width:16px;height:16px;background:#2BA471;border-radius:3px;"></span> 高温（7-10） · 维持即可
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 觉醒引导                                                        -->
+<!-- ============================================================ -->
+<!-- IF: HAS_LOW_TEMP_CLIENTS -->
+<div style="background:#FAFAFA;border-left:4px solid #029856;padding:16px 20px;border-radius:0 6px 6px 0;margin-bottom:1.5em;">
+  <p style="font-size:11pt;font-weight:500;color:#029856;margin:0 0 8px 0;">💡 关注建议</p>
+  {{LOW_TEMP_GUIDANCE}}
+</div>
+<!-- ENDIF: HAS_LOW_TEMP_CLIENTS -->
+
+<!-- IF: ALL_HEALTHY -->
+<div style="background:#EAF3DE;border-left:4px solid #2BA471;padding:16px 20px;border-radius:0 6px 6px 0;margin-bottom:1.5em;">
+  <p style="font-size:11pt;font-weight:500;color:#2BA471;margin:0;">✅ 所有客户关系温度健康（≥7/10），建议30天后复查。</p>
+</div>
+<!-- ENDIF: ALL_HEALTHY -->
+
+<!-- ============================================================ -->
+<!-- 下次运行指引                                                    -->
+<!-- ============================================================ -->
+<div style="background:#F7F7F7;border-radius:6px;padding:14px 18px;font-size:10pt;color:#6B6B6B;">
+  <p style="margin:0 0 4px 0;"><strong>下次运行：</strong>{{NEXT_RUN_DATE}} — 粘贴更新后的客户名称列表即可快速扫描。</p>
+  <p style="margin:0;"><strong>深度诊断：</strong>对任一客户运行 "诊断 [客户名]" 获取完整30天方案。</p>
+</div>
+
+<!-- ============================================================ -->
+<!-- 页脚                                                           -->
+<!-- ============================================================ -->
+<div style="text-align:center;font-size:8.5pt;color:#6B6B6B;margin-top:2em;padding-top:0.8em;border-top:1px solid rgba(0,0,0,0.12);">
+  律师-客户关系经营策略助手 v1.3.1 | 快速扫描 | — 第 <span class="page-number"></span> 页 —
+</div>
+
+</div><!-- end report-wrapper -->
+</body>
+</html>

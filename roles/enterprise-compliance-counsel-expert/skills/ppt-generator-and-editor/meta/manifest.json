@@ -1,0 +1,11 @@
+{
+  "license": "MIT",
+  "metadata": {
+    "version": "1.0",
+    "category": "productivity",
+    "sources": [
+      "https://gitbrent.github.io/PptxGenJS/",
+      "https://github.com/microsoft/markitdown"
+    ]
+  }
+}

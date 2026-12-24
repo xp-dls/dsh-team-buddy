@@ -1,0 +1,116 @@
+{
+  "$schema": "report-template-schema-v1",
+  "version": "1.0.0",
+
+  "template": {
+    "template_id": "concise-briefing",
+    "template_name": "精简汇报版",
+    "template_name_en": "Concise Briefing Report",
+    "description": "适用于月度/季度的管理层快速汇报，5章节精简结构，省略争议案件详细表格和监管洞察",
+    "applicable_periods": ["monthly", "quarterly"],
+    "default_period": "monthly",
+    "output_styles": {
+      "cover_page": false,
+      "toc_page": false,
+      "signature_page": false,
+      "three_line_tables": true,
+      "header_footer": true
+    }
+  },
+
+  "cover": {
+    "fields": [
+      {"key": "law_firm_team", "label": "律所名称 法律顾问团队", "type": "text", "required": true},
+      {"key": "report_title", "label": "报告标题", "type": "text", "required": true,
+       "pattern": "法律顾问{period_label}服务简报"},
+      {"key": "report_period", "label": "报告期间", "type": "date_range", "required": true},
+      {"key": "report_to", "label": "呈报对象", "type": "text", "required": true},
+      {"key": "report_date", "label": "呈报日期", "type": "date", "required": true}
+    ]
+  },
+
+  "sections": [
+    {
+      "section_id": 1,
+      "title_pattern": "{period_prefix}服务总览",
+      "period_titles": {"monthly": "本月服务总览", "quarterly": "本季度服务总览"},
+      "content_spec": {
+        "overview_paragraph": "服务事项总数、关键业务环节风险总体评价",
+        "risk_summary": {
+          "red": {"label": "重大风险（红）", "fields": ["total", "closed"]},
+          "yellow": {"label": "一般风险（黄）", "fields": ["total", "in_progress"]},
+          "green": {"label": "提示风险（绿）", "fields": ["total"]}
+        },
+        "loss_avoidance": {"label": "规避潜在损失估算", "type": "currency", "periods": ["quarterly"]}
+      },
+      "required_inputs": ["risk_matters", "service_list"]
+    },
+    {
+      "section_id": 2,
+      "title_pattern": "{period_prefix}量化服务数据",
+      "period_titles": {"monthly": "本月量化服务数据", "quarterly": "本季度服务数据"},
+      "content_spec": {
+        "table_columns": ["服务模块", "完成量", {"key": "comparison", "label": "环比上期", "periods": ["quarterly"]}, "主要场景"],
+        "service_modules": [
+          {"module": "日常法律咨询", "scenarios": "用工 / 合同 / 合规"},
+          {"module": "合同审查与修订", "scenarios": "采购 / 销售 / 合作"},
+          {"module": "法律文书支持", "scenarios": "催收 / 争议预防"},
+          {"module": "争议/风险处理", "scenarios": "红 / 黄 / 绿三级"},
+          {"module": "合规与培训", "scenarios": "制度 / 培训 / 审批"}
+        ]
+      },
+      "required_inputs": ["service_list"]
+    },
+    {
+      "section_id": 3,
+      "title_pattern": "重点成果与商业价值",
+      "content_spec": {
+        "subsections": [
+          {"id": "3.1", "title": "合同治理与关键条款管理", "max_items": 3},
+          {"id": "3.2", "title": "合规前置与制度建设", "max_items": 2},
+          {"id": "3.3", "title": "争议预防与策略部署", "max_items": 2}
+        ],
+        "value_format": "一句话概括 + 量化影响"
+      },
+      "required_inputs": ["achievements", "risk_matters"]
+    },
+    {
+      "section_id": 4,
+      "title_pattern": "风险与合规提示",
+      "content_spec": {
+        "subsections": [
+          {"id": "4.1", "title": "重大风险（红）",
+           "table_columns": ["编号", "风险类型", "当前进展", "建议动作"]},
+          {"id": "4.2", "title": "一般风险（黄）",
+           "table_columns": ["编号", "风险类型", "当前进展", "建议与里程碑"]},
+          {"id": "4.3", "title": "提示风险（绿）",
+           "table_columns": ["编号", "风险类型", "建议动作"]}
+        ]
+      },
+      "required_inputs": ["risk_matters"]
+    },
+    {
+      "section_id": 5,
+      "title_pattern": "下{period_next_label}服务计划",
+      "period_titles": {"monthly": "下月服务计划", "quarterly": "下季度工作路线图"},
+      "content_spec": {
+        "plan_format": {
+          "monthly": {"type": "bullet_list", "categories": ["专项支持", "常规支持", "争议管理"]},
+          "quarterly": {"type": "priority_table", "priorities": ["P0", "P1", "P2"],
+           "columns": ["优先级", "工作主题", "目标", "关键里程碑", "所需客户配合"]}
+        },
+        "cooperation_table": {
+          "columns": ["事项编号", "需客户提供/决策内容", "责任部门", "截止日期", "未完成影响"]
+        }
+      },
+      "required_inputs": ["next_period_plan"]
+    }
+  ],
+
+  "appendix": {
+    "title": null,
+    "standard_items": []
+  },
+
+  "signature_page": null
+}

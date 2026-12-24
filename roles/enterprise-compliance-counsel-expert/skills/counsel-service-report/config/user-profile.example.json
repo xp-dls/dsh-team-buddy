@@ -1,0 +1,24 @@
+{
+  "law_firm_name": "XX律师事务所",
+  "law_firm_short_name": "XX所",
+  "license_number": "31110000E00000000",
+  "address": "",
+  "lawyers": [
+    {
+      "name": "张律师",
+      "role": "主办律师",
+      "license_number": "11101202010123456",
+      "phone": "",
+      "email": ""
+    },
+    {
+      "name": "李律师",
+      "role": "团队负责人",
+      "license_number": "11101201910123457",
+      "phone": "",
+      "email": ""
+    }
+  ],
+  "document_number_prefix": "XX所",
+  "_note": "本文件为示例配置。首次使用时，技能将通过互动方式引导您填写真实信息，并保存至 config/user-profile.json。"
+}

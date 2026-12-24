@@ -1,0 +1,209 @@
+# 法律顾问续约沟通要点生成 - 优化清单
+
+## 技能信息
+
+skill_name: 法律顾问续约沟通要点生成
+skill_name_en: renewal_talk_points
+source_path: finaskills/renewal-talk-points
+output_path: legal-skill-optimizer4.0/outputs/renewal-talk-points
+
+---
+
+## 四维分诊
+
+diagnosis:
+  intent: clear               # 意图清晰
+  legal_risk: medium          # 涉及商务谈判支持，中等风险
+  dependency: standalone      # 可选依赖上游技能
+  script_signal: weak         # D3 规则判断（异议预判、价值评估）
+
+---
+
+## 执行的分析器
+
+analyzers_executed:
+  - IntentAnalyzer
+  - RiskAnalyzer
+  - UXAnalyzer
+  - ImplAnalyzer
+
+---
+
+## 风险评估
+
+risk_assessment:
+  level: medium
+  primary_risks:
+    - risk: 价值展示的真实性
+      level: medium
+      description: 服务成果展示可能涉及夸大或选择性呈现，客户可能对数据真实性产生质疑
+    - risk: 价格谈判的尺度把握
+      level: medium
+      description: 价格调整需要合理的价值支撑，过度让步或坚持价格都可能导致不利结果
+    - risk: 客户关系的平衡
+      level: low
+      description: 续约沟通可能影响现有客户关系，过于商业化或过于保守都可能产生负面影响
+
+  mitigations:
+    - 确保数据真实：所有数据必须真实可查，不得虚构
+    - 客观全面：既展示成果，也不回避不足
+    - 价值先行：先充分展示价值，再谈价格
+    - 真诚为先：真诚感谢客户信任，展示服务价值
+    - 长期视角：着眼长期合作，而非单次续约
+    - 不保证结果：明确本技能不保证续约成功
+
+---
+
+## 优化内容摘要
+
+optimizations:
+  new_sections:
+    - 何时使用/何时不要使用（表格化+触发信号）
+    - 用户交互格式（信息收集清单+续约场景确认提示）
+    - 关键争议点（价值真实性、价格谈判、客户关系）
+    - 拒绝条件
+    - 升级条件
+    - 行为约束
+    - 与其他技能协作（上下游+相似技能区分）
+
+  enhanced_sections:
+    - 输入规范：字段类型、约束、验证、降级策略
+    - 核心工作流程：7步流程+数据充足度评估
+    - 输出示例：常规续约和涨价续约两个完整示例
+
+  preserved_content:
+    - 核心价值和使用场景说明
+    - 7步工作流程
+    - 价值亮点提炼原则
+    - 异议类型和应对策略
+    - 沟通结构建议
+    - 风险控制要求
+    - 输出前自检清单
+
+---
+
+## 技能依赖关系
+
+dependencies:
+  upstream:
+    - skill: client-service-track
+      type: recommended
+      data_flow: 服务记录 → 本技能.履约记录
+    - skill: client-satisfaction-survey
+      type: recommended
+      data_flow: 满意度数据 → 本技能.客户反馈
+
+  downstream:
+    - skill: contract-renewal-draft
+      type: subsequent
+      data_flow: 本技能.续约条款建议 → 合同起草
+    - skill: renewal-negotiation-prep
+      type: subsequent
+      data_flow: 本技能.沟通要点 → 谈判准备
+
+---
+
+## 合规要求
+
+compliance_requirements:
+  - 确保数据真实可查，不得虚构
+  - 不保证续约成功
+  - 不替代律师或商务人员谈判
+  - 不决定续约价格或条款
+  - 不使用或泄露客户保密信息
+  - 避免使用绝对化表述
+
+---
+
+## 禁止行为
+
+prohibited_behaviors:
+  - 直接进行续约谈判
+  - 决定续约价格或条款
+  - 保证续约成功
+  - 虚构或夸大服务成果
+  - 泄露客户商业机密
+  - 使用绝对化承诺
+
+---
+
+## 输出文件
+
+output_files:
+  - skill.md
+  - CHANGELOG.md
+  - optimization_manifest.yaml
+
+---
+
+## 版本信息
+
+version: v2.0
+optimized_at: "2026-03-17"
+optimizer: legal_skill_optimizer_core v4.0.0-core
+needs_legal_review: false
+
+---
+
+## v2.0 优化摘要
+
+v20_optimizations:
+  structure_changes:
+    new_sections_count: 7
+    enhanced_sections_count: 3
+    total_sections: 14
+
+  input_spec_enhancement:
+    field_definitions: "字段、类型、约束、说明"
+    validation_rules: "履约记录、服务成果验证"
+    degradation_strategy: "6种缺失场景的处理方式"
+
+  workflow_enhancement:
+    steps: 7
+    clarity: "每步增加详细说明"
+    additions: "数据充足度评估、续约时机评估"
+
+  renewal_scenarios:
+    categories: 6类
+    scenarios:
+      - 常规续约（维持现状）
+      - 微幅调整（≤10%）
+      - 适度涨价（10%-30%）
+      - 大幅涨价（>30%，必须人工复核）
+      - 服务调整（增减服务）
+      - 挑战场景（流失风险）
+
+  value_highlight_types:
+    - 服务数量
+    - 服务质量
+    - 风险防控
+    - 增值服务
+    - 业务支持
+
+  objection_types:
+    - 费用异议
+    - 服务异议
+    - 预算异议
+    - 比价异议
+    - 需求异议
+    - 决策异议
+
+  communication_structure:
+    steps: 6步
+    modules:
+      - 开场回顾（10%）
+      - 价值展示（30%）
+      - 需求了解（15%）
+      - 方案介绍（20%）
+      - 异议处理（15%）
+      - 推进签约（10%）
+
+  key_controversies:
+    authenticity: "价值展示真实性（中风险）- 确保数据真实，不虚构"
+    pricing: "价格谈判尺度（中风险）- 价值先行，底线思维"
+    relationship: "客户关系平衡（低风险）- 真诚为先，长期视角"
+
+  collaboration:
+    upstream: "2个上游技能（均为推荐）"
+    downstream: "2个下游技能"
+    similar_skills: "与signing-objection、similar-case-brief的区分"

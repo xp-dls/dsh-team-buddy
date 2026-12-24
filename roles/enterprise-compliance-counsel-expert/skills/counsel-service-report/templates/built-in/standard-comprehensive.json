@@ -1,0 +1,188 @@
+{
+  "$schema": "report-template-schema-v1",
+  "description": "法律顾问服务报告模板 JSON Schema - 统一模板数据结构定义",
+  "version": "1.0.0",
+
+  "template": {
+    "template_id": "standard-comprehensive",
+    "template_name": "标准综合报告",
+    "template_name_en": "Standard Comprehensive Report",
+    "description": "适用于月度/季度/年度全周期，九章节+附件+签署页，参考金杜/方达顶级律所服务报告最佳实践",
+    "applicable_periods": ["monthly", "quarterly", "annual"],
+    "default_period": "annual",
+    "output_styles": {
+      "cover_page": true,
+      "toc_page": true,
+      "signature_page": true,
+      "three_line_tables": true,
+      "header_footer": true
+    }
+  },
+
+  "cover": {
+    "fields": [
+      {"key": "client_logo", "label": "客户公司Logo", "type": "image", "required": false},
+      {"key": "law_firm_team", "label": "律所名称 法律顾问团队", "type": "text", "required": true, "default": "{law_firm_name} 法律顾问团队"},
+      {"key": "report_title", "label": "报告标题", "type": "text", "required": true,
+       "pattern": "法律顾问{period_label}服务报告",
+       "period_labels": {"monthly": "月度", "quarterly": "季度", "annual": "年度"}},
+      {"key": "report_period", "label": "报告期间", "type": "date_range", "required": true},
+      {"key": "report_to", "label": "呈报对象", "type": "text", "required": true, "default": "{company_name} 管理层"},
+      {"key": "report_date", "label": "呈报日期", "type": "date", "required": true},
+      {"key": "lead_lawyer", "label": "主办律师", "type": "text", "required": true, "pattern": "{lawyer_name}｜{team_name}"},
+      {"key": "contact_info", "label": "联系方式", "type": "text", "required": false, "pattern": "{phone}｜{email}"},
+      {"key": "disclaimer", "label": "重要提示", "type": "text", "required": true,
+       "default": "本报告基于本{period_label}服务所掌握的事实与资料编制，不构成对未来事项的保证。如贵司经营事实或材料发生重大变化，请及时告知以便重新评估。"}
+    ]
+  },
+
+  "sections": [
+    {
+      "section_id": 1,
+      "title_pattern": "{period_prefix}服务总览",
+      "period_titles": {"monthly": "本月服务总览", "quarterly": "季度服务总览", "annual": "年度服务总览"},
+      "content_spec": {
+        "overview_paragraph": "服务事项总数、关键业务环节风险总体评价",
+        "risk_summary": {
+          "red": {"label": "重大风险（红）", "fields": ["total", "closed"]},
+          "yellow": {"label": "一般风险（黄）", "fields": ["total", "in_progress"]},
+          "green": {"label": "提示风险（绿）", "fields": ["total", "recommendation"]}
+        },
+        "value_summary": "关键目标达成情况",
+        "loss_avoidance": {"label": "规避潜在损失估算", "type": "currency", "periods": ["quarterly", "annual"]}
+      },
+      "required_inputs": ["risk_matters", "achievements", "service_list"]
+    },
+    {
+      "section_id": 2,
+      "title_pattern": "服务范围与工作机制",
+      "content_spec": {
+        "subsections": [
+          {"title": "基础法律顾问服务", "items": ["日常咨询", "合同审查与修订", "法律文书起草", "会议谈判支持", "风险识别与跟踪"]},
+          {"title": "专项支持", "items": ["数据合规", "广告营销", "供应链管理", "用工制度", "知识产权"]},
+          {"title": "工作留痕与质控", "description": "所有服务均通过工作台账、邮件、会议纪要或签批记录形成可核查证据链；重大事项实行\u201c主办律师负责 + 内部复核\u201d机制"}
+        ]
+      },
+      "periods": ["monthly", "annual"],
+      "required_inputs": ["service_list"]
+    },
+    {
+      "section_id": 3,
+      "title_pattern": "{period_prefix}量化服务数据",
+      "period_titles": {"monthly": "本月量化服务数据", "quarterly": "本季度服务数据与趋势分析", "annual": "年度量化服务数据"},
+      "content_spec": {
+        "table_columns": ["服务模块", "完成量", {"key": "comparison", "label": "环比上期", "periods": ["quarterly", "annual"]}, "主要交付物", "覆盖场景"],
+        "service_modules": [
+          {"module": "日常法律咨询", "deliverables": "咨询纪要 / 邮件回复", "scenarios": "用工 / 合同 / 合规 / 争议"},
+          {"module": "合同审查与修订", "deliverables": "审查意见 / 修订稿 / 条款对照表", "scenarios": "采购 / 销售 / 合作 / 渠道"},
+          {"module": "法律文书支持", "deliverables": "律师函 / 法律意见书 / 回复函", "scenarios": "催收 / 异议处理 / 争议预防"},
+          {"module": "会议与谈判支持", "deliverables": "会议纪要 / 谈判要点表", "scenarios": "供应商 / 客户 / 内部风控会"},
+          {"module": "风险识别与跟踪", "deliverables": "风险登记表 / 整改清单", "scenarios": "红 / 黄 / 绿三级风险"},
+          {"module": "合规制度输出", "deliverables": "合规清单 / 制度建议 / 培训材料", "scenarios": "流程固化 / 审批嵌入"}
+        ],
+        "trend_insight": {"label": "趋势洞察", "periods": ["quarterly", "annual"], "description": "分析数据变化与业务事件的因果关系"}
+      },
+      "required_inputs": ["service_list"]
+    },
+    {
+      "section_id": 4,
+      "title_pattern": "重点业务成果与商业价值",
+      "content_spec": {
+        "subsections": [
+          {"id": "4.1", "title": "合同治理与关键条款管理", "description": "聚焦责任边界、违约赔偿、争议解决、付款验收联动等核心条款"},
+          {"id": "4.2", "title": "合规前置与制度建设", "description": "围绕合规场景完成合规校验，输出制度与指引"},
+          {"id": "4.3", "title": "争议预防与策略部署", "description": "发出律师函、完成证据固定等预防措施"},
+          {"id": "4.4", "title": "战略项目支持", "periods": ["quarterly", "annual"], "description": "融资交割、新产品上市等战略项目法律支持"}
+        ]
+      },
+      "required_inputs": ["achievements", "risk_matters"]
+    },
+    {
+      "section_id": 5,
+      "title_pattern": "争议解决与案件进展",
+      "content_spec": {
+        "table_columns": ["案件编号", "案由/对方", "类型", "当前阶段", "本{period_short}进展", "下一节点", "策略选项与利弊", "预估成本区间", "风险评级", "需客户决策"],
+        "risk_rating_options": ["红", "黄", "绿"],
+        "case_types": ["诉讼", "仲裁", "诉前", "调解"],
+        "strategy_advice": {"label": "策略建议", "periods": ["quarterly", "annual"], "description": "针对各案件的综合策略建议"}
+      },
+      "required_inputs": ["dispute_cases"]
+    },
+    {
+      "section_id": 6,
+      "title_pattern": "行业与监管动态洞察",
+      "content_spec": {
+        "table_columns": ["动态类型", "内容摘要", "对我司影响", "行动建议"],
+        "insight_types": [
+          {"type": "新规施行", "icon": "法规"},
+          {"type": "典型判例", "icon": "案例"},
+          {"type": "监管处罚", "icon": "处罚"}
+        ]
+      },
+      "required_inputs": ["regulatory_insights"],
+      "optional": true
+    },
+    {
+      "section_id": 7,
+      "title_pattern": "风险与合规提示",
+      "content_spec": {
+        "subsections": [
+          {"id": "7.1", "title": "重大风险（红）",
+           "table_columns": ["编号", "风险类型", "敞口/影响", "触发条件", "处置进展", "建议动作", "证据留痕", "需客户决策"]},
+          {"id": "7.2", "title": "一般风险（黄）",
+           "table_columns": ["编号", "风险类型", "预计影响", "当前进展", "建议与里程碑", "需客户配合"]},
+          {"id": "7.3", "title": "提示风险（绿）",
+           "table_columns": ["编号", "风险类型", "风险点", "建议固化动作", "当前状态"]}
+        ]
+      },
+      "required_inputs": ["risk_matters"]
+    },
+    {
+      "section_id": 8,
+      "title_pattern": "风险治理成熟度评估",
+      "periods": ["quarterly", "annual"],
+      "content_spec": {
+        "table_columns": ["维度", "期初状态", "期末状态", "提升效果"],
+        "dimensions": ["合同管理", "合规响应", "争议预防", "知识产权保护", "用工风险管控"]
+      },
+      "required_inputs": ["risk_matters", "achievements"]
+    },
+    {
+      "section_id": 9,
+      "title_pattern": "下{period_next_label}服务计划与配合事项",
+      "period_titles": {"monthly": "下月服务计划与配合事项", "quarterly": "下季度工作路线图", "annual": "下一年度服务计划与配合事项"},
+      "content_spec": {
+        "plan_format": {
+          "monthly": {"type": "bullet_list", "categories": ["专项支持", "常规支持", "争议管理"]},
+          "quarterly": {"type": "priority_table", "priorities": ["P0（必须完成）", "P1（重要推进）", "P2（持续优化）"],
+           "columns": ["优先级", "工作主题", "目标", "关键里程碑", "所需客户配合"]},
+          "annual": {"type": "structured_list", "categories": ["年度规划", "专项支持", "常规支持", "争议管理"]}
+        },
+        "cooperation_table": {
+          "columns": ["事项编号", "需客户提供/决策内容", "责任部门", "截止日期", "未完成影响"]
+        }
+      },
+      "required_inputs": ["next_period_plan"]
+    }
+  ],
+
+  "appendix": {
+    "title": "附件索引",
+    "standard_items": [
+      {"id": "A", "title": "合同审查清单"},
+      {"id": "B", "title": "咨询与文书支持清单"},
+      {"id": "C", "title": "风险整改与留痕索引"},
+      {"id": "D", "title": "争议案件档案索引"},
+      {"id": "E", "title": "评估报告/自评清单（按需）"}
+    ]
+  },
+
+  "signature_page": {
+    "fields": [
+      {"key": "lead_lawyer", "label": "主办律师", "type": "signature_line", "required": true},
+      {"key": "team_leader", "label": "团队负责人", "type": "signature_line", "required": true},
+      {"key": "law_firm_name", "label": "律所名称（盖章）", "type": "text", "required": true},
+      {"key": "date", "label": "日期", "type": "date", "required": true}
+    ]
+  }
+}

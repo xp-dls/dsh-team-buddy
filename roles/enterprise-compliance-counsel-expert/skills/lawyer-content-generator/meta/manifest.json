@@ -1,0 +1,102 @@
+{
+  "name": "律师内容创作生成",
+  "name_en": "lawyer-content-generator",
+  "description": "面向中国执业律师的统一内容创作技能，支持热点解读、常青普法、新规解读、平台改写四大模式。",
+  "version": "5.0.0",
+  "blueprint": "content_generation_multi_mode",
+  "risk_level": "L2",
+  "release_level": "LIMITED",
+  "knowledge_cutoff": "2026-03-01",
+  "created": "2026-03-18",
+  "author": "深圳法大大网络科技有限公司",
+  "target_users": ["中国执业律师", "律师团队", "律所内容运营人员"],
+  "output_types": [
+    "朋友圈文案",
+    "短视频口播稿",
+    "公众号文章",
+    "小红书笔记",
+    "客户告知函"
+  ],
+  "legal_basis": [
+    "《中华人民共和国律师法》",
+    "《律师执业行为规范》",
+    "《中华人民共和国广告法》",
+    "《互联网信息服务管理办法》"
+  ],
+  "supported_modes": [
+    {
+      "id": "hotspot_interpretation",
+      "name": "热点法律解读",
+      "risk_floor": "L1",
+      "default_need_lawyer_review": false
+    },
+    {
+      "id": "evergreen_legal_education",
+      "name": "常青普法图文",
+      "risk_floor": "L1",
+      "default_need_lawyer_review": false
+    },
+    {
+      "id": "new_regulation_interpretation",
+      "name": "法律新规解读",
+      "risk_floor": "L2",
+      "default_need_lawyer_review": true
+    },
+    {
+      "id": "rewrite_distribution",
+      "name": "平台改写/二次分发",
+      "risk_floor": "L1",
+      "default_need_lawyer_review": false
+    }
+  ],
+  "supported_platforms": [
+    "朋友圈",
+    "短视频口播",
+    "公众号",
+    "小红书",
+    "客户告知函"
+  ],
+  "supported_styles": [
+    "专业克制型",
+    "通俗普法型",
+    "风险提醒型",
+    "观点鲜明但稳妥型"
+  ],
+  "governance": {
+    "risk_levels": {
+      "L1": "辅助参考（低风险）— 可直接生成，结尾保留边界提示",
+      "L2": "专业底稿（中风险）— 可输出，必须增加限定语，触发合规自检",
+      "L3": "高敏感（高风险）— 不输出目标内容，进入 SOFT_DEGRADED 降级"
+    },
+    "soft_degraded": {
+      "supported": true,
+      "min_skeleton": ["C", "D", "G"],
+      "optional_skeleton": ["A", "B", "E", "F"],
+      "degrade_strengths": ["S1", "S2", "S3"]
+    },
+    "max_interaction_questions": 3
+  },
+  "processors": [
+    {
+      "id": "risk_classifier",
+      "name": "风险分级处理器",
+      "path": "scripts/processors/risk_classifier.py",
+      "phase": 2,
+      "confidence": 0.75
+    }
+  ],
+  "parameters_count": 23,
+  "files": [
+    "SKILL.md",
+    "meta/manifest.json",
+    "meta/known-limitations.md",
+    "docs/input-spec.md",
+    "docs/output-spec.md",
+    "docs/workflow-detail.md",
+    "docs/legal-references.md",
+    "USAGE.md",
+    "scripts/processors/risk_classifier.py",
+    "guides/",
+    "examples/"
+  ]
+}

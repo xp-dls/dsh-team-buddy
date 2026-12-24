@@ -1,0 +1,81 @@
+{
+  "skill_name": "renewal-talk-points",
+  "version": "0.1",
+  "package_mode": "standard",
+  "status": "draft",
+  "legal_domain": "法律顾问服务管理",
+  "subdomain": "客户关系管理与续约",
+  "jurisdiction": "中国",
+  "language": "zh-CN",
+  "task_type": "communication_support",
+  "risk_level": "medium",
+  "target_user": "律师、商务人员、客户经理",
+  "one_sentence_purpose": "根据年度履约和成果数据生成结构化的续约沟通要点和话术建议，帮助律师或商务人员准备续约沟通",
+  "primary_inputs": [
+    "履约记录清单",
+    "服务成果清单"
+  ],
+  "primary_outputs": [
+    "续约时机建议",
+    "价值亮点提炼",
+    "沟通要点清单",
+    "异议预判和应对"
+  ],
+  "artifact_classes": {
+    "runtime": [
+      "SKILL.md"
+    ],
+    "meta": [
+      "meta/manifest.json",
+      "meta/output_contract.json",
+      "meta/risk_controls.json",
+      "meta/evaluation_hooks.json"
+    ],
+    "references": [
+      "references/talk-points-template.md",
+      "references/value-highlight-methods.md",
+      "references/objection-handling-guide.md"
+    ],
+    "examples": [
+      "examples/normal-renewal.md",
+      "examples/price-adjustment.md",
+      "examples/objection-handling.md"
+    ],
+    "workspace": [
+      "workspace/creation_plan.json",
+      "workspace/creation_result.json"
+    ]
+  },
+  "selected_patterns": [
+    "value_driven_communication",
+    "objection_handling",
+    "structured_talking_points"
+  ],
+  "supports_references": true,
+  "requires_human_escalation": true,
+  "release_readiness": {
+    "spec_gate_required": true,
+    "package_design_gate_required": true,
+    "risk_gate_required": true,
+    "testability_gate_required": true,
+    "publishability_gate_required": true
+  },
+  "dependencies": {
+    "supporting_files": [
+      "references/talk-points-template.md",
+      "references/value-highlight-methods.md",
+      "references/objection-handling-guide.md"
+    ],
+    "required_agents": [
+      "spec-critic",
+      "risk-reviewer",
+      "testability-checker"
+    ]
+  },
+  "notes": [
+    "本技能为中等风险商务沟通支持任务",
+    "需要确保价值展示基于真实数据",
+    "避免过度承诺或激进表述",
+    "明确免责：不保证续约成功"
+  ]
+}

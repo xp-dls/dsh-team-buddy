@@ -1,0 +1,41 @@
+{
+  "name": "法律顾问服务报告",
+  "name_en": "counsel-service-report",
+  "description": "面向常年法律顾问场景，根据企业法律服务记录自动生成符合顶级律所标准的月度/季度/年度结构化服务报告草稿。覆盖合同治理、合规管理、争议解决、监管洞察、风险分级、商业价值六大维度，内置三套模板（标准综合/精简汇报/续约专版），支持用户DOCX模板上传与解析。输出为draft级专业底稿（L2），须经执业律师审核后方可交付。",
+  "version": "3.0.0",
+  "blueprint": "bp-litigation-arbitration-drafting-v1",
+  "risk_level": "L2",
+  "release_level": "LIMITED",
+  "knowledge_cutoff": "2026-03-01",
+  "created": "2026-04-01",
+  "author": "深圳法大大网络科技有限公司",
+  "target_users": ["执业律师", "法务团队", "律所管理员"],
+  "applicable_scope": {
+    "jurisdictions": ["中国大陆"],
+    "practice_areas": ["常年法律顾问", "企业法务", "合规管理"]
+  },
+  "output_types": ["markdown", "docx", "pdf"],
+  "legal_basis": ["律师法", "律师事务所管理办法"],
+  "governance": {
+    "default_risk_level": "L2",
+    "mandatory_review": true,
+    "disclaimer_placement": ["header", "signature_page"],
+    "soft_degraded_skeleton": ["C", "D", "G"]
+  },
+  "files": [
+    "SKILL.md",
+    "USAGE.md",
+    "meta/manifest.json",
+    "meta/dependencies.md",
+    "meta/known-limitations.md",
+    "references/input-spec.md",
+    "references/output-spec.md",
+    "references/legal-references.md",
+    "references/workflow-detail.md",
+    "config/user-profile.example.json",
+    "templates/built-in/standard-comprehensive.json",
+    "templates/built-in/concise-briefing.json",
+    "templates/built-in/renewal-focused.json",
+    "templates/docx_style_config.json"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "ppt-generator-and-editor-dev",
+  "marketId": "",
+  "name": "PPT文档处理",
+  "version": "",
+  "description": "PPT演示文稿创建、编辑与读取。支持从零生成含封面、目录、内容页的完整幻灯片，以及现有PPTX的内容编辑与格式调整。",
+  "author": "",
+  "tags": "",
+  "skillType": "custom",
+  "skillSource": "",
+  "skillSourceName": "",
+  "iconTag": ""
+}

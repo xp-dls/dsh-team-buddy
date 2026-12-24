@@ -1,0 +1,11 @@
+{
+  "allowed-tools": [
+    "Bash",
+    "Read",
+    "Write",
+    "Grep",
+    "Glob",
+    "AskUserQuestion"
+  ],
+  "copyright": "© 2026 深圳市法大大网络科技有限公司 版权所有。"
+}

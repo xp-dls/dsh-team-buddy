@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{CLIENT_NAME}} — 客户关系经营方案 v1</title>
+  <style>
+    /* ================================================================ */
+    /* 页码计数器                                                        */
+    /* ================================================================ */
+    body { counter-reset: page-counter; }
+    .page-break { page-break-before: always; counter-increment: page-counter; }
+    .page-number::after { content: counter(page-counter); }
+
+    /* ================================================================ */
+    /* @page 规则                                                        */
+    /* ================================================================ */
+    @page {
+      size: A4 portrait;
+      margin: 25mm 20mm 25mm 20mm;
+    }
+
+    /* ================================================================ */
+    /* @media print                                                     */
+    /* ================================================================ */
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        color-adjust: exact !important;
+      }
+      .screen-only { display: none !important; }
+      body { margin: 0; padding: 0; background: #fff !important; }
+      .risk-card, .method-card, .action-block { page-break-inside: avoid; }
+      .module-section { page-break-inside: avoid; }
+      tr { page-break-inside: avoid; }
+      .cover-page { page-break-after: always; }
+      h2, h3 { page-break-after: avoid; }
+      p { orphans: 3; widows: 3; }
+      .report-wrapper { box-shadow: none !important; }
+    }
+
+    /* ================================================================ */
+    /* @media screen                                                    */
+    /* ================================================================ */
+    @media screen {
+      body { background: #F7F7F7; padding: 0; }
+      .report-wrapper { max-width: 210mm; margin: 1em auto; box-shadow: 0 2px 20px rgba(10,22,40,0.12); }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;font-family:'PingFang SC','Microsoft YaHei','SimSun',serif;font-size:11pt;line-height:1.8;color:#3A3A3A;background:#fff;">
+
+<div class="report-wrapper">
+
+<!-- ============================================================ -->
+<!-- 封面页                                                          -->
+<!-- ============================================================ -->
+<div class="cover-page" style="page-break-after:always;position:relative;min-height:280mm;overflow:hidden;">
+  <div style="position:absolute;top:0;left:0;width:100%;height:100%;background:linear-gradient(160deg,#1A1A1A 0%,#185FA5 40%,#185FA5 100%);"></div>
+  <div style="position:absolute;top:-40mm;right:-20mm;width:180mm;height:180mm;border-radius:50%;background:rgba(197,155,39,0.06);"></div>
+  <div style="position:absolute;bottom:-30mm;left:-15mm;width:120mm;height:120mm;border-radius:50%;background:rgba(59,130,160,0.08);"></div>
+
+  <div style="position:relative;z-index:1;padding:3cm 2.8cm 2cm 2.8cm;">
+    <!-- 密级 -->
+    <div style="margin-bottom:1.5cm;">
+      <span style="display:inline-block;padding:4px 16px;border:1.5pt solid rgba(197,155,39,0.7);border-radius:2px;font-size:9pt;font-weight:bold;color:#029856;letter-spacing:2px;">🔒 机密 · 仅限授权人员查阅</span>
+    </div>
+
+    <!-- 方案标题 -->
+    <div style="margin-bottom:1cm;">
+      <p style="font-size:15pt;font-weight:bold;color:rgba(255,255,255,0.9);margin:0;letter-spacing:1px;">客户关系经营方案 v{{VERSION_NUM}}</p>
+    </div>
+
+    <!-- 金色分割线 -->
+    <div style="width:60px;height:3px;background:linear-gradient(to right,#029856,rgba(197,155,39,0.3));margin:1.5cm 0;"></div>
+
+    <!-- 主标题 -->
+    <h1 style="font-size:28pt;font-weight:500;color:#FFFFFF;margin:0 0 0.3cm 0;line-height:1.3;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">
+      {{CLIENT_NAME}}
+    </h1>
+    <p style="font-size:14pt;color:rgba(255,255,255,0.75);margin:0 0 2.5cm 0;font-weight:400;letter-spacing:1px;">
+      {{CLIENT_TYPE}} · {{INDUSTRY}}
+    </p>
+
+    <!-- 关键指标卡片 -->
+    <div style="display:flex;gap:12px;margin-bottom:2.5cm;">
+      <div style="flex:1;background:rgba(255,255,255,0.1);border-radius:6px;padding:14px 16px;border:1px solid rgba(255,255,255,0.15);">
+        <p style="font-size:9pt;color:rgba(255,255,255,0.6);margin:0 0 4px 0;">关系温度</p>
+        <p style="font-size:24pt;font-weight:bold;color:#029856;margin:0;">{{TEMP_VALUE}}/10</p>
+      </div>
+      <div style="flex:1;background:rgba(255,255,255,0.1);border-radius:6px;padding:14px 16px;border:1px solid rgba(255,255,255,0.15);">
+        <p style="font-size:9pt;color:rgba(255,255,255,0.6);margin:0 0 4px 0;">亲密度</p>
+        <p style="font-size:24pt;font-weight:bold;color:#029856;margin:0;">{{INTIMACY_LEVEL}}</p>
+      </div>
+      <div style="flex:1;background:rgba(255,255,255,0.1);border-radius:6px;padding:14px 16px;border:1px solid rgba(255,255,255,0.15);">
+        <p style="font-size:9pt;color:rgba(255,255,255,0.6);margin:0 0 4px 0;">风险信号</p>
+        <p style="font-size:24pt;font-weight:bold;color:#029856;margin:0;">{{RISK_COUNT}}个</p>
+      </div>
+    </div>
+
+    <!-- 方案元信息 -->
+    <div style="border-top:1px solid rgba(255,255,255,0.15);padding-top:1cm;">
+      <table style="width:100%;font-size:9.5pt;color:rgba(255,255,255,0.7);">
+        <tr>
+          <td style="padding:3px 0;width:25%;">方案ID</td>
+          <td style="padding:3px 0;color:rgba(255,255,255,0.9);font-family:'SF Mono','Consolas','Courier New',monospace;">{{PLAN_ID}}</td>
+          <td style="padding:3px 0;width:25%;">生成日期</td>
+          <td style="padding:3px 0;color:rgba(255,255,255,0.9);">{{DATE}}</td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- 底部声明 -->
+    <div style="position:absolute;bottom:2cm;left:2.8cm;right:2.8cm;">
+      <p style="font-size:8pt;color:rgba(255,255,255,0.4);margin:0;text-align:center;">律师-客户关系经营策略助手 v1.3.1</p>
+      <p style="font-size:8pt;color:rgba(255,255,255,0.35);margin:0.3em 0 0 0;text-align:center;">本方案为AI辅助生成策略建议，请结合实际情况判断并自行决定执行</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 一、客户画像                                                     -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">1</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">客户画像</h2>
+  </div>
+
+  <!-- 1.1 基础画像 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">1.1 基础画像</h3>
+  {{BASE_PROFILE_TABLE}}
+
+  <!-- 1.2 偏好画像 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">1.2 偏好画像</h3>
+  <p style="font-size:9pt;color:#6B6B6B;margin:0 0 0.5em 0;">基于已知信息推断，🔍 标记项为待验证推断，请在后续互动中观察修正。</p>
+  {{PREF_PROFILE_TABLE}}
+
+  <!-- 1.3 亲密度分级 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">1.3 亲密度分级</h3>
+  {{INTIMACY_BLOCK}}
+</div>
+
+<!-- ============================================================ -->
+<!-- 二、关系诊断                                                     -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">2</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">关系诊断</h2>
+  </div>
+
+  <!-- 2.1 关系温度计 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">2.1 关系温度计</h3>
+  <div style="margin-bottom:0.8em;">
+    <div style="display:flex;align-items:center;margin-bottom:8px;">
+      <div style="flex:1;height:24px;background:rgba(0,0,0,0.12);border-radius:12px;overflow:hidden;margin-right:12px;">
+        <div style="height:100%;width:{{TEMP_BAR_PCT}}%;background:linear-gradient(to right,#D54941 0%,#E37318 40%,#2BA471 100%);border-radius:12px;"></div>
+      </div>
+      <span style="font-size:16pt;font-weight:500;color:#1A1A1A;white-space:nowrap;">{{TEMP_VALUE}}/10</span>
+    </div>
+    <div style="font-size:10pt;color:#6B6B6B;line-height:1.6;">
+      {{TEMP_FACTORS}}
+    </div>
+  </div>
+
+  <!-- 2.2 风险信号 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">2.2 风险信号</h3>
+  {{RISK_SIGNAL_CARDS}}
+
+  <!-- 2.3 关系薄弱点 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">2.3 关系薄弱点</h3>
+  {{WEAKNESS_TABLE}}
+</div>
+
+<!-- ============================================================ -->
+<!-- 三、互动策略                                                     -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">3</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">互动策略</h2>
+  </div>
+
+  <!-- 3.1 策略总纲 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">3.1 策略总纲</h3>
+  {{STRATEGY_TABLE}}
+
+  <!-- 3.2 推荐经营方式 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">3.2 推荐经营方式</h3>
+  {{METHOD_CARDS}}
+
+  <!-- 3.3 未推荐方法说明（如有） -->
+  <!-- IF: HAS_EXCLUDED_METHODS -->
+  <h3 style="font-size:13pt;font-weight:500;color:#6B6B6B;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">3.3 未推荐方法说明</h3>
+  {{EXCLUDED_METHODS}}
+  <!-- ENDIF: HAS_EXCLUDED_METHODS -->
+
+  <!-- 3.4 本周期经营主题 -->
+  <div style="background:#FAFAFA;border-left:4px solid #029856;padding:14px 20px;border-radius:0 6px 6px 0;margin-top:1.2em;">
+    <p style="font-size:10pt;font-weight:500;color:#029856;margin:0 0 6px 0;">✦ 本周期经营主题</p>
+    <p style="font-size:14pt;font-weight:500;color:#1A1A1A;margin:0 0 8px 0;">"{{THEME_TITLE}}"</p>
+    <p style="font-size:11pt;color:#3A3A3A;margin:0;line-height:1.7;">{{THEME_DETAIL}}</p>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 四、30天行动清单                                                 -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">4</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">30天行动清单</h2>
+  </div>
+
+  <!-- 4.1 行动日历 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">4.1 行动日历</h3>
+  {{ACTION_CALENDAR}}
+
+  <!-- 4.2 关键行动详解 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">4.2 关键行动详解</h3>
+  {{KEY_ACTION_DETAILS}}
+
+  <!-- 4.3 自动发现素材库 -->
+  <!-- IF: HAS_MATERIALS -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">4.3 自动发现素材库</h3>
+  <p style="font-size:9pt;color:#6B6B6B;margin:0 0 0.5em 0;">基于公开信息检索，时效性标记：🔥尽快 ⏰近期 📅 灵活</p>
+  {{MATERIAL_CARDS}}
+  <!-- ENDIF: HAS_MATERIALS -->
+  <!-- IF: NO_MATERIALS -->
+  <div style="background:#F7F7F7;border:1px solid rgba(0,0,0,0.12);border-radius:6px;padding:12px 16px;margin:1em 0;">
+    <p style="font-size:10pt;color:#6B6B6B;margin:0;">⚠️ 未能获取客户公开信息，互动素材基于通用建议。</p>
+  </div>
+  <!-- ENDIF: NO_MATERIALS -->
+</div>
+
+<!-- ============================================================ -->
+<!-- 五、避坑清单                                                     -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">5</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">避坑清单</h2>
+  </div>
+
+  <!-- 5.1 本客户专属避坑 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">5.1 本客户专属避坑</h3>
+  {{AVOID_TABLE}}
+
+  <!-- 5.2 通用法律执业边界 -->
+  <h3 style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:1.2em 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">5.2 通用法律执业边界</h3>
+  <div style="border:2px solid #D54941;border-radius:6px;padding:14px 18px;background:#FCEBEB;">
+    <ul style="margin:0;padding-left:1.5em;font-size:10pt;color:#3A3A3A;line-height:1.8;">
+      <li>不替客户做个人决策</li>
+      <li>不传播客户隐私信息给第三方</li>
+      <li>不在互动中承诺案件结果</li>
+      <li>不给可能构成利益冲突的客户互相引荐</li>
+      <li>礼物不超过200元</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 六、偏好观察清单                                                  -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">6</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">偏好观察清单</h2>
+  </div>
+  <p style="font-size:10pt;color:#6B6B6B;margin:0.5em 0;">🔍 标记项为待验证推断，每次互动后花30秒更新。</p>
+  {{OBSERVATION_TABLE}}
+</div>
+
+<!-- ============================================================ -->
+<!-- 七、下次运行指引                                                  -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <div style="display:flex;align-items:center;margin:0 0 1em 0;">
+    <div style="width:4px;height:28px;background:#1A1A1A;border-radius:2px;margin-right:10px;"></div>
+    <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:#1A1A1A;border-radius:50%;color:#fff;font-size:12pt;font-weight:bold;margin-right:8px;">7</span>
+    <h2 style="font-size:18pt;font-weight:500;color:#1A1A1A;margin:0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">下次运行指引</h2>
+  </div>
+
+  <table style="border-collapse:collapse;width:100%;font-size:10pt;margin-bottom:1.5em;">
+    <tr>
+      <td style="padding:8px 12px;font-weight:500;color:#1A1A1A;width:30%;background:#F7F7F7;border-bottom:1px solid rgba(0,0,0,0.12);">建议复查时间</td>
+      <td style="padding:8px 12px;color:#3A3A3A;border-bottom:1px solid rgba(0,0,0,0.12);">{{NEXT_RUN_DATE}}</td>
+    </tr>
+    <tr>
+      <td style="padding:8px 12px;font-weight:500;color:#1A1A1A;background:#F7F7F7;border-bottom:1px solid rgba(0,0,0,0.12);">复查前准备</td>
+      <td style="padding:8px 12px;color:#3A3A3A;border-bottom:1px solid rgba(0,0,0,0.12);">行动记录表已填写（至少3项）+ 偏好观察记录有更新</td>
+    </tr>
+    <tr>
+      <td style="padding:8px 12px;font-weight:500;color:#1A1A1A;background:#F7F7F7;border-bottom:1px solid rgba(0,0,0,0.12);">运行时说</td>
+      <td style="padding:8px 12px;color:#3A3A3A;border-bottom:1px solid rgba(0,0,0,0.12);">"更新 {{CLIENT_NAME}} 的方案，上期方案ID是 {{PLAN_ID}}"</td>
+    </tr>
+  </table>
+
+  <!-- 日历导入指引 -->
+  <div style="background:#F7F7F7;border-radius:6px;padding:12px 16px;margin-bottom:1em;">
+    <p style="font-size:10pt;font-weight:500;color:#1A1A1A;margin:0 0 6px 0;">📅 日历导入指引</p>
+    <p style="font-size:10pt;color:#6B6B6B;margin:0;">请将上述行动日历中的关键日期手动添加到你的日程管理工具中。</p>
+  </div>
+
+  <!-- 舒适区发展路线图 -->
+  <div style="background:#F7F7F7;border-radius:8px;padding:16px 20px;margin-top:1.2em;">
+    <p style="font-size:10pt;font-weight:500;color:#185FA5;margin:0 0 8px 0;">🔷 舒适区发展路线图</p>
+    {{COMFORT_ZONE_ROADMAP}}
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 附录A：互动行动记录表                                            -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <h2 style="font-size:16pt;font-weight:500;color:#6B6B6B;margin:0 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">附录A：互动行动记录表</h2>
+
+  <div style="border:2px solid #D54941;border-radius:6px;padding:12px 16px;background:#FCEBEB;margin-bottom:1em;">
+    <p style="font-size:9pt;font-weight:500;color:#D54941;margin:0 0 4px 0;">⚠️ 法律属性警告</p>
+    <p style="font-size:9pt;color:#3A3A3A;margin:0;">本记录表为律师内部工作工具，不属于法律文书。请勿在记录中包含客户保密信息或案件敏感内容。如须记录案件信息，请使用正式的案件管理系统。</p>
+  </div>
+
+  <p style="font-size:9pt;color:#6B6B6B;margin:0 0 0.5em 0;">💡 每次完成一项互动后，花10秒勾选+评级。</p>
+
+  <table style="border-collapse:collapse;width:100%;font-size:10pt;">
+    <tr style="background:#1A1A1A;color:#fff;">
+      <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">#</th>
+      <th style="padding:8px 8px;text-align:left;font-weight:500;font-size:9pt;">计划日期</th>
+      <th style="padding:8px 8px;text-align:left;font-weight:500;font-size:9pt;">计划行动</th>
+      <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">执行情况</th>
+      <th style="padding:8px 8px;text-align:left;font-weight:500;font-size:9pt;">客户反应</th>
+      <th style="padding:8px 8px;text-align:left;font-weight:500;font-size:9pt;">你的观察</th>
+    </tr>
+    {{ACTION_RECORD_ROWS}}
+  </table>
+
+  <div style="margin-top:0.8em;font-size:9pt;color:#6B6B6B;line-height:1.6;">
+    <p style="margin:0 0 2px 0;"><strong>客户反应</strong>：A=积极(主动延伸/追问/感谢) B=中性(简短回复/礼貌致谢) C=消极(未回复/回避/敷衍)</p>
+    <p style="margin:0;"><strong>你的观察</strong>：客户提到新话题/新需求？对什么反应大？新偏好？教训？（有就写，没有就空着）</p>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 附录B：偏好观察记录表                                            -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <h2 style="font-size:16pt;font-weight:500;color:#6B6B6B;margin:0 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">附录B：偏好观察记录表</h2>
+
+  <table style="border-collapse:collapse;width:100%;font-size:10pt;">
+    <tr style="background:#1A1A1A;color:#fff;">
+      <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">偏好维度</th>
+      <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">观察到的</th>
+      <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">具体表现</th>
+      <th style="padding:8px 12px;text-align:left;font-weight:500;font-size:9pt;">下次互动注意</th>
+    </tr>
+    {{PREF_OBSERVATION_ROWS}}
+  </table>
+
+  <div style="margin-top:1.2em;padding:16px 20px;background:#F7F7F7;border-radius:6px;border:1px dashed #6B6B6B;">
+    <p style="font-size:10pt;font-weight:500;color:#1A1A1A;margin:0 0 8px 0;">🆕 新发现</p>
+    <p style="font-size:10pt;color:#6B6B6B;margin:0;">（任何你觉得"下次应该记住"的事）</p>
+    <div style="margin-top:8px;min-height:40px;border-bottom:1px solid rgba(0,0,0,0.12);"></div>
+    <div style="margin-top:4px;min-height:40px;border-bottom:1px solid rgba(0,0,0,0.12);"></div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 附录C：下次运行准备清单                                          -->
+<!-- ============================================================ -->
+<div class="page-break" style="padding:0 0.2cm;">
+  <h2 style="font-size:16pt;font-weight:500;color:#6B6B6B;margin:0 0 0.5em 0;font-family:'PingFang SC','Microsoft YaHei','SimHei',sans-serif;">附录C：下次运行准备清单</h2>
+
+  <p style="font-size:10pt;color:#6B6B6B;margin:0 0 1em 0;">下次运行本技能前，确认以下内容已准备好：</p>
+
+  <div style="font-size:11pt;color:#3A3A3A;line-height:2.2;">
+    <div style="display:flex;align-items:flex-start;margin-bottom:6px;">
+      <span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:2px solid #1A1A1A;border-radius:3px;margin-right:10px;margin-top:2px;flex-shrink:0;"></span>
+      <span>行动记录表已填写（至少完成3项行动的记录）</span>
+    </div>
+    <div style="display:flex;align-items:flex-start;margin-bottom:6px;">
+      <span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:2px solid #1A1A1A;border-radius:3px;margin-right:10px;margin-top:2px;flex-shrink:0;"></span>
+      <span>偏好观察记录表有更新</span>
+    </div>
+    <div style="display:flex;align-items:flex-start;margin-bottom:6px;">
+      <span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:2px solid #1A1A1A;border-radius:3px;margin-right:10px;margin-top:2px;flex-shrink:0;"></span>
+      <span>如有新案件/新互动，准备好简要说明</span>
+    </div>
+    <div style="display:flex;align-items:flex-start;">
+      <span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:2px solid #1A1A1A;border-radius:3px;margin-right:10px;margin-top:2px;flex-shrink:0;"></span>
+      <span>如有新的客户信息需要补充，列出来</span>
+    </div>
+  </div>
+
+  <div style="margin-top:2em;background:#FAFAFA;border-left:4px solid #029856;padding:14px 20px;border-radius:0 6px 6px 0;">
+    <p style="font-size:10pt;font-weight:500;color:#029856;margin:0 0 4px 0;">下次运行时间</p>
+    <p style="font-size:13pt;font-weight:500;color:#1A1A1A;margin:0 0 8px 0;">{{NEXT_RUN_DATE}}</p>
+    <p style="font-size:10pt;color:#3A3A3A;margin:0;">运行时请说："更新 {{CLIENT_NAME}} 的关系经营方案，上期方案ID是 {{PLAN_ID}}，这是上期的互动记录：[粘贴记录表]"</p>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 降级原因标注（如适用）                                           -->
+<!-- ============================================================ -->
+<!-- IF: IS_DEGRADED -->
+<div style="margin-top:1.5em;padding:12px 16px;background:#FAEEDA;border:1px solid #E37318;border-radius:6px;">
+  <p style="font-size:9pt;font-weight:500;color:#E37318;margin:0 0 4px 0;">⚠️ 方案生成说明</p>
+  <p style="font-size:9pt;color:#3A3A3A;margin:0;">{{DEGRADED_REASON}}</p>
+</div>
+<!-- ENDIF: IS_DEGRADED -->
+
+<!-- ============================================================ -->
+<!-- 页脚                                                           -->
+<!-- ============================================================ -->
+<div style="text-align:center;font-size:8.5pt;color:#6B6B6B;margin-top:2em;padding-bottom:1em;border-top:1px solid rgba(0,0,0,0.12);padding-top:0.8em;">
+  律师-客户关系经营策略助手 v1.3.1 | {{PLAN_ID}} | — 第 <span class="page-number"></span> 页 —
+</div>
+
+</div><!-- end report-wrapper -->
+</body>
+</html>

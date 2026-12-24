@@ -1,0 +1,12 @@
+{
+  "name": "法律热点搜集与研判",
+  "name_en": "legal-hotspot-collector",
+  "description": "面向中国律师的法律热点搜集与结构化输出工具。第一步按要求找到法律热点（按领域、时间窗口、地域检索），第二步将热点内容结构化整理输出（分类分级、争点提取、视图渲染）。支持三种输出视图（热点摘要/内容生产要点/运营选题包）。",
+  "version": "1.0.0",
+  "blueprint": "bp-research-organization-v1",
+  "risk_level": "L2",
+  "release_level": "LIMITED",
+  "knowledge_cutoff": "2026-03-01",
+  "created": "2026-03-30",
+  "author": "深圳法大大网络科技有限公司"
+}

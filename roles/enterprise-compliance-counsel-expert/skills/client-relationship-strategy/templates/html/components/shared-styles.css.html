@@ -1,0 +1,107 @@
+<!--
+================================================================================
+共享样式片段 (Shared Styles Fragment)
+client-relationship-strategy v1.3.1
+================================================================================
+使用方式：此文件中的样式注入到各HTML模板的 <style> 块中。
+包含：CSS变量 / 字体 / @page / @media print / 屏幕样式
+
+风格：McKinsey/BCG 顶级咨询报告
+配色：深藏蓝主调 + 金色点缀
+格式严肃度：C-Professional（客户级）
+================================================================================
+-->
+
+    /* ================================================================ */
+    /* CSS 变量 — 对齐 shared-design-system/tokens.json（Richee 规范）    */
+    /* 值取自共享 token 字面（自包含）；改 token 走 shared-design-system  */
+    /* 后重跑各 build 脚本。原麦肯锡深藏蓝+金色已收敛到 Richee 中性+单绿。*/
+    /* ================================================================ */
+    :root {
+      --color-primary: #1A1A1A;
+      --color-secondary: #185FA5;
+      --color-accent: #029856;
+      --color-risk-high: #D54941;
+      --color-risk-mid: #E37318;
+      --color-risk-low: #2BA471;
+      --color-bg: #FFFFFF;
+      --color-bg-alt: #F7F7F7;
+      --color-bg-highlight: #FAFAFA;
+      --color-bg-high: #FCEBEB;
+      --color-bg-mid: #FAEEDA;
+      --color-bg-low: #EAF3DE;
+      --color-border: rgba(0,0,0,0.12);
+      --color-text: #3A3A3A;
+      --color-text-muted: #6B6B6B;
+      --color-text-heading: #1A1A1A;
+    }
+
+    /* ================================================================ */
+    /* 页码计数器                                                        */
+    /* ================================================================ */
+    body { counter-reset: page-counter; }
+    .page-break { page-break-before: always; counter-increment: page-counter; }
+    .page-number::after { content: counter(page-counter); }
+
+    /* ================================================================ */
+    /* @page 规则 — A4纵向，C-Professional版心                            */
+    /* ================================================================ */
+    @page {
+      size: A4 portrait;
+      margin: 25mm 20mm 25mm 20mm;
+    }
+
+    /* ================================================================ */
+    /* @media print — 打印优先                                           */
+    /* ================================================================ */
+    @media print {
+      /* 强制打印背景色 */
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        color-adjust: exact !important;
+      }
+
+      /* 屏幕专属元素隐藏 */
+      .screen-only { display: none !important; }
+      .print-only { display: block !important; }
+
+      /* 基础页面 */
+      body { margin: 0; padding: 0; background: #fff !important; }
+
+      /* 卡片/模块不跨页断裂 */
+      .risk-card, .method-card, .action-card { page-break-inside: avoid; }
+      .module-section { page-break-inside: avoid; }
+      tr { page-break-inside: avoid; }
+
+      /* 封面独立一页 */
+      .cover-page { page-break-after: always; }
+
+      /* 标题不与后续内容分离 */
+      h2, h3 { page-break-after: avoid; }
+
+      /* 避免孤行/寡行 */
+      p { orphans: 3; widows: 3; }
+
+      /* 屏幕阴影取消 */
+      .report-wrapper { box-shadow: none !important; }
+    }
+
+    /* ================================================================ */
+    /* @media screen — 居中卡片 + 阴影                                   */
+    /* ================================================================ */
+    @media screen {
+      body { background: #F7F7F7; padding: 0; }
+      .report-wrapper { max-width: 210mm; margin: 1em auto; border: 1px solid rgba(0,0,0,0.12); background: #FFFFFF; }
+    }
+
+    /* ================================================================ */
+    /* @media prefers-color-scheme: dark — 深色兜底（对齐 shared-design-system）*/
+    /* ================================================================ */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --color-primary: #FFFFFF; --color-secondary: #5a9bd0; --color-accent: #029856;
+        --color-bg: #1f1f1e; --color-bg-alt: #2a2a28; --color-bg-highlight: #252524;
+        --color-border: rgba(255,255,255,0.1); --color-text: #FFFFFF; --color-text-muted: rgba(255,255,255,0.7); --color-text-heading: #FFFFFF;
+      }
+    }

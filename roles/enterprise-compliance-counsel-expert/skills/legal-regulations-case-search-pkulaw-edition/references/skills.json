@@ -1,0 +1,11 @@
+{
+  "id": "法规案例检索（北大法宝版）",
+  "name": "法规案例检索（北大法宝版）",
+  "version": "",
+  "description": "法律类案检索技能（北大法宝 MCP）。改写用户问题为专业检索语句，调用北大法宝 MCP 案例检索（case-keyword + case-semantic）双路召回，生成 AI 洞察分析。触发：(1) 用户提及「查案例」「找判例」「类似案子」「类案检索」等关键词，(2) 用户询问类似案件、寻找类案参考、了解裁判观点，(3) 用户描述案情寻求案例支持。输出：AI 洞察 + 核心法规关注清单 + 案例列表（含 AI 关联说明）+ Markdown 详情。",
+  "author": "",
+  "tags": "",
+  "skillType": "custom",
+  "skillSource": "",
+  "skillSourceName": ""
+}
