@@ -65,8 +65,21 @@ jobs:
       - name: Publish to npm (OIDC Trusted Publishing)
         run: pnpm publish --access public --no-git-checks --provenance --tag "${{ steps.meta.outputs.npm_tag }}"
 
+      - name: Extract release notes from changelog
+        id: notes
+        shell: bash
+        run: |
+          BODY_FILE="${RUNNER_TEMP}/release-notes.md"
+          node scripts/extract-release-notes.mjs "${{ steps.meta.outputs.version }}" --out "${BODY_FILE}"
+          if [ -s "${BODY_FILE}" ]; then
+            echo "body_path=${BODY_FILE}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "body_path=" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true

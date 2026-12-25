@@ -10,7 +10,7 @@
 [![npm beta](https://img.shields.io/npm/v/%40magic-agents%2Fdsh-team-craft/beta.svg?label=npm%20beta)](https://www.npmjs.com/package/@magic-agents/dsh-team-craft)
 [![CI](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml/badge.svg)](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml)
 
-English | [简体中文](README_zh.md)
+English | [简体中文](docs/readme/README_zh.md)
 
 </div>
 
@@ -148,7 +148,7 @@ pnpm test                 # Run Vitest suite
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before submitting PRs.
 - Follow our [Code of Conduct](CODE_OF_CONDUCT.md).
-- Track releases and DSH compatibility ranges in [CHANGELOG.md](CHANGELOG.md).
+- Track releases and DSH compatibility ranges in [CHANGELOG.md](docs/changelog/CHANGELOG.md).
 
 ## License
 

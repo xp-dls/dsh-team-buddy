@@ -4,13 +4,13 @@
 
 **把 DeepSeek Harness 变成你的专属 AI 公司——组建并指挥一支跨运行时 AI Agent 团队，协同搞定代码开发、文档撰写与日常办公，你来拍板。**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE)
 [![DSH Engine](https://img.shields.io/badge/DSH-0.2.2--rc.5-0ea5e9.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.13.0-339933.svg)](https://nodejs.org/)
 [![npm beta](https://img.shields.io/npm/v/%40magic-agents%2Fdsh-team-craft/beta.svg?label=npm%20beta)](https://www.npmjs.com/package/@magic-agents/dsh-team-craft)
 [![CI](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml/badge.svg)](https://github.com/xp-dls/dsh-team-craft/actions/workflows/ci.yml)
 
-[English](README.md) | 简体中文
+[English](../../README.md) | 简体中文
 
 </div>
 
@@ -142,14 +142,14 @@ pnpm test                 # 运行 Vitest 测试套件
 
 ## 安全说明
 
-`dsh-team-craft` 编排的本地 Agent 具备读写工作区与执行命令的能力。使用高权限模式或第三方 RolePack 前请阅读 [SECURITY.md](SECURITY.md)；如发现安全漏洞，请通过 GitHub Security Advisories 私密上报。
+`dsh-team-craft` 编排的本地 Agent 具备读写工作区与执行命令的能力。使用高权限模式或第三方 RolePack 前请阅读 [SECURITY.md](../../SECURITY.md)；如发现安全漏洞，请通过 GitHub Security Advisories 私密上报。
 
 ## 参与贡献
 
-- 提交 PR 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)。
-- 社区互动请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-- 版本变更与 DSH 引擎兼容范围见 [CHANGELOG.md](CHANGELOG.md)。
+- 提交 PR 前请先阅读 [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [AGENTS.md](../../AGENTS.md)。
+- 社区互动请遵守 [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md)。
+- 版本变更与 DSH 引擎兼容范围见 [CHANGELOG_zh.md](../changelog/CHANGELOG_zh.md)。
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT License](../../LICENSE) 开源。
