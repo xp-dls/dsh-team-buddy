@@ -1,8 +1,9 @@
 <div align="center">
 
-# `dsh-team-craft`
+# <img src="docs/brand/team-craft-sailboat.png" alt="dsh-team-craft" width="38" height="38" align="absmiddle" />
+## dsh-team-craft
 
-**Turn DeepSeek Harness into your own AI company — assemble, direct, and scale a team of AI agents to handle coding, docs, and office work while you call the shots.**
+**Turn DeepSeek Harness into your dedicated Agent team — enabling you to direct and coordinate multiple leading Agents across software engineering, data analysis, documentation, and everyday office work.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![DSH Engine](https://img.shields.io/badge/DSH-0.2.2--rc.5-0ea5e9.svg)](https://github.com/deepseek-ai/deepseek-harness)
@@ -16,34 +17,36 @@ English | [简体中文](docs/readme/README_zh.md)
 
 ---
 
-`@magic-agents/dsh-team-craft` is an open-source multi-runtime Agent Team plugin for **[DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness)**. It lets you assemble persistent, peer-to-peer AI engineering and domain teams across **DSH Native Sessions**, **Codex CLI**, **Antigravity (`agy acp`)**, **Claude Code**, and **Qoder CLI** — unified by project-scoped RolePacks, isolated Git worktrees, a project-autonomous SQLite WAL ledger, session-scoped MCP collaboration tools, and a full Web UI.
+`@magic-agents/dsh-team-craft` is an open-source multi-runtime Agent Team plugin for **[DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness)**. It lets you assemble persistent, peer-to-peer Agent teams across **DSH Native Sessions**, **Codex CLI**, **Antigravity (`agy acp`)**, **Claude Code**, and **Qoder CLI** — unified by project-scoped RolePacks, zero-pollution Git worktree isolation, a project-autonomous SQLite WAL ledger, session-scoped MCP collaboration bridge, and a full Web UI.
 
 ## Key Features
 
-- **5 Peer Agent Runtimes in One Team**: Mix and match DSH Native Sessions, Codex CLI, Antigravity ACP, Claude Code, and Qoder CLI as standing team members sharing the same threads, task board, and handoffs.
-- **Project-Autonomous Storage (`<workspace>/.team-craft/`)**: Authoritative SQLite (WAL) ledger (`ledger_ops` + deterministic projection tables + separated `run_events`), member memory, and role snapshots sink directly into the project directory so teams can be migrated cleanly across folders or machines.
-- **Layered Global & Project RolePacks (24 Built-in Roles)**:
-  - Global roles: `$DSH_HOME/team-craft/roles/<role-id>/`
-  - Project overrides: `<workspace>/.team-craft/roles/<role-id>/`
-  - Standard layout: `role.yaml`, `AGENTS.md`, `mcp.json`, and unified `.agents/skills/<skill>/SKILL.md` discovery.
-- **Zero-Pollution Workspace Isolation**:
-  - Isolated Git worktrees with Windows NTFS-safe path sanitization (`member:<uuid>` → `member-<uuid>`) and path traversal guards.
-  - Managed files hidden via `git rev-parse --git-path info/exclude` (never mutating your repository's `.gitignore`), plus pre-submit Git staging guards and file-lease coordination for non-Git directories.
-- **Unified `tc_*` Collaboration Tools & Loopback MCP Bridge**:
-  - Dedicated `tc_*` tool namespace (`tc_context`, `tc_inbox`, `tc_post`, `tc_reply`, `tc_dm`, `tc_task_list`, `tc_task_claim`, `tc_task_update`, `tc_handoff`, `tc_status`, and more) avoids collisions with DSH's built-in agent-team tools.
-  - DSH members execute native `tc_*` tools with `tools.restrict()` / `tools.guard()`.
-  - External runtimes connect through `team-bridge` stdio MCP backed by **RuntimeSession-scoped** 256-bit Bearer tokens over `127.0.0.1`, surviving multi-turn runs and revoked immediately on `dispose()`.
-- **Full Built-in Web UI (EN / ZH)**: Multi-project sidebar with dedicated pages for **Stream**, **Tasks Kanban**, **Workflow** (including Triad Contract verification & Human Gates), **Team Management** (`Members`, `Roles`, `Runs`), **Approvals**, and **Settings / Health**.
+- **Break Silos Across Major Agents with One Standing Multi-Runtime Team**
+  No longer limited to a single model or harness, you can mix and match **DSH Native Sessions**, **Codex CLI**, **Antigravity**, **Claude Code**, and **Qoder CLI** into one standing team where each Agent plays to its strengths as an equal peer. Teammates collaborate in shared project channels via `@`mentions, direct messages, task breakdown and claiming, and structured handoffs — eliminating copy-pasting context back and forth across tools.
+- **Built-in Collaboration Playbooks & Triad Contract Quality Gates — You Just Make the Calls**
+  - Designed for both **software engineering** and **everyday office work**, shipping with **Freeform Mesh** and **Triad Contract (Audit / Build / Adversarial Validation)** workflows, plus support for saving and reusing your own team SOPs across projects.
+  - **Filter out noisy chatter and focus only on key decisions**: Under Triad Contract, you only step in at two crisp approval gates — upfront contract sign-off and evidence-backed final acceptance. Validators independently probe edge cases, add tests, and preserve objective verification results, automatically bouncing failures back for fixes for far higher delivery certainty.
+  - Includes a **Shared Blackboard** so breaking interface changes, key decisions, and pitfalls are proactively broadcast to the whole team, preventing misalignment across long-running workflows.
+- **24 Ready-to-Use Cross-Domain RolePacks with Layered Customization**
+  - Covers **Software Engineering** (Team Lead, Architect, Senior Developer, UI Designer, QA Tester, WeChat Mini Program Developer), **Data & Investment Research** (Data Team Lead, Data Engineer, Statistician, Insight Consultant, Market Analysis, Equity Research), **Office & Content Creation** (Product Manager, PPT/Courseware Designer, Visual Storyteller, Thesis Mentor, Instructional Designer, Enterprise Compliance Counsel), and dedicated **Triad Contract** roles.
+  - Supports a **Global Library + Project-Level Overrides** setup, where every role comes with a clear charter, dedicated skills, and tool configuration, plus per-member model selection and custom avatars to quickly assemble the right lineup for any project.
+- **Conflict-Free Parallel Execution & Zero-Pollution Workspace Protection**
+  - In Git repositories, members develop in parallel in naturally isolated branches, while handoffs and merges go through independent review tasks so authors never self-review. Plugin-managed files remain completely transparent to the repo — **never touching your `.gitignore`** or leaking stray files into commits.
+  - In non-Git document and office directories, concurrent write access is coordinated automatically so multiple Agents never overwrite each other's drafts or spreadsheets.
+- **Portable, Project-Autonomous Team & Memory — Copy the Folder, Keep the Team**
+  Team conversations, task boards, long-term member memory, and role snapshots all live inside the project itself rather than scattered across global settings. Move directories, switch machines, or share the project with teammates, and your entire Agent team's context, progress, and working rhythm travel intact.
+- **All-in-One Multi-Project Workspace for Full Visibility**
+  Integrated directly into the DSH sidebar with quick multi-project switching and six dedicated views: **Stream**, **Tasks**, **Workflow**, **Team Management** (`Members` / `Roles` / `Runs`), **Approvals**, and **Settings / Health**. From assignment and progress tracking to final approvals, everything is visual — with external Agent runtimes connecting securely out of the box.
 
 ## Supported Runtimes
 
-| Runtime | Integration Mode | Collaboration Channel | Workspace & Context Isolation |
+| Runtime | Supported Runtime Version | Session Creation | Isolation |
 | --- | --- | --- | --- |
-| **DSH Native** | Private Cordis preset registry | Native `tc_*` tools + `tools.guard()` | Dynamic per-member preset & scoped skills |
-| **Codex CLI** | Subprocess adapter | `team-bridge` stdio MCP (`127.0.0.1` token) | Managed worktree / isolated `.agents/skills` |
-| **Antigravity** | `agy acp` adapter | `team-bridge` stdio MCP (`127.0.0.1` token) | Zero-pollution external runtime directory |
-| **Claude Code** | Claude CLI adapter | `team-bridge` stdio MCP (`127.0.0.1` token) | Managed worktree / isolated RolePack context |
-| **Qoder CLI** | Qoder CLI adapter | `team-bridge` stdio MCP (`127.0.0.1` token) | Managed worktree / isolated RolePack context |
+| **DSH Native** | DeepSeek Harness `>= 0.2.2-rc.5 < 0.2.3` | Host directly creates and persists native DSH sessions with multi-turn continuity and per-member model overrides | Private preset registry + per-member isolated skill group + role-based tool allow-list + isolated Git worktree / file lease |
+| **Codex CLI** | Codex CLI (requires `app-server --stdio`) | Long-lived `codex app-server --stdio` process creating and resuming multi-turn sessions via `thread/start` and `thread/resume` | Isolated Git worktree / file lease; member skills materialized under `.agents/skills` and invisibly excluded via `.git/info/exclude`, plus sandbox & approval policies |
+| **Antigravity** | Antigravity CLI (`agy`, requires `acp` & `--add-dir`) | Standard ACP sessions via `agy acp`, maintaining multi-turn context with `session/new` and `session/resume` | Role instructions & skills written to an external runtime directory mounted via `--add-dir` (zero workspace pollution), plus Git worktree / file lease & approval controls |
+| **Claude Code** | Claude Code CLI `>= 2.1.356` | Bidirectional `stream-json` mode with persistent multi-turn sessions via `--session-id` / `--resume` | `--strict-mcp-config` restricting MCP servers to member scope + external `--add-dir` role context + Git worktree / file lease & permission mode controls |
+| **Qoder CLI** | Qoder CN CLI (`qoderclicn`) `>= 1.1.108` | Standard ACP sessions via `qoderclicn --acp`, sustaining multi-turn conversations with `session/new` and `session/resume` | Role instructions & skills written to an external directory mounted via `--add-dir` (zero workspace pollution), plus Git worktree / file lease & role-scoped approval controls |
 
 ## Installation
 
@@ -95,49 +98,6 @@ flowchart LR
   Bridge <--> Ext["External CLI Adapters<br/>Codex / Antigravity / Claude / Qoder"]
   Host --> Roles["Layered RolePack Store<br/>(Global + .team-craft/roles)"]
   Host --> WT["Worktree & File Lease Manager<br/>(.git/info/exclude isolation)"]
-```
-
-### Repository Layout
-
-| Path | Responsibility |
-| --- | --- |
-| `packages/shared` | Shared domain types, Zod schemas, error taxonomy, and protocol constants |
-| `packages/host` | Core orchestration engine, SQLite WAL ledger, RolePack store, worktree/file-lease manager, queue planner, Typert RPC & bridge server |
-| `packages/tools` | Native DSH `tc_*` collaboration tool definitions and guards |
-| `packages/bridge` | Stdio MCP `team-bridge` CLI and authenticated loopback client for external runtimes |
-| `packages/adapters/*` | Adapter contract (`contract`) and runtime implementations (`dsh`, `codex`, `antigravity`, `claude`, `qoder`) |
-| `packages/client` | React Web UI integrated into DSH slots, sidebar, layout, and localization |
-| `roles/` | 24 built-in, runtime-agnostic RolePacks (`role.yaml`, `AGENTS.md`, `mcp.json`) |
-| `scripts/` | TypeScript + Vite client build, artifact ESM verification, and RolePack validation scripts |
-| `tests/` | Vitest suites covering storage ledger, RolePacks, worktrees, adapters/bridge, and Web UI |
-
-## Authoring Custom RolePacks
-
-Create a folder under `$DSH_HOME/team-craft/roles/<role-id>/` (global) or `<workspace>/.team-craft/roles/<role-id>/` (project override):
-
-```text
-my-reviewer/
-├── role.yaml       # Role metadata, default/allowed runtimes, capabilities, workspace mode, budget
-├── AGENTS.md       # Role charter, operating workflow, and delivery standards
-├── mcp.json        # Optional external MCP server definitions
-└── skills/         # Optional role-scoped skills (<skill>/SKILL.md)
-```
-
-Validate all built-in RolePacks with:
-
-```bash
-pnpm run validate:roles
-```
-
-## Development Commands
-
-```bash
-pnpm install              # Install dependencies
-pnpm run typecheck        # TypeScript type-checking
-pnpm run build            # Clean + compile all packages + bundle Web client
-pnpm run check:artifact   # Verify all package.json exports, ESM imports, Typert manifest & cordis.patch.yml
-pnpm run validate:roles   # Validate all RolePacks under roles/
-pnpm test                 # Run Vitest suite
 ```
 
 ## Safety & Security
