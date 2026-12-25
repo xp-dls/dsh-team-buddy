@@ -1,7 +1,6 @@
 <div align="center">
 
-# <img src="docs/brand/team-craft-sailboat.png" alt="dsh-team-craft" width="38" height="38" align="absmiddle" />
-## dsh-team-craft
+## <img src="docs/brand/team-craft-sailboat.png" alt="dsh-team-craft" width="38" height="38" align="absmiddle" /> dsh-team-craft
 
 **Turn DeepSeek Harness into your dedicated Agent team — enabling you to direct and coordinate multiple leading Agents across software engineering, data analysis, documentation, and everyday office work.**
 
