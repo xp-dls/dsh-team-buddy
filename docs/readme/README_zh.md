@@ -1,6 +1,8 @@
 <div align="center">
 
-## <img src="../brand/team-craft-sailboat.png" alt="dsh-team-craft" width="38" height="38" align="absmiddle" /> dsh-team-craft
+<h1>
+  <img src="docs/brand/team-craft-sailboat.png" alt="dsh-team-craft" width="64" height="64" align="absmiddle" /> dsh-team-craft
+</h1>
 
 **把 DeepSeek Harness 变成你的专属 Agent 团队、使你能够指挥并协同多款主流 Agent 一起完成软件研发、数据分析、文档撰写与日常办公。**
 
