@@ -51,8 +51,7 @@
     "packages/adapters/qoder/lib/**/*",
     "packages/bridge/lib/**/*",
     "packages/tools/lib/**/*",
-    "packages/client/lib/**/*",
-    "docs/**/*"
+    "packages/client/lib/**/*"
   ],
   "main": "./packages/client/lib/index.js",
   "types": "./packages/client/lib/index.d.ts",
